@@ -456,6 +456,7 @@ def default_tools() -> list[Tool]:
     from .lessons import LessonSearchTool, LessonWriteTool
     from .lsp import LspDefinitionTool, LspDiagnosticsTool, LspHoverTool, LspRenameTool
     from .mcp import McpPromptsTool, McpResourcesTool, McpTool
+    from .notebook import EditNotebookTool, ReadNotebookTool
     from .output import ToolOutputTool
     from .repo import RefsTool, RepoMapTool, SymbolsTool
     from .status import SelfStatusTool
@@ -466,6 +467,8 @@ def default_tools() -> list[Tool]:
         ReadFileTool(),
         WriteFileTool(),
         EditFileTool(),
+        ReadNotebookTool(),
+        EditNotebookTool(),
         GlobTool(),
         GrepTool(),
         BashTool(),

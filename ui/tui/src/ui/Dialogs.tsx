@@ -32,6 +32,7 @@ import {
 } from "../util"
 import { useDimensions, useStore, useTheme } from "./context"
 import { DiffView } from "./DiffView"
+import { ExportDialog } from "./ExportDialog"
 import { Modal } from "./Modal"
 import { Pulse } from "./Motion"
 import { MetricRow, Notice, SectionLabel } from "./Surface"
@@ -45,7 +46,7 @@ function ChangesDialog(props: {
   const store = useStore()
   const theme = useTheme()
   const [selected, setSelected] = createSignal<string | null>(null)
-  const [data] = createResource(
+  const [data, { refetch }] = createResource(
     () => props.scope,
     (scope) => store.reviewChanges(scope, props.checkpointId).catch(() => null),
   )
@@ -61,6 +62,79 @@ function ChangesDialog(props: {
       .then((response) => response?.files.find((item) => item.path === file.path) ?? null)
       .catch(() => null),
   )
+  const [choosing, setChoosing] = createSignal(false)
+  const [hunks, setHunks] = createSignal<string[]>([])
+  const [preview, setPreview] = createSignal<{
+    hunk: number | null
+    patch: string
+    token: string
+  } | null>(null)
+  const [busy, setBusy] = createSignal(false)
+  const [error, setError] = createSignal("")
+  const [applied, setApplied] = createSignal(false)
+  const canUndo = () => {
+    const file = current()
+    return (
+      props.scope === "turn" &&
+      store.session()?.mode !== "plan" &&
+      !store.running() &&
+      Boolean(data()?.base && data()?.end && file && ["A", "D", "M"].includes(file.status))
+    )
+  }
+  const runUndo = async (action: "choices" | "preview" | "apply", hunk: number | null = null) => {
+    const result = data()
+    const file = current()
+    if (!result?.base || !result.end || !file || busy()) return
+    const token = action === "apply" ? preview()?.token : undefined
+    if (action === "apply" && !token) return
+    setBusy(true)
+    setError("")
+    setApplied(false)
+    try {
+      const response = await store.selectedUndo(
+        action,
+        result.base,
+        result.end,
+        file.path,
+        hunk,
+        token,
+      )
+      if (!response) return
+      if (action === "choices") {
+        setHunks(response.hunks ?? [])
+        setChoosing(true)
+      } else if (action === "preview" && response.patch && response.token) {
+        setChoosing(false)
+        setPreview({ hunk, patch: response.patch, token: response.token })
+      } else if (action === "apply" && response.checkpoint_id) {
+        setPreview(null)
+        setChoosing(false)
+        await refetch()
+        setApplied(true)
+      }
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e)
+      setError(message)
+      if (action === "preview") {
+        setChoosing(false)
+      } else if (action === "apply") {
+        setPreview(null)
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
+  useKeyboard((key) => {
+    if (key.ctrl || key.meta || busy()) return
+    const reviewed = preview()
+    if (reviewed && key.name === "return") {
+      key.stopPropagation()
+      void runUndo("apply", reviewed.hunk)
+    } else if (key.name === "u" && !choosing() && !reviewed && canUndo()) {
+      key.stopPropagation()
+      void runUndo("choices")
+    }
+  })
   const title = () =>
     props.scope === "workspace"
       ? "workspace changes"
@@ -96,36 +170,123 @@ function ChangesDialog(props: {
               detail: file.old_path ? `from ${file.old_path}` : "",
               value: file.path,
             }))}
-            onSelect={setSelected}
+            onSelect={(path) => {
+              setError("")
+              setApplied(false)
+              setSelected(path)
+            }}
             onClose={props.onClose}
           />
         </Show>
       }
     >
       {(file) => (
-        <>
-          <Modal title={file().path} width={118} height={28} escapeCloses={false}>
-            <Show
-              when={!detail.loading && detail()?.patch}
-              fallback={
-                <text fg={theme.muted}>
-                  {detail.loading ? "Loading patch..." : "No text patch available for this file."}
-                </text>
-              }
-            >
-              <DiffView
-                patch={detail()?.patch ?? ""}
-                path={file().path}
-                expanded
-                disclosure={false}
-              />
-            </Show>
-            <Show when={!detail.loading && detail()?.truncated}>
-              <text fg={theme.warning}>Patch truncated.</text>
-            </Show>
-          </Modal>
-          <EscapeHint onClose={() => setSelected(null)} />
-        </>
+        <Show
+          when={!choosing()}
+          fallback={
+            <ListDialog
+              title={`select change - ${file().path}`}
+              items={[
+                { label: "Entire file", detail: "Requires an unchanged file", value: "file" },
+                ...hunks().map((header, index) => ({
+                  label: `Hunk ${index + 1}`,
+                  detail: header,
+                  value: String(index),
+                })),
+              ]}
+              onSelect={(value) => void runUndo("preview", value === "file" ? null : Number(value))}
+              onClose={() => {
+                if (!busy()) setChoosing(false)
+              }}
+              hint="Enter: preview inverse change"
+            />
+          }
+        >
+          <Show
+            when={preview()}
+            fallback={
+              <>
+                <Modal title={file().path} width={118} height={28} escapeCloses={false}>
+                  <Show when={canUndo()}>
+                    <text fg={theme.accent} onMouseDown={() => void runUndo("choices")}>
+                      {busy() ? "Preparing undo..." : "u  Undo file or hunk"}
+                    </text>
+                  </Show>
+                  <Show when={error()}>
+                    <text fg={theme.error}>{error()}</text>
+                  </Show>
+                  <Show when={applied()}>
+                    <text fg={theme.success}>
+                      Selected change undone. A backup checkpoint was saved.
+                    </text>
+                  </Show>
+                  <Show
+                    when={!detail.loading && detail()?.patch}
+                    fallback={
+                      <text fg={theme.muted}>
+                        {detail.loading
+                          ? "Loading patch..."
+                          : "No text patch available for this file."}
+                      </text>
+                    }
+                  >
+                    <DiffView
+                      patch={detail()?.patch ?? ""}
+                      path={file().path}
+                      expanded
+                      disclosure={false}
+                    />
+                  </Show>
+                  <Show when={!detail.loading && detail()?.truncated}>
+                    <text fg={theme.warning}>Patch truncated.</text>
+                  </Show>
+                </Modal>
+                <EscapeHint
+                  onClose={() => {
+                    if (!busy()) setSelected(null)
+                  }}
+                />
+              </>
+            }
+          >
+            {(reviewed) => (
+              <>
+                <Modal
+                  title={`confirm undo - ${file().path}`}
+                  width={118}
+                  height={28}
+                  escapeCloses={false}
+                >
+                  <text
+                    fg={theme.warning}
+                    onMouseDown={() => void runUndo("apply", reviewed().hunk)}
+                  >
+                    {busy() ? "Undoing..." : "Enter: apply this inverse change - Esc: back"}
+                  </text>
+                  <Show
+                    when={reviewed().patch.startsWith("--- ")}
+                    fallback={<text fg={theme.text}>{reviewed().patch}</text>}
+                  >
+                    <DiffView
+                      patch={reviewed().patch}
+                      path={file().path}
+                      expanded
+                      disclosure={false}
+                    />
+                  </Show>
+                </Modal>
+                <EscapeHint
+                  onClose={() => {
+                    if (!busy()) {
+                      setPreview(null)
+                      setChoosing(true)
+                    }
+                  }}
+                />
+              </>
+            )}
+          </Show>
+        </Show>
       )}
     </Show>
   )
@@ -337,6 +498,8 @@ export function DialogHost(
         return <CostDialog onClose={close} />
       case "timing":
         return <TimingDialog onClose={close} />
+      case "export":
+        return <ExportDialog format={current.format} />
       case "pending":
         return <PendingDialog {...props} onClose={close} />
       case "find":

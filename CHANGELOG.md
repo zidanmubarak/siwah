@@ -3,6 +3,22 @@
 All notable public changes are recorded here. The format follows Keep a
 Changelog, and the project uses semantic versioning.
 
+## [1.3.0] — 2026-11-30
+
+### Added
+
+- Preview and export sessions as Markdown, versioned JSON, or a checkpointed patch.
+- Prepare session handoffs from recorded progress and verification.
+- Read and edit Jupyter notebook cells and review changes with per-cell diffs.
+- Preview and undo individual files or hunks from a checkpointed turn.
+- Set an optional interactive task cap based on provider-reported allowance or cost.
+
+### Fixed
+
+- Reject reserved checkpoint paths case-insensitively on Windows.
+- Refresh the changes dialog after applying a selected undo.
+- Count usage reported before a provider retry or interrupted stream against the task cap.
+
 ## [1.2.0] — 2026-11-28
 
 ### Added

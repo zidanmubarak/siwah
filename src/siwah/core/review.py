@@ -11,6 +11,7 @@ from ..permissions.policy import Approval, PermissionRequest
 from ..providers.registry import RoleRouter
 from ..tools.base import Tool
 from .subagents import SubagentManager, SubagentSpec
+from .task_budget import TaskBudget
 
 EventSink = Callable[[str, dict[str, Any]], Awaitable[None]]
 BackgroundTracker = Callable[[Any], None]
@@ -57,6 +58,7 @@ class BackgroundReview:
         emit: EventSink,
         permission_resolver: Callable[[PermissionRequest, str], Awaitable[Approval]] | None = None,
         track_background: BackgroundTracker | None = None,
+        task_budget: TaskBudget | None = None,
     ) -> None:
         self.config = config
         self.store = store
@@ -66,6 +68,7 @@ class BackgroundReview:
         self.emit = emit
         self.permission_resolver = permission_resolver
         self.track_background = track_background
+        self.task_budget = task_budget
 
     async def start(self, prompt: str) -> None:
         role = self.config.agent.background_review_role
@@ -89,6 +92,7 @@ class BackgroundReview:
             permission_resolver=self.permission_resolver,
             background_sink=None,
             track_background=self.track_background,
+            task_budget=self.task_budget,
         )
         await manager.run(
             "review",

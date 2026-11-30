@@ -99,6 +99,7 @@ class AgentConfig(BaseModel):
     # adds progress-based extensions up to `max_steps_ceiling`.
     max_steps: int = 50
     interactive_max_steps: int = 0
+    interactive_max_spend: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     step_extension: int = 50
     max_steps_ceiling: int = 300
     stall_limit: int = 8
@@ -354,6 +355,8 @@ max_steps = 50
 # 0 means no step cap for interactive runs. A positive value enables extensions
 # while the agent keeps making progress, up to max_steps_ceiling.
 interactive_max_steps = 0
+# Optional per-task cap on provider-reported allowance or USD cost.
+# interactive_max_spend = 0.25
 step_extension = 50
 max_steps_ceiling = 300
 stall_limit = 8

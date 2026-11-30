@@ -313,6 +313,7 @@ not an OS sandbox. See [Security](SECURITY.md).
 [agent]
 max_steps = 50
 interactive_max_steps = 0
+# interactive_max_spend = 0.25
 step_extension = 50
 max_steps_ceiling = 300
 stall_limit = 8
@@ -329,6 +330,7 @@ max_retries = 2
 |---|---|---|
 | `max_steps` | `50` | Hard step budget for explicit and non-interactive runs, evaluation, and subagents. `--max-steps 0` disables the cap for `run`. |
 | `interactive_max_steps` | `0` | Initial interactive budget. `0` means no cap. |
+| `interactive_max_spend` | unset | Optional per-task cap on provider-reported allowance or cost. |
 | `step_extension` | `50` | Steps added when an interactive run keeps making progress. |
 | `max_steps_ceiling` | `300` | Upper bound for progress-based extensions. |
 | `stall_limit` | `8` | Repeated unproductive steps before the stall guard stops a run. |
@@ -344,6 +346,15 @@ Interactive runs have no step cap by default. They continue until the agent
 finishes, you cancel, the provider allowance is exhausted, or the stall guard
 stops the run. An explicit `--max-steps`, evaluation budget, or subagent budget
 is always a hard limit.
+
+Set `interactive_max_spend` to opt in to a per-task spending cap. Siwah
+counts the allowance reported by the provider, or the reported actual cost
+when no allowance was supplied. The cap follows the task through automatic
+continuations, paid compaction, subagents, and background review. The TUI warns
+at 80 percent and when provider usage is missing. Usage arrives after a
+response, so that response may exceed the cap before Siwah stops further work.
+The cap covers reported spending within this task. Provider account balances
+and context-window compaction have their own behavior.
 
 ## Verifier
 

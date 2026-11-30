@@ -12,6 +12,7 @@ import {
   type ChatMessage,
   type Checkpoint,
   type EventEnvelope,
+  type ExportFormat,
   errorSuggestion,
   type McpServerStatus,
   type MemoryView,
@@ -131,6 +132,7 @@ export type DialogState =
   | { type: "help" }
   | { type: "cost" }
   | { type: "timing" }
+  | { type: "export"; format: ExportFormat }
   | { type: "pending" }
   | { type: "find"; query: string }
   | { type: "connect" }
@@ -228,6 +230,8 @@ function runEndTitle(reason: string): string {
       return "Step limit reached"
     case "allowance_exceeded":
       return "Allowance limit reached"
+    case "task_budget_exceeded":
+      return "Task spending cap reached"
     default:
       return "Run ended early"
   }
@@ -241,6 +245,8 @@ function runEndFallback(reason: string): string {
       return "The step limit was reached before the run finished."
     case "allowance_exceeded":
       return "The provider allowance limit was reached before the run finished."
+    case "task_budget_exceeded":
+      return "Provider-reported spending reached the configured cap for this task."
     default:
       return `The run ended without a final answer (${reason}).`
   }
@@ -1804,6 +1810,12 @@ export class TuiStore {
     return current() ? timing : null
   }
 
+  previewExport(format: ExportFormat) {
+    const session = this.session()
+    if (!this.api || !session) throw new Error("Open a session to export it")
+    return this.api.exportSession(session.id, format)
+  }
+
   async reviewChanges(
     scope: "turn" | "workspace",
     checkpointId?: string,
@@ -1815,6 +1827,33 @@ export class TuiStore {
     const current = this.scope()
     const response = await this.api.changes(session.id, scope, checkpointId, filePath, end)
     return current() ? response : null
+  }
+
+  async selectedUndo(
+    action: "choices" | "preview" | "apply",
+    base: string,
+    end: string,
+    path: string,
+    hunk: number | null = null,
+    token?: string,
+  ) {
+    const session = this.session()
+    if (!this.api || !session) return null
+    const current = this.scope()
+    const response = await this.api.selectedUndo(session.id, {
+      action,
+      base,
+      end,
+      path,
+      hunk,
+      token,
+    })
+    if (!current()) return null
+    if (action === "apply" && response.checkpoint_id) {
+      void this.reloadCheckpoints()
+      void this.loadFiles(true)
+    }
+    return response
   }
 
   openDialog(dialog: DialogState): void {
@@ -2410,6 +2449,11 @@ export class TuiStore {
           else if (verdict === "unverified") this.notify("Some checks could not finish", "warning")
           else if (state === "failed") this.notify("Verification failed", "warning")
         }
+        break
+      }
+      case "budget.warning": {
+        const message = text(data.message)
+        if (message) this.notify(message, "warning")
         break
       }
       case "budget.extended": {

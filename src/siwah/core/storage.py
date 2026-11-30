@@ -474,7 +474,7 @@ class Store:
             ).fetchall()
             tool_rows = self._connection.execute(
                 "SELECT id, message_id, name, arguments, result, status, duration_ms FROM tool_calls"
-                " WHERE session_id = ?",
+                " WHERE session_id = ? ORDER BY rowid",
                 (session_id,),
             ).fetchall()
             legacy_durations = {}
@@ -958,6 +958,16 @@ class Store:
     # ------------------------------------------------------------------
     # Trajectories
     # ------------------------------------------------------------------
+    def latest_verification(self, session_id: str) -> str | None:
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT json_extract(payload, '$.summary') AS summary FROM trajectories"
+                " WHERE session_id = ? AND json_extract(payload, '$.type') = 'verification'"
+                " ORDER BY seq DESC LIMIT 1",
+                (session_id,),
+            ).fetchone()
+        return str(row["summary"]) if row is not None and row["summary"] else None
+
     def append_trajectory(self, session_id: str, payload: dict[str, Any]) -> None:
         payload = _redacted_copy(payload)
         now = _now()

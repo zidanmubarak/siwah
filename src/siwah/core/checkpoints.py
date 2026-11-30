@@ -7,10 +7,12 @@ is a hard reset of that shadow repository, which restores tracked files exactly.
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import threading
 from pathlib import Path
+from typing import Any
 
 from ..paths import siwah_home
 from .storage import Store
@@ -32,6 +34,10 @@ __pycache__/
 .next/
 coverage/
 """
+
+
+def checkpoint_git_environment() -> dict[str, str]:
+    return {key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")}
 
 
 class CheckpointError(RuntimeError):
@@ -73,6 +79,7 @@ class CheckpointManager:
                 *args,
             ],
             cwd=str(self.workspace),
+            env=checkpoint_git_environment(),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE if capture else subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -97,6 +104,7 @@ class CheckpointManager:
                     self.git_dir.parent.mkdir(parents=True, exist_ok=True)
                     subprocess.run(
                         ["git", "init", "--bare", str(self.git_dir)],
+                        env=checkpoint_git_environment(),
                         stdin=subprocess.DEVNULL,
                         stdout=subprocess.DEVNULL,
                         stderr=subprocess.DEVNULL,
@@ -147,6 +155,38 @@ class CheckpointManager:
             label=label,
         )
         return checkpoint_id
+
+    def turn_range(
+        self, checkpoint_id: str | None = None, end_checkpoint_id: str | None = None
+    ) -> tuple[dict[str, Any], dict[str, Any]] | None:
+        records = self.store.list_checkpoints(self.session_id, limit=10_000)
+        anchors = [
+            index
+            for index, row in enumerate(records)
+            if row["label"] == "initial" and (checkpoint_id is None or checkpoint_id == row["id"])
+        ]
+        if not anchors:
+            return None
+        anchor = anchors[-1]
+        next_turn = next(
+            (i for i in range(anchor + 1, len(records)) if records[i]["label"] == "initial"),
+            len(records),
+        )
+        start = records[anchor]
+        candidates = [
+            row
+            for row in records[anchor + 1 : next_turn]
+            if str(row["label"]).split(":", 1)[0]
+            in {"write_file", "edit_file", "edit_notebook", "bash", "task"}
+        ]
+        if end_checkpoint_id is not None:
+            end = next(
+                (row for row in (start, *candidates) if row["id"] == end_checkpoint_id), None
+            )
+            if end is None:
+                raise ValueError("The requested snapshot is not an edit checkpoint in this turn")
+            return start, end
+        return start, candidates[-1] if candidates else start
 
     def restore(self, commit_hash: str) -> bool:
         if not self.ensure():

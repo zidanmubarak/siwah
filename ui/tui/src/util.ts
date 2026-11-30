@@ -103,7 +103,18 @@ export function toolCallSummary(name: string, summary: string): string {
   try {
     const value = JSON.parse(raw) as Record<string, unknown>
     const path = typeof value.path === "string" ? value.path : ""
-    if (["read_file", "write_file", "edit_file", "list_dir"].includes(name) && path) return path
+    if (
+      [
+        "read_file",
+        "write_file",
+        "edit_file",
+        "read_notebook",
+        "edit_notebook",
+        "list_dir",
+      ].includes(name) &&
+      path
+    )
+      return path
     const pattern = typeof value.pattern === "string" ? value.pattern : ""
     if ((name === "glob" || name === "grep") && pattern) return pattern
     if (name === "repo_map" && typeof value.query === "string") return value.query

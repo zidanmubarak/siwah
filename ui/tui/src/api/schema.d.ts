@@ -517,6 +517,23 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  "/v1/sessions/{session_id}/changes/undo": {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /** Selected Undo */
+    post: operations["selected_undo_v1_sessions__session_id__changes_undo_post"]
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   "/v1/sessions/{session_id}/checkpoints": {
     parameters: {
       query?: never
@@ -578,6 +595,23 @@ export interface paths {
     }
     /** Events */
     get: operations["events_v1_sessions__session_id__events_get"]
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  "/v1/sessions/{session_id}/export": {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** Export Session */
+    get: operations["export_session_v1_sessions__session_id__export_get"]
     put?: never
     post?: never
     delete?: never
@@ -1538,6 +1572,35 @@ export interface components {
       /** Run Id */
       run_id: string
     }
+    /** SelectedUndoRequest */
+    SelectedUndoRequest: {
+      /**
+       * Action
+       * @enum {string}
+       */
+      action: "apply" | "choices" | "preview"
+      /** Base */
+      base: string
+      /** End */
+      end: string
+      /** Hunk */
+      hunk?: number | null
+      /** Path */
+      path: string
+      /** Token */
+      token?: string | null
+    }
+    /** SelectedUndoResponse */
+    SelectedUndoResponse: {
+      /** Checkpoint Id */
+      checkpoint_id?: string | null
+      /** Hunks */
+      hunks?: string[]
+      /** Patch */
+      patch?: string | null
+      /** Token */
+      token?: string | null
+    }
     /** SendMessageRequest */
     SendMessageRequest: {
       /** Attachments */
@@ -1565,6 +1628,15 @@ export interface components {
        * @default running
        */
       status: string
+    }
+    /** SessionExportResponse */
+    SessionExportResponse: {
+      /** Content */
+      content: string
+      /** Filename */
+      filename: string
+      /** Warnings */
+      warnings: string[]
     }
     /** SessionListResponse */
     SessionListResponse: {
@@ -2966,6 +3038,43 @@ export interface operations {
       }
     }
   }
+  selected_undo_v1_sessions__session_id__changes_undo_post: {
+    parameters: {
+      query?: never
+      header?: {
+        Authorization?: string | null
+      }
+      path: {
+        session_id: string
+      }
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["SelectedUndoRequest"]
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          "application/json": components["schemas"]["SelectedUndoResponse"]
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"]
+        }
+      }
+    }
+  }
   checkpoints_v1_sessions__session_id__checkpoints_get: {
     parameters: {
       query?: never
@@ -3129,6 +3238,41 @@ export interface operations {
         content: {
           "application/json": unknown
           "text/event-stream": unknown
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"]
+        }
+      }
+    }
+  }
+  export_session_v1_sessions__session_id__export_get: {
+    parameters: {
+      query?: {
+        format?: "handoff" | "json" | "markdown" | "patch"
+      }
+      header?: {
+        Authorization?: string | null
+      }
+      path: {
+        session_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          "application/json": components["schemas"]["SessionExportResponse"]
         }
       }
       /** @description Validation Error */

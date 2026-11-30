@@ -16,6 +16,8 @@ export const commands: Command[] = [
   { name: "/turns", description: "Jump to the start of a previous chat" },
   { name: "/find", description: "Find text, files, or tool output in this session" },
   { name: "/fork", description: "Fork the current session" },
+  { name: "/export", description: "Preview and save this session as Markdown, JSON, or a patch" },
+  { name: "/handoff", description: "Prepare a summary to continue this task elsewhere" },
   { name: "/undo", description: "Restore the previous checkpoint" },
   {
     name: "/rewind",

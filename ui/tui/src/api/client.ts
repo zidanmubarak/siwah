@@ -45,6 +45,8 @@ export type EffortResponse = Schemas["EffortResponse"]
 export type McpServerStatus = Schemas["McpServerStatus"]
 export type McpStatus = Schemas["McpStatusResponse"]
 export type MessageAttachment = Schemas["MessageAttachment"]
+export type SessionExport = Schemas["SessionExportResponse"]
+export type ExportFormat = "markdown" | "json" | "patch" | "handoff"
 
 export type RuntimeConfig = {
   baseUrl: string
@@ -212,6 +214,12 @@ export class SiwahApi {
     )
   }
 
+  exportSession(sessionId: string, format: ExportFormat) {
+    return this.request<SessionExport>(
+      `/v1/sessions/${encodeURIComponent(sessionId)}/export?format=${format}`,
+    )
+  }
+
   usage(sessionId: string) {
     return this.request<Usage>(`/v1/sessions/${encodeURIComponent(sessionId)}/usage`)
   }
@@ -249,6 +257,17 @@ export class SiwahApi {
     if (end) query.set("end_checkpoint_id", end)
     return this.request<Schemas["ChangesResponse"]>(
       `/v1/sessions/${encodeURIComponent(sessionId)}/changes?${query}`,
+    )
+  }
+
+  selectedUndo(sessionId: string, body: Schemas["SelectedUndoRequest"]) {
+    return this.request<Schemas["SelectedUndoResponse"]>(
+      `/v1/sessions/${encodeURIComponent(sessionId)}/changes/undo`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      },
     )
   }
 

@@ -1,6 +1,6 @@
 # Daemon protocol
 
-Status: **stable for siwah 1.2.0**. Protocol version: `0.1`.
+Status: **stable for siwah 1.3.0**. Protocol version: `0.1`.
 
 The protocol version is independent of the application version. Within protocol
 `0.1`, changes are additive: new optional fields and endpoints may appear, but
@@ -33,7 +33,7 @@ described here is an implementation detail.
 ```json
 {
   "name": "siwah",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "protocol": "0.1",
   "daemon_started_at": "2026-11-19T00:00:00Z",
   "default_effort": null,
@@ -70,6 +70,8 @@ supervisor and the request carries `X-Siwah-Challenge`, the response includes
 | `GET` | `/v1/sessions/{session_id}` | Session metadata and messages |
 | `PATCH` | `/v1/sessions/{session_id}` | Update model, mode, title, or effort |
 | `GET` | `/v1/sessions/{session_id}/messages` | Message history |
+| `GET` | `/v1/sessions/{session_id}/export` | Preview a redacted export with the `format` query parameter |
+| `POST` | `/v1/sessions/{session_id}/changes/undo` | List selections, preview or apply a checkpoint-backed file or hunk undo |
 | `POST` | `/v1/sessions/{session_id}/messages` | Admit a user message and start a run |
 | `GET` | `/v1/sessions/{session_id}/usage` | Token, allowance, and context summary |
 | `POST` | `/v1/sessions/{session_id}/abort` | Cancel the active run |

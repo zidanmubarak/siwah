@@ -384,6 +384,28 @@ function Shell() {
       case "/timing":
         store.openDialog({ type: "timing" })
         return true
+      case "/export":
+      case "/handoff": {
+        if (!store.session()) {
+          store.notify("Open a session before exporting", "warning")
+          return false
+        }
+        const format =
+          name === "/handoff"
+            ? "handoff"
+            : raw.trim().slice(name.length).trim().toLowerCase() || "markdown"
+        if (
+          format !== "markdown" &&
+          format !== "json" &&
+          format !== "patch" &&
+          format !== "handoff"
+        ) {
+          store.notify("Use /export [markdown|json|patch]", "warning")
+          return false
+        }
+        store.openDialog({ type: "export", format })
+        return true
+      }
       case "/steer":
         return store.steerPrompt(raw.trim().slice(name.length).trim())
       case "/queue":

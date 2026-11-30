@@ -23,6 +23,8 @@ from ..adapt.state import is_paused, load_state, set_paused
 from ..auth import AuthError
 from ..commands import list_commands_for
 from ..config import Config, ConfigError, add_default_providers, load_config
+from ..core.selected_undo import UndoConflict, UndoUnavailable
+from ..core.session_export import ExportFormat, render_session_export
 from ..core.storage import Session
 from ..core.types import MessageAttachment as CoreMessageAttachment
 from ..core.types import ModelInfo
@@ -101,8 +103,11 @@ from .schema import (
     RewindRequest,
     RewindResponse,
     RunTimingResponse,
+    SelectedUndoRequest,
+    SelectedUndoResponse,
     SendMessageRequest,
     SendMessageResponse,
+    SessionExportResponse,
     SessionListResponse,
     SessionResponse,
     ShellRequest,
@@ -351,6 +356,29 @@ def create_app(
         if session is None:
             raise HTTPException(404, detail={"code": "session_not_found", "message": session_id})
         return session_response(session, include_queue=True)
+
+    @app.get(
+        "/v1/sessions/{session_id}/export",
+        response_model=SessionExportResponse,
+        dependencies=[dependency],
+        tags=["siwah"],
+    )
+    async def export_session(
+        session_id: str, format: ExportFormat = "markdown"
+    ) -> SessionExportResponse:
+        daemon = require_runtime()
+        session = daemon.get_session(session_id)
+        if session is None:
+            raise HTTPException(404, detail={"code": "session_not_found", "message": session_id})
+        try:
+            exported = await asyncio.to_thread(
+                render_session_export, daemon.store, session, format, daemon.changes
+            )
+        except (ValueError, OSError, subprocess.SubprocessError) as exc:
+            raise HTTPException(
+                400, detail={"code": "export_unavailable", "message": str(exc)}
+            ) from exc
+        return SessionExportResponse.model_validate(exported, from_attributes=True)
 
     @app.get(
         "/v1/sessions/{session_id}/messages",
@@ -1049,6 +1077,29 @@ def create_app(
         except (ValueError, OSError, subprocess.SubprocessError) as exc:
             raise HTTPException(status_code=400, detail="Changes are unavailable.") from exc
         return ChangesResponse.model_validate(data)
+
+    @app.post(
+        "/v1/sessions/{session_id}/changes/undo",
+        response_model=SelectedUndoResponse,
+        dependencies=[dependency],
+        tags=["siwah"],
+    )
+    async def selected_undo(session_id: str, body: SelectedUndoRequest) -> SelectedUndoResponse:
+        daemon = require_runtime()
+        if daemon.get_session(session_id) is None:
+            raise HTTPException(404, detail={"code": "session_not_found", "message": session_id})
+        try:
+            result = await asyncio.to_thread(daemon.selected_undo, session_id, body)
+        except UndoConflict as exc:
+            raise HTTPException(409, detail={"code": "undo_conflict", "message": str(exc)}) from exc
+        except (ValueError, OSError, subprocess.SubprocessError) as exc:
+            message = (
+                str(exc) if isinstance(exc, UndoUnavailable) else "Selected undo is unavailable."
+            )
+            raise HTTPException(
+                400, detail={"code": "undo_unavailable", "message": message}
+            ) from exc
+        return SelectedUndoResponse.model_validate(result)
 
     @app.post(
         "/v1/sessions/{session_id}/checkpoints",

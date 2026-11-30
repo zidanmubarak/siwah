@@ -16,6 +16,12 @@ class Capabilities(BaseModel):
     features: list[str] = Field(default_factory=list)
 
 
+class SessionExportResponse(BaseModel):
+    filename: str
+    content: str
+    warnings: list[str]
+
+
 class MetaResponse(BaseModel):
     name: str = "siwah"
     version: str
@@ -471,6 +477,24 @@ class ChangesResponse(BaseModel):
     end: str | None = None
     available: bool
     truncated: bool = False
+
+
+class SelectedUndoRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    action: Literal["choices", "preview", "apply"]
+    base: str = Field(min_length=1, max_length=100)
+    end: str = Field(min_length=1, max_length=100)
+    path: str = Field(min_length=1, max_length=4096)
+    hunk: int | None = Field(default=None, ge=0)
+    token: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+
+
+class SelectedUndoResponse(BaseModel):
+    hunks: list[str] = Field(default_factory=list)
+    patch: str | None = None
+    token: str | None = None
+    checkpoint_id: str | None = None
 
 
 class CheckpointCreateRequest(BaseModel):

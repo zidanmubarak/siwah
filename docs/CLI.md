@@ -89,6 +89,35 @@ the search. Results show excerpts from messages, file changes, and tool
 output. Use the arrow keys to move between results and Enter to jump to
 the selected message.
 
+### Export or hand off a session
+
+Run `/export` for a Markdown transcript, `/export json` for a versioned
+archive, or `/export patch` for the latest checkpointed turn. Use `/handoff`
+to prepare a continuation note from the conversation, recorded changes, open
+tasks, and latest recorded verification. Review the preview before pressing
+Enter to save in the workspace or C to copy. Saving requires a new file name.
+
+Exports omit attachments, raw tool output, tool arguments, and private
+reasoning. Siwah redacts recognized credentials and skips patch files that
+cannot be exported safely in full. Review the result before sharing it.
+
+```text
+siwah export SESSION_ID --format json -o transcript.json
+siwah export SESSION_ID --format handoff
+```
+
+Use the handoff as context in a new session. A continuation note contains
+conversation and progress data for review.
+
+### Edit a Jupyter or Colab notebook
+
+Ask Siwah to inspect a local `.ipynb` file. Its `read_notebook` and
+`edit_notebook` tools address nbformat 4 cells by their one-based position
+or stable cell ID and show the changed source as a per-cell diff. An edited
+code cell's output and execution count are cleared by default. Request
+`clear_outputs=false` to keep them. Other cells, outputs, and notebook
+metadata are preserved. Run the edited cells in your notebook environment.
+
 ### Terminal appearance and diff navigation
 
 Use `/theme` and the arrow keys to preview a theme. Press Enter to apply
@@ -108,11 +137,19 @@ press Esc to return to the file list. Untracked workspace files are listed by
 name. Turn review uses recorded checkpoints and is available when checkpoints
 are enabled.
 
+In a checkpointed turn's file view, press U to choose a whole-file undo or
+an individual hunk. Review the inverse patch and confirm with Enter. Siwah
+checks that the live file still matches the preview and makes a backup
+checkpoint before writing. A hunk can preserve disjoint edits in the same
+file. Siwah rejects ambiguous or overlapping changes, protected paths, and
+unsupported file changes such as renames.
+
 ## Command index
 
 | Command | Purpose |
 |---|---|
 | [`run`](#run) | Run one task non-interactively |
+| `export` | Read a stored session as Markdown, JSON, a handoff, or a patch |
 | [`cron`](#cron) | Schedule local agent jobs |
 | [`serve`](#serve) | Start the daemon and local HTTP + SSE API |
 | [`acp`](#acp) | Serve the Agent Client Protocol over stdio |

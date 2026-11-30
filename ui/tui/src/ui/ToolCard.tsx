@@ -19,12 +19,17 @@ export function ToolCard(props: { tool: ToolView; diff?: DiffBlock }) {
   const isEdit = () => props.tool.name === "edit_file" || props.tool.edited === true
   const isWrite = () => props.tool.name === "write_file" && !isEdit()
   const isCode = () => props.tool.name === "read_file" || isWrite()
-  const displayName = () => (isEdit() ? "edit_file" : props.tool.name)
+  const displayName = () =>
+    isEdit() && props.tool.name !== "edit_notebook" ? "edit_file" : props.tool.name
   const label = () => {
     const summary = toolCallSummary(props.tool.name, props.tool.summary)
     if (!summary) return displayName()
     if (props.tool.name === "bash" || summary.startsWith("$")) return summary
-    return `${displayName()}  ${summary}`
+    const cell =
+      props.tool.name === "edit_notebook"
+        ? /^@@ [^\n]*? @@ (cell \d+ \([^\n]*\))$/m.exec(props.diff?.patch ?? "")?.[1]
+        : undefined
+    return `${displayName()}  ${cell ? `${cell} · ` : ""}${summary}`
   }
   const sidebarWidth = () =>
     store.todos().length > 0 && !store.todosHidden() && dimensions().width >= 100 ? 35 : 0

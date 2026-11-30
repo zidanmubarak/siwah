@@ -1,0 +1,261 @@
+from __future__ import annotations
+
+import json
+import shutil
+from pathlib import Path
+
+import pytest
+
+from siwah.config import CheckpointConfig, Config, PermissionRule, PermissionsConfig
+from siwah.core.checkpoints import CheckpointManager
+from siwah.core.storage import Store
+from siwah.permissions.policy import Approval, PermissionPolicy, PermissionRequest
+from siwah.tools.base import ToolContext, ToolRegistry
+from siwah.tools.notebook import EditNotebookTool, ReadNotebookTool
+
+from .conftest import ScriptedAdapter, make_loop, outcome, tool_call
+
+SAMPLE = r"""{
+  "metadata": {"colab": { "name": "\u00e9" }, "kernelspec": {"name": "python3"}},
+  "nbformat": 4, "nbformat_minor": 5,
+  "cells": [
+    {"id": "intro", "cell_type": "markdown", "source": "# Before",
+      "metadata": {}, "attachments": {"image": {"image/png": "attachment-data"}}},
+    {"id": "train", "cell_type": "code", "source": [
+      "x = 1\n",
+      "print(x)"
+    ], "metadata": {"colab": {"tag": "ok"}}, "execution_count": 5,
+      "outputs": [{"output_type": "stream", "name": "stdout", "text": ["old-output\n"]}]},
+    {"id": "report", "cell_type": "code", "source": "y = 2",
+      "metadata": {"editable": false}, "execution_count": 9,
+      "outputs": [{"output_type": "stream", "name": "stdout", "text": "keep-output"}]}
+  ]
+}
+"""
+
+
+@pytest.fixture
+def notebook(tmp_path: Path) -> Path:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    path = workspace / "analysis.ipynb"
+    path.write_bytes(SAMPLE.encode())
+    return path
+
+
+def context(path: Path, *, permissions: PermissionsConfig | None = None) -> ToolContext:
+    from siwah.config import AgentConfig
+
+    return ToolContext(
+        workspace=path.parent,
+        policy=PermissionPolicy(path.parent, permissions or PermissionsConfig(mode="auto-edit")),
+        session_id="notebook",
+        agent_config=AgentConfig(),
+    )
+
+
+@pytest.mark.asyncio
+async def test_lists_cell_previews_and_reads_exact_source_without_saved_outputs(notebook: Path):
+    ctx = context(notebook)
+    tool = ReadNotebookTool()
+    listing = await tool.run(ctx, path=notebook.name, offset=2, limit=1)
+    assert listing.ok
+    assert listing.output == "Notebook contains 3 cells.\ncell 2 (code, id=train): x = 1"
+    result = await tool.run(ctx, path=notebook.name, cell_id="train")
+    assert result.output == "cell 2 (code, id=train)\nx = 1\nprint(x)"
+    assert str(notebook.resolve()) in ctx.read_hashes
+    assert "old-output" not in result.output
+
+
+@pytest.mark.asyncio
+async def test_edit_changes_only_selected_source_and_stale_output_fields(notebook: Path):
+    ctx = context(notebook)
+    result = await EditNotebookTool().run(
+        ctx, path=notebook.name, cell_id="train", source="%time x = 2\nprint(x)\n"
+    )
+    assert result.ok and result.data
+    patch = result.data["diff"]
+    assert "@@ -1,2 +1,2 @@ cell 2 (code, id=train)" in patch
+    assert "-x = 1" in patch and "+%time x = 2" in patch
+    assert "old-output" not in patch and "keep-output" not in patch
+    expected = (
+        SAMPLE.replace(r'"x = 1\n",', r'"%time x = 2\n",')
+        .replace('"print(x)"', r'"print(x)\n"')
+        .replace('"execution_count": 5', '"execution_count": null')
+        .replace(r'[{"output_type": "stream", "name": "stdout", "text": ["old-output\n"]}]', "[]")
+    )
+    assert notebook.read_bytes() == expected.encode()
+    assert json.loads(expected)["cells"][1]["source"] == ["%time x = 2\n", "print(x)\n"]
+
+    # A successful edit updates the shared read hash, including across notebook cells.
+    markdown = await EditNotebookTool().run(
+        ctx, path=notebook.name, cell_index=1, source="# Résumé\n"
+    )
+    assert markdown.ok
+    assert notebook.read_bytes() == expected.replace('"# Before"', '"# Résumé\\n"').encode()
+
+
+@pytest.mark.asyncio
+async def test_keep_selected_code_outputs_and_preserve_literal_line_endings(notebook: Path):
+    text = SAMPLE.replace("\n", "\r\n")
+    original = b"\xef\xbb\xbf" + text.encode()
+    notebook.write_bytes(original)
+    result = await EditNotebookTool().run(
+        context(notebook), path=notebook.name, cell_index=2, source="", clear_outputs=False
+    )
+    assert result.ok
+    assert notebook.read_bytes() == original.replace(
+        b'[\r\n      "x = 1\\n",\r\n      "print(x)"\r\n    ]', b"[]"
+    )
+
+
+@pytest.mark.asyncio
+async def test_legacy_source_string_notebook_supports_newline_only_edit(notebook: Path):
+    notebook.write_text(
+        '{"cells":[{"cell_type":"markdown","metadata":{},"source":"x"}],'
+        '"metadata":{},"nbformat":4,"nbformat_minor":0}',
+        encoding="utf-8",
+    )
+    result = await EditNotebookTool().run(
+        context(notebook), path=notebook.name, cell_index=1, source="x\n"
+    )
+    assert result.ok and result.data
+    assert "-x\n\\ No newline at end of cell\n+x\n" in result.data["diff"]
+    assert json.loads(notebook.read_bytes())["cells"][0]["source"] == "x\n"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "selector, error",
+    [
+        ({"cell_index": 0}, "between 1 and 3"),
+        ({"cell_id": "missing"}, "missing or ambiguous"),
+        ({"cell_index": 1, "cell_id": "intro"}, "exactly one"),
+        ({"cell_id": "report"}, "marked read-only"),
+    ],
+)
+async def test_invalid_or_locked_cell_selection_never_writes(notebook: Path, selector, error):
+    before = notebook.read_bytes()
+    result = await EditNotebookTool().run(
+        context(notebook), path=notebook.name, source="replacement", **selector
+    )
+    assert not result.ok and error in result.output
+    assert notebook.read_bytes() == before
+
+
+@pytest.mark.asyncio
+async def test_notebook_and_file_permission_rules_are_honored(notebook: Path):
+    for name in ("edit_file", "edit_notebook", "read_file", "read_notebook"):
+        before = notebook.read_bytes()
+        ctx = context(
+            notebook,
+            permissions=PermissionsConfig(
+                mode="auto-edit", rules=[PermissionRule(tool=name, decision="deny")]
+            ),
+        )
+        result = await EditNotebookTool().run(ctx, path=notebook.name, cell_index=1, source="new")
+        assert not result.ok and "denied" in result.output
+        assert notebook.read_bytes() == before
+        if name.startswith("read"):
+            assert not (await ReadNotebookTool().run(ctx, path=notebook.name)).ok
+    registry = ToolRegistry([EditNotebookTool()])
+    outside = await registry.execute(
+        "edit_notebook",
+        context(notebook),
+        {"path": "../outside.ipynb", "cell_index": 1, "source": ""},
+    )
+    assert not outside.ok and "outside the workspace" in outside.output
+
+
+@pytest.mark.asyncio
+async def test_notebook_edit_rejects_external_changes_even_while_waiting_for_approval(
+    notebook: Path,
+):
+    ctx = context(notebook, permissions=PermissionsConfig(mode="ask"))
+    assert (await ReadNotebookTool().run(ctx, path=notebook.name)).ok
+    external = SAMPLE.replace("keep-output", "external-output").encode()
+    notebook.write_bytes(external)
+    result = await EditNotebookTool().run(ctx, path=notebook.name, cell_index=1, source="new")
+    assert not result.ok and "stale" in result.output
+    assert notebook.read_bytes() == external
+
+    assert (await ReadNotebookTool().run(ctx, path=notebook.name)).ok
+    concurrent = external.replace(b"external-output", b"another-output")
+
+    async def approve(request: PermissionRequest) -> Approval:
+        assert request.tool == "edit_notebook" and "cell 1" in request.preview
+        notebook.write_bytes(concurrent)
+        return Approval(decision="once")
+
+    ctx.approver = approve
+    rerun = await EditNotebookTool().run(ctx, path=notebook.name, cell_index=1, source="new")
+    assert not rerun.ok and "stale" in rerun.output
+    assert notebook.read_bytes() == concurrent
+
+
+@pytest.mark.asyncio
+async def test_malformed_notebook_never_writes_and_do_not_normalize_noop(notebook: Path):
+    ctx = context(notebook)
+    noop = await EditNotebookTool().run(ctx, path=notebook.name, cell_index=1, source="# Before")
+    assert noop.ok and noop.data is None
+    assert notebook.read_bytes() == SAMPLE.encode()
+    for content in (
+        "{",
+        SAMPLE.replace('"source": "# Before"', '"source":"ignored","source": "# Before"'),
+        SAMPLE.replace('"source": "# Before"', '"source": 42'),
+    ):
+        notebook.write_bytes(content.encode())
+        result = await EditNotebookTool().run(ctx, path=notebook.name, cell_index=1, source="new")
+        assert not result.ok
+        assert notebook.read_bytes() == content.encode()
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(shutil.which("git") is None, reason="git required for checkpoint integration")
+async def test_notebook_diff_reaches_live_events_and_history_with_checkpoint(
+    config: Config, store: Store, notebook: Path
+):
+    (notebook.parent / ".gitattributes").write_text("*.ipynb -text\n", encoding="utf-8")
+    cfg = config.model_copy(update={"checkpoints": CheckpointConfig(enabled=True)})
+    adapter = ScriptedAdapter(
+        [
+            outcome(tool_calls=[tool_call("read_notebook", {"path": notebook.name})]),
+            outcome(
+                tool_calls=[
+                    tool_call(
+                        "edit_notebook",
+                        {"path": notebook.name, "cell_id": "intro", "source": "# After"},
+                    )
+                ]
+            ),
+            outcome(text="Updated the introduction."),
+        ],
+        cfg.providers["mock"],
+    )
+    loop = make_loop(cfg, store, adapter)
+    session = store.create_session(cwd=str(notebook.parent), model="mock/model-a")
+    events = []
+
+    async def emit(event, data):
+        events.append((event, data))
+
+    try:
+        result = await loop.run(session, "Update notebook", emit=emit)
+        assert not result.error
+        [(path, patch)] = [
+            (data["path"], data["patch"]) for event, data in events if event == "diff"
+        ]
+        assert path == notebook.name
+        assert "+# After" in patch and "attachment-data" not in patch
+        history = store.get_message_views(session.id)
+        assert any(view["diffs"] == [{"path": notebook.name, "patch": patch}] for view in history)
+        checkpoint = CheckpointManager(notebook.parent, session.id, store=store)
+        turn = checkpoint.turn_range()
+        assert turn is not None
+        before, after = turn
+        assert before["label"] == "initial"
+        assert after["label"].startswith("edit_notebook:")
+        checkpoint.restore(before["commit_hash"])
+        assert notebook.read_bytes() == SAMPLE.encode()
+    finally:
+        await loop.close_jobs()

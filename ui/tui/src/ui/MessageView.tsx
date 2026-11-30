@@ -32,7 +32,8 @@ export function MessageView(props: { message: UiMessage }) {
   const canExpandTool = () => toolHeadTruncated() || lineCount(toolContent().body) > 4
   const normalizePath = (path: string) => path.replace(/\\/g, "/").replace(/^\.\//, "")
   const toolPath = (tool: ToolView) => normalizePath(toolCallSummary(tool.name, tool.summary))
-  const isEditTool = (tool: ToolView) => tool.name === "edit_file" || tool.edited === true
+  const isEditTool = (tool: ToolView) =>
+    tool.edited === true || (tool.name === "edit_file" && tool.status === "ok")
   const diffBindings = createMemo(() => {
     const available = new Set(message().diffs)
     const bindings = new Map<string, DiffBlock>()

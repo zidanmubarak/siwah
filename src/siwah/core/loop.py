@@ -13,6 +13,7 @@ from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from functools import partial
 from itertools import groupby
 from pathlib import Path
 from typing import Any
@@ -31,6 +32,7 @@ from ..core.prompt import system_prompt
 from ..core.questions import AskUser
 from ..core.storage import Session, Store, UsageTotals
 from ..core.subagents import SubagentManager
+from ..core.task_budget import TaskBudget, TaskBudgetExceeded, budgeted_stream
 from ..core.timing import timed
 from ..core.types import (
     SUPERSEDED_TOOL_MESSAGE,
@@ -57,15 +59,16 @@ from ..providers.registry import ProviderRegistry, RoleRouter
 from ..sandbox import Sandbox
 from ..tools.base import TodoItem, ToolContext, ToolRegistry, ToolResult
 from ..tools.fs import GlobTool, GrepTool, ReadFileTool
+from ..tools.notebook import ReadNotebookTool
 from .background import BackgroundResult, BackgroundSink
 
 EventSink = Callable[[str, dict[str, Any]], Awaitable[None]]
 PermissionResolver = Callable[[PermissionRequest, str], Awaitable[Approval]]
 SteeringInbox = Callable[[], list[tuple[str, str]]]
 
-_PARALLEL_READ_TOOLS = (ReadFileTool, GlobTool, GrepTool)
+_PARALLEL_READ_TOOLS = (ReadFileTool, ReadNotebookTool, GlobTool, GrepTool)
 _MAX_PARALLEL_READS = 4
-FILE_CHANGE_TOOLS = {"edit_file", "write_file"}
+FILE_CHANGE_TOOLS = {"edit_file", "edit_notebook", "write_file"}
 FINISHED_TODO_STATUSES = {"done", "blocked"}
 _MEMORY_CUE = re.compile(
     r"\b(ingat|inget|remember|selalu|always|jangan pernah|never|prefer|lebih suka|"
@@ -75,6 +78,7 @@ _MEMORY_CUE = re.compile(
 
 PLAN_TOOLS = {
     "read_file",
+    "read_notebook",
     "glob",
     "grep",
     "todo",
@@ -110,6 +114,35 @@ class RunResult(BaseModel):
     error: str | None = None
 
 
+def _has_compaction_usage(usage: Usage) -> bool:
+    return bool(
+        usage.input_tokens
+        or usage.output_tokens
+        or usage.allowance
+        or usage.allowance_reported
+        or usage.cost_reported
+    )
+
+
+def _spending_limit(
+    store: Store, session_id: str, max_allowance: float | None, task_budget: TaskBudget | None
+) -> Callable[[], bool]:
+    if max_allowance is not None and (not math.isfinite(max_allowance) or max_allowance < 0):
+        raise ConfigError("max_allowance must be finite and non-negative")
+    starting_allowance = (
+        store.usage_totals(session_id).allowance if max_allowance is not None else 0.0
+    )
+
+    def exhausted() -> bool:
+        if task_budget is not None and task_budget.exhausted:
+            return True
+        return max_allowance is not None and (
+            store.usage_totals(session_id).allowance - starting_allowance >= max_allowance
+        )
+
+    return exhausted
+
+
 def edit_diff(path: str, old: str, new: str) -> str:
     """Build a display-only unified diff with counts that match the hunk."""
 
@@ -127,7 +160,7 @@ def edit_diff(path: str, old: str, new: str) -> str:
 
 
 def _arguments_summary(name: str, arguments: dict[str, Any]) -> str:
-    if name in {"read_file", "write_file", "edit_file", "list_dir"}:
+    if name in FILE_CHANGE_TOOLS | {"read_file", "read_notebook", "list_dir"}:
         path = arguments.get("path")
         if isinstance(path, str) and path:
             return path
@@ -156,8 +189,9 @@ def _restored_todos_text(todos: list[TodoItem]) -> str:
     )
 
 
-async def _noop_emit(_event: ProviderEvent) -> None:
-    return None
+async def _budget_emit(task_budget: TaskBudget | None, event: ProviderEvent) -> None:
+    if task_budget is not None and event.type == "usage" and event.usage is not None:
+        task_budget.observe_usage(event.usage)
 
 
 def _mentions_verification_failure(text: str) -> bool:
@@ -331,18 +365,12 @@ class AgentLoop:
         extend_budget: bool = False,
         attachments: list[MessageAttachment] | None = None,
         max_allowance: float | None = None,
+        task_budget: TaskBudget | None = None,
         take_steering: SteeringInbox | None = None,
         steering_waiting: Callable[[], bool] | None = None,
         continuation: bool = False,
     ) -> RunResult:
-        if max_allowance is not None and (not math.isfinite(max_allowance) or max_allowance < 0):
-            raise ConfigError("max_allowance must be finite and non-negative")
-        starting_allowance = self.store.usage_totals(session.id).allowance
-
-        def allowance_exhausted() -> bool:
-            return max_allowance is not None and (
-                self.store.usage_totals(session.id).allowance - starting_allowance >= max_allowance
-            )
+        allowance_exhausted = _spending_limit(self.store, session.id, max_allowance, task_budget)
 
         workspace = Path(session.cwd).resolve()
         memory_cue = bool(_MEMORY_CUE.search(prompt))
@@ -388,6 +416,7 @@ class AgentLoop:
                 ask_user=ask_user,
                 background_sink=background_sink,
                 track_background=track_background,
+                task_budget=task_budget,
             )
         job_manager = self._job_managers.get(session.id)
         if job_manager is None:
@@ -549,7 +578,9 @@ class AgentLoop:
         try:
             while True:
                 if allowance_exhausted():
-                    return await self._allowance_stop(session, context, steps, emit)
+                    return await self._allowance_stop(
+                        session, context, steps, emit, task_budget=task_budget
+                    )
                 if limit is not None and steps >= limit:
                     min_unique = max(1, min(extension, 50) // 5)
                     productive_window = window_has_file_change or (
@@ -595,27 +626,16 @@ class AgentLoop:
                     pruned=pruned,
                 )
                 if compactions < 3 and context_manager.should_compact(state.tokens, context_window):
-                    messages, usage = await self._compact(
-                        session, messages, context, context_manager, emit
+                    messages = await self._compact(
+                        session,
+                        messages,
+                        context,
+                        context_manager,
+                        emit,
+                        model_ref=model_ref,
+                        task_budget=task_budget,
                     )
                     compactions += 1
-                    if usage.input_tokens or usage.output_tokens or usage.allowance:
-                        self.store.record_usage(
-                            session_id=session.id,
-                            step_id="compact",
-                            provider=None,
-                            model=model_ref,
-                            usage=usage,
-                        )
-                        await emit(
-                            "usage",
-                            {
-                                "step_id": "compact",
-                                "model": model_ref,
-                                **usage.model_dump(mode="json", exclude={"raw"}),
-                                "session_allowance": self.store.usage_totals(session.id).allowance,
-                            },
-                        )
                     state = context_manager.state(
                         messages,
                         system_prompt=messages[0].content or "",
@@ -625,7 +645,9 @@ class AgentLoop:
                         compacted=True,
                     )
                 if allowance_exhausted():
-                    return await self._allowance_stop(session, context, steps, emit)
+                    return await self._allowance_stop(
+                        session, context, steps, emit, task_budget=task_budget
+                    )
                 await self._emit_context(
                     emit,
                     model_ref,
@@ -671,6 +693,12 @@ class AgentLoop:
                                 "text": event.text,
                             },
                         )
+                    elif (
+                        event.type == "usage"
+                        and event.usage is not None
+                        and task_budget is not None
+                    ):
+                        task_budget.observe_usage(event.usage)
                     elif event.type == "retry" and event.retry is not None:
                         await emit("provider.retry", event.retry.model_dump(mode="json"))
                     elif event.type == "reset":
@@ -680,15 +708,19 @@ class AgentLoop:
                     provider_started = time.perf_counter()
                     outcome = await timed(
                         "model",
-                        self.router.stream(
-                            role,
-                            messages=messages,
-                            tools=tools,
-                            session_id=session.id,
-                            emit=provider_emit,
-                            model_override=model_override,
-                            temperature=0.0,
-                            effort=effort,
+                        budgeted_stream(
+                            task_budget,
+                            partial(
+                                self.router.stream,
+                                role,
+                                messages=messages,
+                                tools=tools,
+                                session_id=session.id,
+                                emit=provider_emit,
+                                model_override=model_override,
+                                temperature=0.0,
+                                effort=effort,
+                            ),
                         ),
                     )
                     latency_ms = (time.perf_counter() - provider_started) * 1000.0
@@ -820,6 +852,7 @@ class AgentLoop:
                         emit,
                         pending_calls=outcome.tool_calls,
                         assistant_message_id=assistant_id,
+                        task_budget=task_budget,
                     )
 
                 waiting = steering_waiting() if steering_waiting is not None else False
@@ -1019,6 +1052,7 @@ class AgentLoop:
                     permission_resolver,
                     assistant_id,
                     steering_waiting,
+                    task_budget=task_budget,
                 )
                 step_succeeded = any(result.ok for result in results)
                 step_changed_files = any(
@@ -1141,19 +1175,37 @@ class AgentLoop:
             await self._session_hooks(context, "Stop", "aborted")
             raise
         except Exception as exc:  # keep the session consistent on unexpected errors
-            await self._session_hooks(context, "SessionEnd", "error")
-            await self._session_hooks(context, "Stop", "error")
-            self.store.update_session(session.id, status="error")
-            await self._sync_todos(session, context, emit)
-            await emit("error", {"code": "internal_error", "message": str(exc), "retryable": False})
-            await emit("run.end", {"reason": "error", "error": str(exc)})
-            return RunResult(
-                session_id=session.id,
-                text=final_text,
-                steps=steps,
-                usage=self.store.usage_totals(session.id),
-                error=str(exc),
+            return await self._finish_run_error(
+                session, context, steps, emit, exc, final_text, task_budget
             )
+
+    async def _finish_run_error(
+        self,
+        session: Session,
+        context: ToolContext,
+        steps: int,
+        emit: EventSink,
+        error: Exception,
+        text: str,
+        task_budget: TaskBudget | None,
+    ) -> RunResult:
+        if isinstance(error, TaskBudgetExceeded):
+            return await self._allowance_stop(
+                session, context, steps, emit, task_budget=task_budget
+            )
+        await self._session_hooks(context, "SessionEnd", "error")
+        await self._session_hooks(context, "Stop", "error")
+        self.store.update_session(session.id, status="error")
+        await self._sync_todos(session, context, emit)
+        await emit("error", {"code": "internal_error", "message": str(error), "retryable": False})
+        await emit("run.end", {"reason": "error", "error": str(error)})
+        return RunResult(
+            session_id=session.id,
+            text=text,
+            steps=steps,
+            usage=self.store.usage_totals(session.id),
+            error=str(error),
+        )
 
     def _pinned_system_prompt(
         self,
@@ -1190,10 +1242,17 @@ class AgentLoop:
         *,
         pending_calls: list[ToolCall] | None = None,
         assistant_message_id: str | None = None,
+        task_budget: TaskBudget | None = None,
     ) -> RunResult:
         # Complete the tool-call protocol even though no tool may execute after
         # the charged response reaches the cap. This also permits safe resume.
-        reason = "Allowance limit reached; remaining tool calls were not executed."
+        task_cap_reached = task_budget is not None and task_budget.exhausted
+        reason = (
+            task_budget.stop_message
+            if task_budget is not None and task_cap_reached
+            else "Allowance limit reached; remaining tool calls were not executed."
+        )
+        code = "task_budget_exceeded" if task_cap_reached else "allowance_exceeded"
         for call in pending_calls or []:
             result = ToolResult.failure(reason)
             self.store.record_tool_call(
@@ -1229,16 +1288,16 @@ class AgentLoop:
                 },
             )
         await self._sync_todos(session, context, emit)
-        await self._session_hooks(context, "SessionEnd", "allowance_exceeded")
-        await self._session_hooks(context, "Stop", "allowance_exceeded")
+        await self._session_hooks(context, "SessionEnd", code)
+        await self._session_hooks(context, "Stop", code)
         self.store.update_session(session.id, status="error")
-        await emit("error", {"code": "allowance_exceeded", "message": reason, "retryable": False})
-        await emit("run.end", {"reason": "allowance_exceeded", "error": "allowance_exceeded"})
+        await emit("error", {"code": code, "message": reason, "retryable": False})
+        await emit("run.end", {"reason": code, "error": code})
         return RunResult(
             session_id=session.id,
             steps=steps,
             usage=self.store.usage_totals(session.id),
-            error="allowance_exceeded",
+            error=code,
         )
 
     async def _session_hooks(self, context: ToolContext, event: str, reason: str) -> None:
@@ -1290,7 +1349,10 @@ class AgentLoop:
         context: ToolContext,
         context_manager: ContextManager,
         emit: EventSink,
-    ) -> tuple[list[Message], Usage]:
+        *,
+        model_ref: str | None,
+        task_budget: TaskBudget | None = None,
+    ) -> list[Message]:
         current = self.store.get_session(session.id)
         previous = ""
         if current is not None:
@@ -1306,22 +1368,25 @@ class AgentLoop:
             try:
                 outcome = await timed(
                     "model",
-                    self.router.stream(
-                        "fast",
-                        messages=compaction_prompt(
-                            messages[1:], todo_text, previous_summary=previous
+                    budgeted_stream(
+                        task_budget,
+                        lambda: self.router.stream(
+                            "fast",
+                            messages=compaction_prompt(
+                                messages[1:], todo_text, previous_summary=previous
+                            ),
+                            tools=[],
+                            session_id=session.id,
+                            emit=partial(_budget_emit, task_budget),
+                            temperature=0.0,
+                            max_tokens=1200,
                         ),
-                        tools=[],
-                        session_id=session.id,
-                        emit=_noop_emit,
-                        temperature=0.0,
-                        max_tokens=1200,
                     ),
                 )
                 usage = outcome.usage
                 if outcome.text and outcome.text.strip():
                     summary = outcome.text.strip()
-            except (ConfigError, ProviderError):
+            except (ConfigError, ProviderError, TaskBudgetExceeded):
                 pass
         summary = summary[: self.config.context.summary_max_chars]
         through = self.store.max_message_seq(session.id)
@@ -1342,7 +1407,24 @@ class AgentLoop:
                 ).tokens,
             },
         )
-        return merged, usage
+        if _has_compaction_usage(usage):
+            self.store.record_usage(
+                session_id=session.id,
+                step_id="compact",
+                provider=None,
+                model=model_ref,
+                usage=usage,
+            )
+            await emit(
+                "usage",
+                {
+                    "step_id": "compact",
+                    "model": model_ref,
+                    **usage.model_dump(mode="json", exclude={"raw"}),
+                    "session_allowance": self.store.usage_totals(session.id).allowance,
+                },
+            )
+        return merged
 
     def _write_plan(self, workspace: Path, text: str) -> Path:
         path = workspace / ".siwah" / "plan.md"
@@ -1381,6 +1463,8 @@ class AgentLoop:
         permission_resolver: PermissionResolver | None,
         assistant_message_id: str,
         steering_waiting: Callable[[], bool] | None,
+        *,
+        task_budget: TaskBudget | None = None,
     ) -> list[ToolResult]:
         hooks = context.hooks
         can_parallelize = hooks is None or (
@@ -1396,13 +1480,20 @@ class AgentLoop:
 
         results: list[ToolResult] = []
 
-        async def skip_remaining(*, verify_pending: bool = False) -> list[ToolResult]:
-            detail = SUPERSEDED_TOOL_MESSAGE
+        def stop_reason() -> str | None:
+            if task_budget is not None and task_budget.exhausted:
+                return task_budget.stop_message
+            if steering_waiting is not None and steering_waiting():
+                return SUPERSEDED_TOOL_MESSAGE
+            return None
+
+        async def skip_remaining(reason: str, *, verify_pending: bool = False) -> list[ToolResult]:
+            detail = reason
             if verify_pending and context.verifier is not None:
                 detail += "\n\n" + await self._verify_tool_changes(context, emit)
             for call in calls[len(results) :]:
                 result = ToolResult.failure(detail)
-                detail = SUPERSEDED_TOOL_MESSAGE
+                detail = reason
                 await self._record_tool_call(
                     session,
                     call,
@@ -1421,8 +1512,8 @@ class AgentLoop:
             batch = list(group)
             if is_read and len(batch) > 1:
                 for offset in range(0, len(batch), _MAX_PARALLEL_READS):
-                    if steering_waiting is not None and steering_waiting():
-                        return await skip_remaining()
+                    if detail := stop_reason():
+                        return await skip_remaining(detail)
                     chunk = batch[offset : offset + _MAX_PARALLEL_READS]
                     read_contexts = [replace(context, read_hashes={}) for _ in chunk]
                     async with asyncio.TaskGroup() as workers:
@@ -1450,8 +1541,8 @@ class AgentLoop:
                 continue
             pending = False
             for index, call in enumerate(batch):
-                if steering_waiting is not None and steering_waiting():
-                    return await skip_remaining(verify_pending=pending)
+                if detail := stop_reason():
+                    return await skip_remaining(detail, verify_pending=pending)
                 defer = (
                     call.name in FILE_CHANGE_TOOLS
                     and index + 1 < len(batch)
@@ -1568,7 +1659,7 @@ class AgentLoop:
                         await self._emit_checkpoint(checkpoint_id, emit)
                 if (
                     request.kind == "write"
-                    and call.name in {"edit_file", "write_file", "task"}
+                    and call.name in FILE_CHANGE_TOOLS | {"task"}
                     and context.verifier is not None
                     and context.verify_baseline is None
                 ):
@@ -1632,7 +1723,7 @@ class AgentLoop:
             call.arguments_valid
             and session.mode != "plan"
             and context.checkpointer is not None
-            and call.name in {"write_file", "edit_file", "bash", "task"}
+            and call.name in FILE_CHANGE_TOOLS | {"bash", "task"}
         ):
             checkpoint_id = await timed(
                 "checkpoint",
@@ -1663,6 +1754,10 @@ class AgentLoop:
         context.verify_report = report.model_copy(update={"summary": summary})
         context.verify_failed = verdict in {"regression", "unverified"}
         context.verify_pre_existing = verdict == "pre_existing"
+        self.store.append_trajectory(
+            context.session_id,
+            {"type": "verification", "verdict": verdict, "summary": summary[:2000]},
+        )
         await emit(
             "verifier",
             {
@@ -1742,7 +1837,7 @@ class AgentLoop:
                 "todo.update",
                 {"items": [item.model_dump(mode="json") for item in context.todos]},
             )
-        if call.name in {"edit_file", "write_file"} and result.ok:
+        if call.name in FILE_CHANGE_TOOLS and result.ok:
             patch = data.get("diff") if isinstance(data, dict) else None
             if (not isinstance(patch, str) or not patch) and call.name == "edit_file":
                 old = str(call.arguments.get("old_string", ""))

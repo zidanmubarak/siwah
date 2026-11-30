@@ -30,7 +30,9 @@ from ..core.cron import CronScheduler
 from ..core.loop import AgentLoop, RunResult
 from ..core.questions import Question
 from ..core.review import BackgroundReview, review_prompt
+from ..core.selected_undo import UndoConflict, UndoSelection, UndoUnavailable
 from ..core.storage import Session, Store
+from ..core.task_budget import TaskBudget
 from ..core.timing import RunTiming, active_timing
 from ..core.types import Message, MessageAttachment, ModelInfo, Usage
 from ..harness.lessons import read_lessons
@@ -53,7 +55,7 @@ from ..sandbox import Sandbox
 from ..tools.base import EventEmitter, ToolContext, ToolRegistry
 from ..tools.runtime import BashTool, default_tools
 from .events import EventBus
-from .schema import QuestionRequest
+from .schema import QuestionRequest, SelectedUndoRequest
 
 PERMISSION_TIMEOUT_S = 300.0
 QUESTION_TIMEOUT_S = 300.0
@@ -130,6 +132,7 @@ class DaemonRuntime:
         self._questions: dict[str, tuple[QuestionRequest, asyncio.Future[str | None]]] = {}
         self._aborting: set[str] = set()
         self._background_pending: set[str] = set()
+        self._task_budgets: dict[str, TaskBudget] = {}
         self._background_tasks: set[asyncio.Task[Any]] = set()
         self._background_retries: dict[str, asyncio.TimerHandle] = {}
         self._watermarks: dict[str, int] = {}
@@ -544,6 +547,23 @@ class DaemonRuntime:
             with self._operation_lock:
                 self._workspace_operations.discard(workspace)
 
+    def _run_task_budget(self, session_id: str, *, continuation: bool) -> TaskBudget | None:
+        if continuation:
+            return self._task_budgets.get(session_id)
+        limit = self.config.agent.interactive_max_spend
+        if limit is None:
+            self._task_budgets.pop(session_id, None)
+            return None
+
+        async def notify(data: dict[str, Any]) -> None:
+            await self.bus(session_id).publish(
+                "budget.warning", data, turn_id=self._active_run_ids.get(session_id)
+            )
+
+        budget = TaskBudget(limit, notify)
+        self._task_budgets[session_id] = budget
+        return budget
+
     async def _run(
         self,
         session: Session,
@@ -565,6 +585,7 @@ class DaemonRuntime:
             self.store.update_session(session.id, metadata=metadata)
         matches_pinned_tag = metadata.get("observation_harness_tag") == tag
         allowance_before = self.store.usage_totals(session.id).allowance
+        task_budget = self._run_task_budget(session.id, continuation=continuation)
         tools = errors = 0
         models: set[str] = set()
 
@@ -626,6 +647,7 @@ class DaemonRuntime:
                 background_sink=self._deliver_background_result,
                 track_background=self._track_background_task,
                 continuation=continuation,
+                task_budget=task_budget,
             )
         except asyncio.CancelledError:
             cancelled = True
@@ -671,7 +693,9 @@ class DaemonRuntime:
                 and self.config.agent.background_review
                 and run_result.steps >= max(1, self.config.agent.background_review_min_steps)
             ):
-                self._maybe_background_review(session, run_result, resolve_permission, emit)
+                self._maybe_background_review(
+                    session, run_result, resolve_permission, emit, task_budget
+                )
 
     def _maybe_background_review(
         self,
@@ -679,8 +703,9 @@ class DaemonRuntime:
         result: RunResult,
         permission_resolver,
         emit,
+        task_budget: TaskBudget | None,
     ) -> None:
-        if self._closing:
+        if self._closing or (task_budget is not None and task_budget.exhausted):
             return
         calls = self.store.get_tool_calls(session.id)
         if any(call.get("name") in {"lesson_write", "skill_manage"} for call in calls[-20:]):
@@ -694,6 +719,7 @@ class DaemonRuntime:
             emit=emit,
             permission_resolver=permission_resolver,
             track_background=self._track_background_task,
+            task_budget=task_budget,
         )
         prompt = review_prompt(self.store, session, steps=result.steps)
 
@@ -1033,42 +1059,13 @@ class DaemonRuntime:
             return result.stdout
 
         if scope == "turn":
-            # Oldest-first snapshots. A new initial checkpoint marks a new turn.
-            records = self.store.list_checkpoints(session_id, limit=10_000)
-            anchors = [
-                index
-                for index, row in enumerate(records)
-                if row["label"] == "initial"
-                and (checkpoint_id is None or checkpoint_id == row["id"])
-            ]
-            if not anchors:
+            manager = CheckpointManager(workspace, session_id, store=self.store)
+            turn = manager.turn_range(checkpoint_id, end_checkpoint_id)
+            if turn is None:
                 return {"scope": scope, "files": [], "available": False, "truncated": False}
-            anchor = anchors[-1]
-            next_turn = next(
-                (i for i in range(anchor + 1, len(records)) if records[i]["label"] == "initial"),
-                len(records),
-            )
-            start = records[anchor]
-            end = next(
-                (
-                    row
-                    for row in reversed(records[anchor + 1 : next_turn])
-                    if str(row["label"]).split(":", 1)[0]
-                    in {"write_file", "edit_file", "bash", "task"}
-                ),
-                start,
-            )
-            if end_checkpoint_id is not None:
-                pinned = next(
-                    (row for row in records[anchor:next_turn] if row["id"] == end_checkpoint_id),
-                    None,
-                )
-                if pinned is None:
-                    raise ValueError("The requested snapshot is not in this turn")
-                end = pinned
+            start, end = turn
             base = start["id"]
             end_id = end["id"]
-            manager = CheckpointManager(workspace, session_id, store=self.store)
             if not manager.git_dir.is_dir():
                 return {"scope": scope, "files": [], "available": False, "truncated": False}
             prefix = ["git", "--git-dir", str(manager.git_dir), "--work-tree", str(workspace)]
@@ -1173,6 +1170,60 @@ class DaemonRuntime:
             "available": True,
             "truncated": len(paths) > 100,
         }
+
+    def selected_undo(self, session_id: str, request: SelectedUndoRequest) -> dict[str, Any]:
+        if (request.action == "apply") != (request.token is not None):
+            raise UndoUnavailable("Applying selected undo requires a reviewed preview token.")
+        operation = (
+            self._exclusive_operation(session_id)
+            if request.action == "apply"
+            else contextlib.nullcontext()
+        )
+        with operation:
+            session = self.store.get_session(session_id)
+            if session is None:
+                raise UndoUnavailable("Session not found.")
+            if session.mode == "plan":
+                raise UndoUnavailable("Switch to build mode before undoing changes.")
+            workspace = Path(session.cwd).resolve()
+            if not self.config.checkpoints.enabled:
+                raise UndoUnavailable("Selected undo requires checkpoints.")
+            manager = CheckpointManager(workspace, session_id, store=self.store)
+            selection = UndoSelection.load(
+                manager,
+                PermissionPolicy(workspace, self.config.permissions),
+                request.base,
+                request.end,
+                request.path,
+            )
+            if request.action == "choices":
+                return {"hunks": selection.choices()}
+            plan = selection.plan(request.hunk)
+            patch, token = plan.preview()
+            if request.action == "preview":
+                return {"patch": patch, "token": token}
+            if token != request.token:
+                raise UndoConflict("This file changed. Open a new undo preview.")
+
+            def snapshot() -> str:
+                checkpoint = manager.snapshot("before selected undo", allow_empty=True)
+                if checkpoint is None:
+                    raise UndoUnavailable("Could not preserve a checkpoint before selected undo.")
+                return checkpoint
+
+            checkpoint = plan.apply(snapshot)
+            self.store.append_trajectory(
+                session.id,
+                {
+                    "type": "selected_undo",
+                    "checkpoint_id": checkpoint,
+                    "base": request.base,
+                    "end": request.end,
+                    "path": request.path,
+                    "hunk": request.hunk,
+                },
+            )
+            return {"checkpoint_id": checkpoint}
 
     def create_checkpoint(self, session_id: str, label: str | None = None) -> dict[str, Any]:
         with self._exclusive_operation(session_id):
@@ -1503,6 +1554,7 @@ class DaemonRuntime:
                 retry.cancel()
             self._background_retries.clear()
             self._background_pending.clear()
+            self._task_budgets.clear()
         for task in tasks:
             task.cancel()
         for task in tasks:

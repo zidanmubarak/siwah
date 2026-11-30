@@ -85,6 +85,32 @@ function tool(id: string, path = "same.py", name = "edit_file"): ToolView {
   }
 }
 
+test("notebook edits identify their cells on one diff card each", async () => {
+  readyStore()
+  const path = "demo.ipynb"
+  const sample = message({
+    toolCalls: [
+      { ...tool("noop", path, "edit_notebook"), edited: false },
+      { ...tool("first", path, "edit_notebook"), edited: true },
+      { ...tool("second", path, "edit_notebook"), edited: true },
+    ],
+    diffs: [
+      { path, patch: "@@ -1 +1 @@ cell 1 (markdown, id=intro)\n-before\n+after" },
+      { path, patch: "@@ -1 +1 @@ cell 2 (code, id=train)\n-x = 1\n+x = 2" },
+    ],
+  })
+  const setup = await testRender(() => <MessageView message={sample} />, { width: 100, height: 25 })
+  try {
+    await setup.renderOnce()
+    const frame = setup.captureCharFrame()
+    expect(frame).toContain("edit_notebook  cell 1 (markdown, id=intro) · demo.ipynb")
+    expect(frame).toContain("edit_notebook  cell 2 (code, id=train) · demo.ipynb")
+    expect(frame).toContain("x = 2")
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
 function descendants(root: Renderable): Renderable[] {
   return root.getChildren().flatMap((child) => [child, ...descendants(child)])
 }

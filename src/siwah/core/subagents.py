@@ -19,6 +19,7 @@ from ..tools.base import Tool, ToolRegistry
 from .background import BackgroundResult, BackgroundSink
 from .questions import AskUser
 from .storage import Session, Store
+from .task_budget import TaskBudget
 
 PermissionResolver = Callable[[PermissionRequest, str], Awaitable[Approval]]
 EventSink = Callable[[str, dict[str, Any]], Awaitable[None]]
@@ -26,6 +27,7 @@ BackgroundTracker = Callable[[asyncio.Task[Any]], None]
 
 READ_ONLY_TOOLS = {
     "read_file",
+    "read_notebook",
     "glob",
     "grep",
     "repo_map",
@@ -43,8 +45,10 @@ READ_ONLY_TOOLS = {
 }
 DEFAULT_GENERAL_TOOLS = {
     "read_file",
+    "read_notebook",
     "write_file",
     "edit_file",
+    "edit_notebook",
     "glob",
     "grep",
     "bash",
@@ -199,6 +203,7 @@ class SubagentManager:
         root: Path | str | None = None,
         background_sink: BackgroundSink | None = None,
         track_background: BackgroundTracker | None = None,
+        task_budget: TaskBudget | None = None,
     ) -> None:
         self.config = config
         self.store = store
@@ -211,6 +216,7 @@ class SubagentManager:
         self.root = root
         self.background_sink = background_sink
         self.track_background = track_background
+        self.task_budget = task_budget
         self._background_tasks: set[asyncio.Task[Any]] = set()
         self.specs: dict[str, SubagentSpec] = {}
         self.reload_specs()
@@ -349,6 +355,7 @@ class SubagentManager:
                         role=spec.role,
                         max_steps=self.config.subagents.max_steps,
                         max_allowance=self.config.subagents.max_allowance,
+                        task_budget=self.task_budget,
                     )
                 finally:
                     await loop.close_jobs()
