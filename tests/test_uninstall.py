@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import stat
 from dataclasses import replace
 from pathlib import Path
 
@@ -75,6 +77,27 @@ def test_execute_purge_removes_data_and_home(tmp_path: Path, monkeypatch: pytest
     assert result.errors == ()
     assert not home.exists()
     assert any("state.db" in str(path) for path in result.removed)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows Git objects are read-only")
+def test_execute_purge_removes_read_only_git_objects(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    home = _home(tmp_path, monkeypatch)
+    object_file = home / "checkpoints" / "session" / "objects" / "00" / "fixture"
+    object_file.parent.mkdir(parents=True)
+    object_file.write_bytes(b"git object")
+    os.chmod(object_file, stat.S_IREAD)
+    update_check = home / "update-check.json"
+    os.chmod(update_check, stat.S_IREAD)
+    assert not os.access(object_file, os.W_OK)
+    assert not os.access(update_check, os.W_OK)
+    monkeypatch.setattr(uninstall, "_stop_daemon", lambda: [])
+    plan = uninstall.build_uninstall_plan(purge=True)
+    plan = replace(plan, tool=uninstall.ToolRemoval(""))
+    result = uninstall.execute_plan(plan)
+    assert result.errors == ()
+    assert not home.exists()
 
 
 def test_execute_keep_data_removes_tui_and_runtime(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

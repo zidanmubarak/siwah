@@ -12,10 +12,13 @@ import contextlib
 import os
 import shutil
 import signal
+import stat
 import subprocess
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from .kernel.supervisor import read_runtime
 from .paths import siwah_home
@@ -209,6 +212,15 @@ def plan_lines(plan: UninstallPlan) -> list[str]:
     return lines
 
 
+def _remove_readonly(func: Callable[..., Any], path: str, exc_info: tuple[Any, ...]) -> None:
+    """Clear the Windows read-only bit that Git sets on object files."""
+    error = exc_info[1]
+    if not isinstance(error, PermissionError):
+        raise error
+    os.chmod(path, stat.S_IREAD | stat.S_IWRITE)
+    func(path)
+
+
 def _remove_path(path: Path, *, home: Path | None = None) -> str | None:
     if home is not None:
         try:
@@ -218,9 +230,13 @@ def _remove_path(path: Path, *, home: Path | None = None) -> str | None:
             return f"cannot resolve {path}: {exc}"
     try:
         if path.is_dir() and not path.is_symlink():
-            shutil.rmtree(path, ignore_errors=False)
+            shutil.rmtree(path, ignore_errors=False, onerror=_remove_readonly)
         else:
-            path.unlink(missing_ok=True)
+            try:
+                path.unlink(missing_ok=True)
+            except PermissionError:
+                os.chmod(path, stat.S_IREAD | stat.S_IWRITE)
+                path.unlink(missing_ok=True)
     except FileNotFoundError:
         return None
     except OSError as exc:

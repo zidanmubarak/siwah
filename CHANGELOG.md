@@ -3,6 +3,12 @@
 All notable public changes are recorded here. The format follows Keep a
 Changelog, and the project uses semantic versioning.
 
+## [1.3.3] — 2026-11-30
+
+### Fixed
+
+- Remove read-only Git object files during `siwah uninstall --purge` on Windows.
+
 ## [1.3.2] — 2026-11-30
 
 ### Fixed

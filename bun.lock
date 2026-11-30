@@ -7,7 +7,7 @@
     },
     "ui/tui": {
       "name": "@siwah/tui",
-      "version": "1.3.2",
+      "version": "1.3.3",
       "dependencies": {
         "@opentui/core": "0.8.3",
         "@opentui/solid": "0.8.3",
