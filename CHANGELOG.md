@@ -3,6 +3,12 @@
 All notable public changes are recorded here. The format follows Keep a
 Changelog, and the project uses semantic versioning.
 
+## [1.3.2] — 2026-11-30
+
+### Fixed
+
+- Publish the 1.3.1 reliability fixes to PyPI after a cross-platform type-check correction in the Windows shell helper.
+
 ## [1.3.1] — 2026-11-30
 
 ### Fixed

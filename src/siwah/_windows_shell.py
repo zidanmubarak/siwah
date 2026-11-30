@@ -7,9 +7,15 @@ import os
 import subprocess
 import sys
 from ctypes import wintypes
+from typing import Any
 
 _JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
 _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
+
+
+def _win_api(name: str) -> Any:
+    """Return a Windows-only ctypes attribute without breaking other platforms."""
+    return getattr(ctypes, name)
 
 
 class _BasicLimits(ctypes.Structure):
@@ -49,7 +55,7 @@ class _ExtendedLimits(ctypes.Structure):
 
 
 def _own_process_tree() -> None:
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel = _win_api("WinDLL")("kernel32", use_last_error=True)
     create = kernel.CreateJobObjectW
     create.argtypes = [wintypes.LPVOID, wintypes.LPCWSTR]
     create.restype = wintypes.HANDLE
@@ -65,13 +71,13 @@ def _own_process_tree() -> None:
 
     handle = create(None, None)
     if not handle:
-        raise ctypes.WinError(ctypes.get_last_error())
+        raise _win_api("WinError")(_win_api("get_last_error")())
     limits = _ExtendedLimits()
     limits.BasicLimitInformation.LimitFlags = _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
     if not configure(
         handle, _JOB_OBJECT_EXTENDED_LIMIT_INFORMATION, ctypes.byref(limits), ctypes.sizeof(limits)
     ) or not assign(handle, current_process()):
-        raise ctypes.WinError(ctypes.get_last_error())
+        raise _win_api("WinError")(_win_api("get_last_error")())
     # The non-inheritable handle stays open until this worker exits. The OS
     # closes it even if the worker is terminated or its command has exited.
 
@@ -84,7 +90,7 @@ def main() -> int:
             sys.argv[2] if via_system_shell else sys.argv[2:],
             shell=via_system_shell,
             stdin=subprocess.DEVNULL,
-            creationflags=subprocess.CREATE_NO_WINDOW,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
     except OSError as exc:
         # Do not run a command whose descendants cannot be managed.
