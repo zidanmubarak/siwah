@@ -60,6 +60,9 @@ class OpenAIChatAdapter(ProviderAdapter):
     def cached_model(self, model: str) -> ModelInfo | None:
         return self._models.get(model)
 
+    def clear_catalog(self) -> None:
+        self._models.clear()
+
     async def aclose(self) -> None:
         await self._client.aclose()
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 
@@ -39,6 +40,33 @@ def provider_config(**overrides) -> ProviderConfig:
     }
     values.update(overrides)
     return ProviderConfig(**values)
+
+
+async def test_model_catalog_reuses_recent_result_and_refreshes_after_invalidation(tmp_path: Path):
+    requests = 0
+
+    async def models(_request: httpx.Request) -> httpx.Response:
+        nonlocal requests
+        requests += 1
+        await asyncio.sleep(0)
+        return httpx.Response(200, json={"data": [{"id": f"model-{requests}"}]})
+
+    registry = ProviderRegistry(
+        Config(providers={"mock": provider_config()}),
+        AuthStore(tmp_path / "auth.json"),
+        transport=httpx.MockTransport(models),
+    )
+    try:
+        first, concurrent = await asyncio.gather(
+            registry.list_models("mock"), registry.list_models("mock")
+        )
+        assert first == concurrent == await registry.list_models("mock")
+        assert requests == 1
+        registry.invalidate_catalog("mock")
+        assert registry.cached_model("mock", "model-1") is None
+        assert [model.id for model in await registry.list_models("mock")] == ["model-2"]
+    finally:
+        await registry.aclose()
 
 
 def test_openai_chat_streams_text_reasoning_tool_and_allowance(tmp_path: Path):

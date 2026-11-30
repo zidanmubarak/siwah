@@ -210,6 +210,11 @@ def test_memory_and_quick_notes(tmp_path: Path, monkeypatch):
     assert changed and note_path.exists()
     assert "parser fix" in note_path.read_text(encoding="utf-8")
 
+    long_note = "long note " + "x" * 9000
+    _, changed = quick_note(long_note)
+    assert changed
+    assert long_note in note_path.read_text(encoding="utf-8")
+
     try:
         write_memory(workspace, target="user", content="token=" + "a" * 30)
     except ValueError as exc:

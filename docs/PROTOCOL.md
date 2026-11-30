@@ -1,6 +1,6 @@
 # Daemon protocol
 
-Status: **stable for siwah 1.3.3**. Protocol version: `0.1`.
+Status: **stable for siwah 1.3.4**. Protocol version: `0.1`.
 
 The protocol version is independent of the application version. Within protocol
 `0.1`, changes are additive: new optional fields and endpoints may appear, but
@@ -33,7 +33,7 @@ described here is an implementation detail.
 ```json
 {
   "name": "siwah",
-  "version": "1.3.3",
+  "version": "1.3.4",
   "protocol": "0.1",
   "daemon_started_at": "2026-11-19T00:00:00Z",
   "default_effort": null,
@@ -131,7 +131,12 @@ Notes:
 - `GET /v1/models` without `provider` enumerates every configured provider.
   A provider that fails includes an `error` field instead of failing the whole
   catalog. A provider with no credential is reported as missing without a
-  network request.
+  network request. Successful provider lists may be reused for 30 seconds.
+- `GET /v1/mcp?refresh=false` reports configured servers and their last
+  observed status without connecting. An enabled server that has not been
+  checked is `unprobed`. The default `refresh=true` checks enabled servers
+  with bounded concurrency. `POST /v1/mcp/{name}/restart` reconnects that
+  server only.
 - `POST /v1/providers/defaults` appends missing built-in provider presets to the
   config without replacing existing provider tables, then reloads the registry.
   It is safe to call when providers already exist.

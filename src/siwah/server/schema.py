@@ -255,7 +255,7 @@ class InitMemoryResponse(BaseModel):
 class QuickNoteRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    content: str = Field(min_length=1, max_length=8000)
+    content: str = Field(min_length=1)
 
 
 class QuickNoteResponse(BaseModel):

@@ -8,11 +8,19 @@ import {
   ellipsis,
   formatTokens,
   isDiffLike,
+  isQuickNote,
   loadPromptHistory,
   previewLines,
   savePromptHistory,
   toolCallSummary,
 } from "../src/util"
+
+test("quick notes are short single-line hash input while long text stays a prompt", () => {
+  expect(isQuickNote("# remember this")).toBe(true)
+  expect(isQuickNote("# Heading\n\nA long pasted prompt")).toBe(false)
+  expect(isQuickNote(`# ${"x".repeat(9_000)}`)).toBe(false)
+  expect(isQuickNote("ordinary prompt")).toBe(false)
+})
 
 test("ellipsis never exceeds the requested width", () => {
   expect(ellipsis("short", 10)).toBe("short")

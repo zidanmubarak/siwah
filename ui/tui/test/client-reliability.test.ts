@@ -127,3 +127,47 @@ test("incompatible handshake refuses before loading other daemon endpoints", asy
     else process.env.SIWAH_TOKEN = previousToken
   }
 })
+
+test("startup finishes local hydration while model discovery waits", async () => {
+  const previousServer = process.env.SIWAH_SERVER
+  const previousToken = process.env.SIWAH_TOKEN
+  process.env.SIWAH_SERVER = runtime.baseUrl
+  process.env.SIWAH_TOKEN = runtime.token
+  const catalog = Promise.withResolvers<Response>()
+  const fetchMock = mockFetch(async (input) => {
+    switch (new URL(String(input)).pathname) {
+      case "/v1/meta":
+        return Response.json({
+          name: "siwah",
+          version: "fixture",
+          protocol: "0.1",
+          daemon_started_at: "",
+          capabilities: {},
+        })
+      case "/v1/models":
+        return catalog.promise
+      case "/v1/sessions":
+        return Response.json({ sessions: [] })
+      default:
+        return Response.json({})
+    }
+  })
+  const store = new TuiStore()
+  const startup = store.initialize()
+  try {
+    expect(await Promise.race([startup.then(() => true), Bun.sleep(500).then(() => false)])).toBe(
+      true,
+    )
+    expect(store.connection()).toBe("online")
+    expect(store.modelsLoading()).toBe(true)
+  } finally {
+    catalog.resolve(Response.json({ providers: [], roles: {} }))
+    await startup
+    await store.reloadModels()
+    fetchMock.mockRestore()
+    if (previousServer === undefined) delete process.env.SIWAH_SERVER
+    else process.env.SIWAH_SERVER = previousServer
+    if (previousToken === undefined) delete process.env.SIWAH_TOKEN
+    else process.env.SIWAH_TOKEN = previousToken
+  }
+})

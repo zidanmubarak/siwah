@@ -277,6 +277,7 @@ export class TuiStore {
   readonly queuedPrompts = callableSignal<QueuedPrompt[]>([])
   private queueEventSeq = -1
   readonly models = callableSignal<ModelCatalog | null>(null)
+  readonly modelsLoading = callableSignal(false)
   readonly meta = callableSignal<Meta | null>(null)
   readonly updateStatus = callableSignal<UpdateStatus | null>(null)
   readonly auth = callableSignal<AuthStatus | null>(null)
@@ -328,6 +329,14 @@ export class TuiStore {
   readonly hiddenSessions = callableSignal<string[]>([])
   readonly todosHidden = callableSignal(false)
   readonly mcpServers = callableSignal<McpServerStatus[]>([])
+  readonly mcpLoading = callableSignal(false)
+  readonly mcpError = callableSignal<string | null>(null)
+  private modelLoad: Promise<void> | null = null
+  private modelReady: Promise<void> | null = null
+  private startupAuth: Promise<void> | null = null
+  private mcpLoad: Promise<void> | null = null
+  private mcpRefreshedAt = Number.NEGATIVE_INFINITY
+  private readonly mcpRestarts = new Set<string>()
   private readonly promptHistory: string[] = []
   private historyIndex = 0
   private api: SiwahApi | null = null
@@ -582,15 +591,15 @@ export class TuiStore {
       // A launch is the moment the user expects to hear about a new release;
       // do not let a stale on-disk cache hide a version published today.
       void this.checkForUpdate(true)
-      await Promise.all([
-        this.reloadSessions(),
-        this.reloadModels(),
-        this.reloadAuth(),
-        this.reloadEvolution(),
-        this.reloadCommands(),
-        this.reloadPermissionMode(),
-      ])
-      void this.loadFiles()
+      const auth = this.reloadAuth()
+      this.startupAuth = auth
+      void this.reloadModels()
+      void auth.then(() => {
+        this.startupAuth = null
+      })
+      void this.reloadEvolution()
+      void this.reloadCommands()
+      await Promise.all([this.reloadSessions(), auth, this.reloadPermissionMode()])
       const requested = process.env.SIWAH_PERMISSION_MODE
       if (requested === "ask" || requested === "auto-edit" || requested === "yolo") {
         try {
@@ -613,7 +622,13 @@ export class TuiStore {
         const needsKey = providers.some(
           (provider) => Boolean(provider.env) && !provider.env_set && !provider.file_set,
         )
-        if (this.sessions().length === 0 && !ready && needsKey) {
+        if (
+          !this.dialog() &&
+          !this.session() &&
+          this.sessions().length === 0 &&
+          !ready &&
+          needsKey
+        ) {
           this.dialog({ type: "connect" })
         }
       }
@@ -700,13 +715,42 @@ export class TuiStore {
     }
   }
 
-  async reloadModels(): Promise<void> {
-    if (!this.api) return
-    try {
-      const catalog = await this.api.models()
+  reloadModels(replace = false): Promise<void> {
+    const api = this.api
+    if (!api) return Promise.resolve()
+    if (this.modelLoad && !replace) return this.modelLoad
+    const { promise: ready, resolve } = Promise.withResolvers<void>()
+    this.modelReady = ready
+    this.modelsLoading(true)
+    const load: Promise<void> = Promise.resolve()
+      .then(() => this.loadModelCatalog(api, () => this.modelLoad === load, resolve))
+      .finally(() => {
+        resolve()
+        if (this.modelLoad === load) {
+          this.modelLoad = null
+          this.modelReady = null
+          this.modelsLoading(false)
+        }
+      })
+    this.modelLoad = load
+    return load
+  }
+
+  private async loadModelCatalog(
+    api: SiwahApi,
+    current: () => boolean,
+    ready: () => void,
+  ): Promise<void> {
+    type Provider = NonNullable<ModelCatalog["providers"]>[number]
+    if (this.startupAuth) {
+      await this.startupAuth
+    }
+    if (!current()) return
+    const names = this.auth()?.providers?.map((item) => item.provider) ?? []
+    const publish = (catalog: ModelCatalog, defaults: Provider[]) => {
       this.models(catalog)
       if (!this.session() && !this.pendingModel() && !catalog.roles?.main) {
-        for (const provider of catalog.providers ?? []) {
+        for (const provider of defaults) {
           const first = pickChatModel(provider.provider, provider.models ?? [])
           if (first) {
             this.pendingModel(first)
@@ -714,16 +758,50 @@ export class TuiStore {
           }
         }
       }
-    } catch (error) {
-      this.notify(errorSuggestion(error), "warning")
+      if (this.session()?.model || this.pendingModel() || catalog.roles?.main) ready()
     }
+    if (!names.length) {
+      try {
+        const catalog = await api.models()
+        if (current()) publish(catalog, catalog.providers ?? [])
+      } catch (error) {
+        if (current()) this.notify(errorSuggestion(error), "warning")
+      }
+      return
+    }
+
+    let roles = this.models()?.roles
+    const previous = new Map(this.models()?.providers?.map((row) => [row.provider, row]))
+    const rows = names.map((name) => previous.get(name))
+    const finished = new Set<number>()
+    await Promise.all(
+      names.map(async (name, index) => {
+        try {
+          const catalog = await api.models(name)
+          roles = catalog.roles
+          rows[index] = catalog.providers?.find((item) => item.provider === name) ?? {
+            provider: name,
+          }
+        } catch (error) {
+          rows[index] ??= { provider: name, error: errorSuggestion(error) }
+        }
+        if (!current()) return
+        finished.add(index)
+        const pending = rows.findIndex((_, position) => !finished.has(position))
+        const defaults = rows.slice(0, pending === -1 ? rows.length : pending)
+        publish(
+          { roles, providers: rows.filter((row) => row !== undefined) },
+          defaults.filter((row) => row !== undefined),
+        )
+      }),
+    )
   }
 
   async ensureProviders(): Promise<void> {
     if (!this.api) throw new Error("daemon unavailable")
     await this.api.ensureProviders()
     await this.reloadAuth()
-    await this.reloadModels()
+    await this.reloadModels(true)
   }
 
   async login(provider: string, apiKey: string): Promise<void> {
@@ -753,13 +831,13 @@ export class TuiStore {
     if (!this.api) throw new Error("daemon unavailable")
     const response = await this.api.chatGPTSignOut(clientId)
     await this.reloadAuth()
-    await this.reloadModels()
+    await this.reloadModels(true)
     return response.revoked
   }
 
   private async refreshConnectedProvider(provider: string): Promise<void> {
     await this.reloadAuth()
-    await this.reloadModels()
+    await this.reloadModels(true)
     const catalog = this.models()?.providers?.find((item) => item.provider === provider)
     if (catalog?.error) {
       this.notify(`Connected ${provider}; catalog unavailable: ${catalog.error}`, "warning")
@@ -868,22 +946,44 @@ export class TuiStore {
     }
   }
 
-  async reloadMcp(refresh = true): Promise<void> {
-    if (!this.api) return
+  reloadMcp(): Promise<void> {
+    if (this.mcpLoad) return this.mcpLoad
+    this.mcpLoading(true)
+    const load = this.loadMcpStatus().finally(() => {
+      this.mcpLoad = null
+      this.mcpLoading(false)
+    })
+    this.mcpLoad = load
+    return load
+  }
+
+  private async loadMcpStatus(): Promise<void> {
+    const api = this.api
+    if (!api) return
+    this.mcpError(null)
     try {
-      const result = await this.api.mcpStatus(refresh)
-      this.mcpServers(result.servers ?? [])
+      const snapshot = (await api.mcpStatus(false)).servers ?? []
+      this.mcpServers(snapshot)
+      if (!snapshot.length) return
+      if (
+        snapshot.some((server) => server.status === "unprobed") ||
+        performance.now() - this.mcpRefreshedAt >= 30_000
+      ) {
+        this.mcpServers((await api.mcpStatus(true)).servers ?? [])
+        this.mcpRefreshedAt = performance.now()
+      }
     } catch (error) {
-      this.notify(errorSuggestion(error), "error")
+      this.mcpError(errorSuggestion(error))
     }
   }
 
   async restartMcp(name: string): Promise<void> {
-    if (!this.api) return
+    if (!this.api || this.mcpRestarts.has(name)) return
+    this.mcpRestarts.add(name)
     this.notify(`Reconnecting MCP server ${name}…`, "info")
     try {
       const server = await this.api.restartMcp(name)
-      await this.reloadMcp(false)
+      this.mcpServers((servers) => servers.map((item) => (item.name === name ? server : item)))
       if (server.status === "connected") {
         this.notify(
           `${name}: connected${server.tools?.length ? ` · ${server.tools.length} tools` : ""}`,
@@ -897,6 +997,8 @@ export class TuiStore {
       }
     } catch (error) {
       this.notify(errorSuggestion(error), "error")
+    } finally {
+      this.mcpRestarts.delete(name)
     }
   }
 
@@ -1059,6 +1161,19 @@ export class TuiStore {
     carryDraft = false,
   ): Promise<Session | null> {
     if (!this.api) return null
+    const current = this.scope()
+    while (
+      this.modelReady &&
+      !model &&
+      !this.pendingModel() &&
+      !this.session()?.model &&
+      !this.models()?.roles?.main
+    ) {
+      const ready = this.modelReady
+      await ready
+      if (!current()) return null
+      if (this.modelReady === ready) break
+    }
     const selectedModel = model ?? this.pendingModel() ?? this.session()?.model ?? undefined
     const mode = this.pendingMode()
     const effort = this.pendingEffort()

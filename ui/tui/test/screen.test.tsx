@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import type { ScrollBoxRenderable } from "@opentui/core"
 import { testRender } from "@opentui/solid"
 
-import type { Session } from "../src/api/client"
+import type { McpStatus, ModelCatalog, Session } from "../src/api/client"
 import { type ToolView, TuiStore } from "../src/state"
 import { resolveTheme } from "../src/theme"
 import { App } from "../src/ui/App"
@@ -1033,6 +1033,72 @@ test("model dialog lists models from the daemon catalog", async () => {
     expect(frame).toContain("model-b")
     expect(frame).toContain("mock · ctx")
   } finally {
+    setup.renderer.destroy()
+  }
+})
+
+test("/models opens immediately and shows fast providers while the first provider waits", async () => {
+  const store = readyStore()
+  store.models(null)
+  const auth = store.auth()?.providers?.[0]
+  if (!auth) throw new Error("missing test provider")
+  store.auth({
+    providers: [
+      { ...auth, provider: "slow" },
+      { ...auth, provider: "fast" },
+    ],
+  })
+  const slow = Promise.withResolvers<ModelCatalog>()
+  const fast = Promise.withResolvers<ModelCatalog>()
+  const api = { models: (name: string) => (name === "slow" ? slow.promise : fast.promise) }
+  Object.assign(store, { api })
+  const setup = await testRender(() => <App store={store} initialize={false} />, {
+    width: 100,
+    height: 30,
+  })
+  try {
+    setup.mockInput.typeText("/models")
+    setup.mockInput.pressEnter()
+    await setup.renderOnce()
+    expect(setup.captureCharFrame()).toContain("Waiting for providers")
+    fast.resolve({ providers: [{ provider: "fast", models: [{ id: "ready-model" }] }] })
+    await setup.renderOnce()
+    expect(setup.captureCharFrame()).toContain("ready-model")
+    expect(store.modelsLoading()).toBe(true)
+  } finally {
+    slow.resolve({ providers: [{ provider: "slow" }] })
+    await store.reloadModels()
+    setup.renderer.destroy()
+  }
+})
+
+test("/mcp displays known servers before their connection check finishes", async () => {
+  const store = readyStore()
+  const check = Promise.withResolvers<McpStatus>()
+  const calls: boolean[] = []
+  const snapshot = { servers: [{ name: "fixture", transport: "stdio", status: "unprobed" }] }
+  Object.assign(store, {
+    api: {
+      mcpStatus: async (refresh: boolean) => {
+        calls.push(refresh)
+        return refresh ? check.promise : snapshot
+      },
+    },
+  })
+  const setup = await testRender(() => <App store={store} initialize={false} />, {
+    width: 100,
+    height: 30,
+  })
+  try {
+    setup.mockInput.typeText("/mcp")
+    setup.mockInput.pressEnter()
+    await setup.renderOnce()
+    expect(setup.captureCharFrame()).toContain("fixture")
+    expect(setup.captureCharFrame()).toContain("Checking connections")
+    expect(calls).toEqual([false, true])
+  } finally {
+    check.resolve(snapshot as McpStatus)
+    await store.reloadMcp()
     setup.renderer.destroy()
   }
 })

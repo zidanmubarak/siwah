@@ -6,7 +6,7 @@ import { loadTuiConfig } from "../config"
 import { initPrompt, learnPrompt, reviewPrompt } from "../prompts"
 import type { PromptImage, TuiStore } from "../state"
 import type { Theme } from "../theme"
-import { copyText } from "../util"
+import { copyText, isQuickNote } from "../util"
 import { ActivityBar } from "./ActivityBar"
 import {
   DimensionsContext,
@@ -218,7 +218,7 @@ function Shell() {
       })()
       return true
     }
-    if (images.length === 0 && value.startsWith("#")) {
+    if (images.length === 0 && isQuickNote(value)) {
       void store.quickNote(value.slice(1).trim())
       return true
     }
@@ -255,8 +255,8 @@ function Shell() {
         store.openDialog({ type: "connect" })
         return
       case "/models":
-        await store.reloadModels()
         store.openDialog({ type: "models" })
+        void store.reloadModels()
         return
       case "/sessions":
         await store.reloadSessions()
@@ -323,8 +323,8 @@ function Shell() {
         store.openDialog({ type: "learned" })
         return
       case "/mcp":
-        await store.reloadMcp()
         store.openDialog({ type: "mcp" })
+        void store.reloadMcp()
         return
       case "/memory":
         store.openDialog({ type: "memory" })

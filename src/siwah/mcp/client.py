@@ -29,6 +29,7 @@ from .oauth import McpAuthRequired, McpOAuthError, OAuthClient, oauth_status
 MCP_PROTOCOL_VERSION = "2025-06-18"
 MCP_CONFIG_NAME = "mcp.json"
 _MAX_PAGES = 100
+_MAX_CONCURRENT_TOOL_PROBES = 4
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _BEARER_TOKEN = re.compile(r"[A-Za-z0-9._~+/=-]+")
 
@@ -42,6 +43,13 @@ class McpToolInfo:
     name: str
     description: str
     input_schema: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class _ToolProbe:
+    tools: list[McpToolInfo] | None
+    error: str | None
+    latency_ms: float
 
 
 @dataclass(frozen=True)
@@ -429,6 +437,7 @@ class HttpMcpClient:
         self._id = 0
         self._session_id: str | None = None
         self._initialized = False
+        self._connect_lock = asyncio.Lock()
         self._http: httpx.AsyncClient | None = None
 
     def _client(self) -> httpx.AsyncClient:
@@ -512,19 +521,22 @@ class HttpMcpClient:
         return response
 
     async def initialize(self) -> None:
-        result = await self.request(
-            "initialize",
-            {
-                "protocolVersion": MCP_PROTOCOL_VERSION,
-                "capabilities": {},
-                "clientInfo": {"name": "siwah", "version": "0.4"},
-            },
-        )
-        version = result.get("protocolVersion")
-        if isinstance(version, str) and version:
-            self.protocol_version = version
-        await self.notify("notifications/initialized", {})
-        self._initialized = True
+        async with self._connect_lock:
+            if self._initialized:
+                return
+            result = await self.request(
+                "initialize",
+                {
+                    "protocolVersion": MCP_PROTOCOL_VERSION,
+                    "capabilities": {},
+                    "clientInfo": {"name": "siwah", "version": "0.4"},
+                },
+            )
+            version = result.get("protocolVersion")
+            if isinstance(version, str) and version:
+                self.protocol_version = version
+            await self.notify("notifications/initialized", {})
+            self._initialized = True
 
     async def list_tools(self) -> list[McpToolInfo]:
         if not self._initialized:
@@ -762,6 +774,10 @@ class McpManager:
         self.include_plugins = include_plugins
         self._clients: dict[str, StdioMcpClient | HttpMcpClient] = {}
         self._tools: dict[str, list[McpToolInfo]] = {}
+        self._tool_status: dict[str, _ToolProbe] = {}
+        self._pending_tool_probes: dict[str, asyncio.Task[_ToolProbe]] = {}
+        self._tool_probe_slots = asyncio.Semaphore(_MAX_CONCURRENT_TOOL_PROBES)
+        self._client_lifecycle = asyncio.Lock()
         self._resources: dict[str, list[McpResourceInfo]] = {}
         self._prompts: dict[str, list[McpPromptInfo]] = {}
         self.last_errors: dict[str, str] = {}
@@ -810,71 +826,113 @@ class McpManager:
     async def status(self, *, refresh: bool = True) -> list[dict[str, Any]]:
         """Return connectivity and tool counts for every configured server."""
 
-        result: list[dict[str, Any]] = []
-        errors: dict[str, str] = {}
-        for info in self.describe():
-            base: dict[str, Any] = {
-                "name": info.name,
-                "transport": info.transport,
-                "description": info.description,
-                "enabled": info.enabled,
-                "valid": info.valid,
-                "auth": info.auth,
-                "oauth": oauth_status(info.name) if info.auth == "oauth" else "none",
-                "tools": [],
-                "latency_ms": None,
-                "error": info.error,
-            }
-            if not info.valid:
-                base["status"] = "invalid"
-                result.append(base)
-                continue
-            if not info.enabled:
-                base["status"] = "disabled"
-                result.append(base)
-                continue
-            started = time.monotonic()
-            try:
-                if refresh or info.name not in self._tools:
-                    self._tools[info.name] = await self._client(info.name).list_tools()
-                tools = self._tools[info.name]
-                base.update(
-                    {
-                        "status": "connected",
-                        "tools": [tool.name for tool in tools],
-                        "latency_ms": round((time.monotonic() - started) * 1000, 1),
-                    }
-                )
-            except Exception as exc:
-                errors[info.name] = str(exc)
-                base.update(
-                    {
-                        "status": "error",
-                        "error": str(exc),
-                        "latency_ms": round((time.monotonic() - started) * 1000, 1),
-                    }
-                )
-            result.append(base)
-        self.last_errors = errors
-        return result
+        if refresh:
+            await self.list_tools_report(refresh=True)
+        return [self._status_row(info) for info in self.describe()]
 
-    async def restart(self, name: str) -> dict[str, Any]:
-        """Drop one cached client and reconnect it, then return its status."""
+    def _status_row(self, info: McpServerInfo) -> dict[str, Any]:
+        base: dict[str, Any] = {
+            "name": info.name,
+            "transport": info.transport,
+            "description": info.description,
+            "enabled": info.enabled,
+            "valid": info.valid,
+            "auth": info.auth,
+            "oauth": oauth_status(info.name) if info.auth == "oauth" else "none",
+            "status": "unprobed",
+            "tools": [],
+            "latency_ms": None,
+            "error": info.error,
+        }
+        if not info.valid:
+            base["status"] = "invalid"
+        elif not info.enabled:
+            base["status"] = "disabled"
+        elif (probe := self._tool_status.get(info.name)) is not None:
+            base.update(
+                status="error" if probe.error is not None else "connected",
+                tools=[tool.name for tool in probe.tools or ()],
+                latency_ms=probe.latency_ms,
+                error=probe.error,
+            )
+        return base
 
-        if name not in self.servers:
-            raise McpError(f"Unknown MCP server: {name}")
+    def _start_tool_probe(self, name: str) -> asyncio.Task[_ToolProbe]:
+        if name not in self._pending_tool_probes:
+            self._pending_tool_probes[name] = asyncio.create_task(self._probe_tools(name))
+        return self._pending_tool_probes[name]
+
+    async def _probe_tools(self, name: str) -> _ToolProbe:
+        try:
+            async with self._tool_probe_slots:
+                started = time.monotonic()
+                tools = None
+                error = None
+                try:
+                    tools = await self._client(name).list_tools()
+                    self._tools[name] = tools
+                except Exception as exc:
+                    error = str(exc)
+                result = _ToolProbe(tools, error, round((time.monotonic() - started) * 1000, 1))
+                self._tool_status[name] = result
+                return result
+        finally:
+            self._pending_tool_probes.pop(name, None)
+
+    @staticmethod
+    async def _wait_for_tool_probe(task: asyncio.Task[_ToolProbe]) -> _ToolProbe | None:
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            # Restart or reload may discard a shared probe. Keep cancellation
+            # from an actual caller separate from this per-server reset.
+            caller = asyncio.current_task()
+            if task.cancelled() and caller is not None and not caller.cancelling():
+                return None
+            raise
+
+    async def _drop_server(self, name: str) -> None:
+        if (task := self._pending_tool_probes.pop(name, None)) is not None:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
         client = self._clients.pop(name, None)
         if client is not None:
             await client.close()
         self._tools.pop(name, None)
+        self._tool_status.pop(name, None)
         self._resources.pop(name, None)
         self._prompts.pop(name, None)
-        self.last_errors.pop(name, None)
-        statuses = await self.status(refresh=True)
-        for item in statuses:
-            if item["name"] == name:
-                return item
-        raise McpError(f"Unknown MCP server: {name}")
+
+    async def _discover_tools(
+        self, name: str, *, refresh: bool
+    ) -> tuple[list[McpToolInfo] | None, str | None]:
+        async with self._client_lifecycle:
+            if not refresh and name in self._tools:
+                return self._tools[name], None
+            task = self._start_tool_probe(name)
+        result = await self._wait_for_tool_probe(task)
+        if result is None:
+            return None, "MCP connection was reset during discovery"
+        return result.tools, result.error
+
+    async def restart(self, name: str) -> dict[str, Any]:
+        """Drop one cached client and reconnect it, then return its status."""
+
+        async with self._client_lifecycle:
+            info = next((info for info in self.describe() if info.name == name), None)
+            if info is None:
+                raise McpError(f"Unknown MCP server: {name}")
+            await self._drop_server(name)
+            self.last_errors = {
+                server: error for server, error in self.last_errors.items() if server != name
+            }
+            if not info.valid or not info.enabled:
+                return self._status_row(info)
+            task = self._start_tool_probe(name)
+        result = await self._wait_for_tool_probe(task)
+        if result is not None and result.error is not None:
+            self.last_errors = {**self.last_errors, name: result.error}
+        return self._status_row(info)
 
     def _client(self, name: str) -> StdioMcpClient | HttpMcpClient:
         if name in self._clients:
@@ -919,15 +977,16 @@ class McpManager:
         self, server: str | None = None, *, refresh: bool = False
     ) -> tuple[dict[str, list[McpToolInfo]], dict[str, str]]:
         names = [server] if server is not None else self.server_names()
+        found = await asyncio.gather(
+            *(self._discover_tools(name, refresh=refresh) for name in names)
+        )
         tools: dict[str, list[McpToolInfo]] = {}
         errors: dict[str, str] = {}
-        for name in names:
-            try:
-                if refresh or name not in self._tools:
-                    self._tools[name] = await self._client(name).list_tools()
-                tools[name] = self._tools[name]
-            except Exception as exc:
-                errors[name] = str(exc)
+        for name, (items, error) in zip(names, found, strict=True):
+            if items is not None:
+                tools[name] = items
+            elif error is not None:
+                errors[name] = error
         self.last_errors = errors
         return tools, errors
 
@@ -1003,23 +1062,30 @@ class McpManager:
         return (await self.call_result(server, tool, arguments)).text
 
     async def close(self) -> None:
-        for client in self._clients.values():
-            await client.close()
-        self._clients.clear()
-        self._tools.clear()
-        self._resources.clear()
-        self._prompts.clear()
+        async with self._client_lifecycle:
+            await self._close_clients()
+
+    async def _close_clients(self) -> None:
+        pending = tuple(self._pending_tool_probes.values())
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
+        self._pending_tool_probes.clear()
+        for name in tuple(self._clients):
+            await self._drop_server(name)
+        self._tool_status.clear()
 
     async def reload(self) -> None:
         """Reload ``mcp.json`` after the agent adds or removes a server."""
 
-        await self.close()
-        payload = load_mcp_config(self.root, include_plugins=False)
-        servers = payload.get("servers", {})
-        if self.include_plugins:
-            for name, config in plugin_mcp_servers().items():
-                servers.setdefault(name, config)
-        self.servers = servers
+        async with self._client_lifecycle:
+            await self._close_clients()
+            payload = load_mcp_config(self.root, include_plugins=False)
+            servers = payload.get("servers", {})
+            if self.include_plugins:
+                for name, config in plugin_mcp_servers().items():
+                    servers.setdefault(name, config)
+            self.servers = servers
 
 
 def mcp_context(root: Path | str | None = None) -> str:

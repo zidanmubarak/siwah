@@ -204,6 +204,139 @@ async def test_stdio_mcp_lazy_tools_pagination_and_env(tmp_path: Path):
 
 
 @pytest.mark.asyncio
+async def test_mcp_status_snapshot_does_not_connect_and_keeps_last_observation(monkeypatch):
+    manager = McpManager(
+        {
+            "ready": {"command": ["fake"]},
+            "offline": {"command": ["fake"]},
+            "off": {"command": ["fake"], "enabled": False},
+            "broken": {},
+        }
+    )
+    calls = []
+
+    class Client:
+        def __init__(self, name):
+            self.name = name
+
+        async def list_tools(self):
+            calls.append(self.name)
+            if self.name == "offline":
+                raise McpError("no response")
+            return [McpToolInfo("echo", "Echo", {})]
+
+    monkeypatch.setattr(manager, "_client", Client)
+    first = await manager.status(refresh=False)
+    assert [row["status"] for row in first] == ["unprobed", "unprobed", "disabled", "invalid"]
+    assert all(row["latency_ms"] is None for row in first)
+    assert not calls
+
+    probed = await manager.status()
+    assert [row["status"] for row in probed] == ["connected", "error", "disabled", "invalid"]
+    assert probed[0]["tools"] == ["echo"]
+    assert probed[1]["error"] == "no response"
+    assert await manager.status(refresh=False) == probed
+    assert sorted(calls) == ["offline", "ready"]
+
+
+@pytest.mark.asyncio
+async def test_mcp_probes_independent_servers_concurrently_and_shares_overlapping_discovery(
+    monkeypatch,
+):
+    manager = McpManager({"a": {"command": ["fake"]}, "b": {"command": ["fake"]}})
+    entered = {name: asyncio.Event() for name in manager.servers}
+    release = asyncio.Event()
+    calls = []
+
+    class Client:
+        def __init__(self, name):
+            self.name = name
+
+        async def list_tools(self):
+            calls.append(self.name)
+            entered[self.name].set()
+            await release.wait()
+            return []
+
+    monkeypatch.setattr(manager, "_client", Client)
+    status_task = asyncio.create_task(manager.status())
+    report_task = asyncio.create_task(manager.list_tools_report("a", refresh=True))
+    try:
+        await asyncio.wait_for(asyncio.gather(*(event.wait() for event in entered.values())), 1)
+        assert [row["status"] for row in await manager.status(refresh=False)] == [
+            "unprobed",
+            "unprobed",
+        ]
+        release.set()
+        status, (tools, errors) = await asyncio.gather(status_task, report_task)
+        assert sorted(calls) == ["a", "b"]
+        assert [row["status"] for row in status] == ["connected", "connected"]
+        assert tools == {"a": []}
+        assert not errors
+    finally:
+        release.set()
+        await asyncio.gather(status_task, report_task, return_exceptions=True)
+        await manager.close()
+
+
+@pytest.mark.asyncio
+async def test_mcp_restart_does_not_probe_other_servers(monkeypatch):
+    manager = McpManager({"a": {"command": ["fake"]}, "b": {"command": ["fake"]}})
+    calls = []
+
+    class Client:
+        def __init__(self, name):
+            self.name = name
+
+        async def list_tools(self):
+            calls.append(self.name)
+            return []
+
+    monkeypatch.setattr(manager, "_client", Client)
+    assert (await manager.restart("a"))["status"] == "connected"
+    assert calls == ["a"]
+    assert [row["status"] for row in await manager.status(refresh=False)] == [
+        "connected",
+        "unprobed",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_mcp_restart_replaces_an_inflight_probe_without_cancelling_the_status_request(
+    monkeypatch,
+):
+    manager = McpManager({"ready": {"command": ["fake"]}})
+    entered = asyncio.Event()
+    interrupted = asyncio.Event()
+    calls = 0
+
+    class Client:
+        async def list_tools(self):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                entered.set()
+                try:
+                    await asyncio.Future()
+                finally:
+                    interrupted.set()
+            return [McpToolInfo("updated", "New tool", {})]
+
+    monkeypatch.setattr(manager, "_client", lambda _name: Client())
+    status_task = asyncio.create_task(manager.status())
+    try:
+        await asyncio.wait_for(entered.wait(), 1)
+        restarted = await asyncio.wait_for(manager.restart("ready"), 1)
+        await asyncio.wait_for(status_task, 1)
+        assert interrupted.is_set()
+        assert calls == 2
+        assert await manager.status(refresh=False) == [restarted]
+        assert restarted["tools"] == ["updated"]
+    finally:
+        await manager.close()
+
+
+@pytest.mark.asyncio
 async def test_stdio_mcp_resources_and_prompts(tmp_path: Path):
     harness = tmp_path / "harness"
     harness.mkdir()

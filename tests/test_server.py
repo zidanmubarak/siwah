@@ -350,6 +350,13 @@ async def test_server_auth_sessions_and_sse(config, store: Store, sample_repo: P
         )
         assert note.status_code == 200
         assert note.json()["changed"] is True
+        long_note = await client.post(
+            "/v1/harness/note",
+            headers=headers,
+            json={"content": "long note " + "x" * 9000},
+        )
+        assert long_note.status_code == 200, long_note.text
+        assert long_note.json()["changed"] is True
 
         blocked_shell = await client.post(
             f"/v1/sessions/{session_id}/shell",

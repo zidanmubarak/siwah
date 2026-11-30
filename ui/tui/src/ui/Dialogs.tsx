@@ -581,6 +581,8 @@ function ListDialog(props: {
   onClose: () => void
   onDismiss?: () => void
   hint?: string
+  emptyLabel?: string
+  retainSelection?: boolean
   initial?: number
   searchable?: boolean
   initialQuery?: string
@@ -610,10 +612,21 @@ function ListDialog(props: {
     setSelected(0)
   }
   const last = () => Math.max(0, items().length - 1)
-  createEffect(() => {
-    const total = items().length
-    setSelected((value) => Math.min(value, Math.max(0, total - 1)))
-  })
+  createEffect<{ items: ListItem[]; query: string }>(
+    (previous) => {
+      const current = { items: items(), query: query() }
+      setSelected((index) => {
+        const key = previous.items[index]?.value
+        if (props.retainSelection && key && current.query === previous.query) {
+          const retained = current.items.findIndex((item) => item.value === key)
+          if (retained >= 0) return retained
+        }
+        return Math.min(index, Math.max(0, current.items.length - 1))
+      })
+      return current
+    },
+    { items: [], query: "" },
+  )
   const visible = createMemo(() => {
     const start = windowStart(selected(), items().length, rowBudget())
     return items()
@@ -683,9 +696,10 @@ function ListDialog(props: {
         </Show>
         <Show when={items().length === 0} fallback={null}>
           <text fg={theme.dim}>
-            {props.searchItems && !query().trim()
-              ? "Type to search this transcript."
-              : "No matching entries."}
+            {props.emptyLabel ??
+              (props.searchItems && !query().trim()
+                ? "Type to search this transcript."
+                : "No matching entries.")}
           </text>
         </Show>
         <For each={visible()}>
@@ -855,7 +869,7 @@ function EffortDialog(props: { onClose: () => void }) {
 
 function ModelDialog(props: { onClose: () => void }) {
   const store = useStore()
-  const items = () => {
+  const items = createMemo(() => {
     const catalog = store.models()
     if (!catalog) return []
     return (catalog.providers ?? []).flatMap((provider) => {
@@ -888,12 +902,15 @@ function ModelDialog(props: { onClose: () => void }) {
         }
       })
     })
-  }
+  })
   return (
     <ListDialog
       title="models"
       searchable
+      retainSelection
       items={items()}
+      hint={store.modelsLoading() ? "Loading model catalogs…" : undefined}
+      emptyLabel={store.modelsLoading() ? "Waiting for providers…" : undefined}
       onSelect={(value) => {
         if (value.startsWith("error:")) return
         void store.selectModel(value)
@@ -1646,11 +1663,11 @@ function ConnectDialog(props: { onClose: () => void }) {
 
 function McpDialog(props: { onClose: () => void }) {
   const store = useStore()
-  const items = () =>
+  const items = createMemo(() =>
     store.mcpServers().map((server) => ({
       label: server.name,
       detail: [
-        server.status,
+        server.status === "unprobed" ? "not checked yet" : server.status,
         server.tools?.length ? `${server.tools.length} tools` : "",
         server.latency_ms !== null && server.latency_ms !== undefined
           ? `${server.latency_ms} ms`
@@ -1660,29 +1677,28 @@ function McpDialog(props: { onClose: () => void }) {
         .filter(Boolean)
         .join(" · "),
       value: server.name,
-    }))
+    })),
+  )
   return (
-    <Show
-      when={items().length > 0}
-      fallback={
-        <SimpleDialog
-          title="mcp servers"
-          lines={[
-            "No MCP servers configured.",
-            "Add one with `siwah mcp add <name> --command ...` or `--url ...`.",
-          ]}
-          onClose={props.onClose}
-        />
+    <ListDialog
+      title="mcp servers"
+      items={items()}
+      retainSelection
+      emptyLabel={
+        store.mcpError() ??
+        (store.mcpLoading() ? "Loading MCP servers…" : "No MCP servers configured.")
       }
-    >
-      <ListDialog
-        title="mcp servers"
-        items={items()}
-        hint="Enter reconnects the selected server"
-        onSelect={(name) => void store.restartMcp(name)}
-        onClose={props.onClose}
-      />
-    </Show>
+      hint={
+        items().length
+          ? (store.mcpError() ??
+            (store.mcpLoading() ? "Checking connections…" : "Enter reconnects the selected server"))
+          : store.mcpLoading()
+            ? undefined
+            : "Add a server with siwah mcp add"
+      }
+      onSelect={(name) => void store.restartMcp(name)}
+      onClose={props.onClose}
+    />
   )
 }
 

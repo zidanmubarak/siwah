@@ -6,10 +6,7 @@ import asyncio
 import contextlib
 import json
 import os
-import secrets
 import shutil
-import signal
-import socket
 import subprocess
 import sys
 import time
@@ -51,7 +48,7 @@ from ..core.cron import (
     parse_schedule,
     run_lock,
 )
-from ..core.storage import CorruptStateDatabase, Store
+from ..core.storage import Store
 from ..core.types import Message, ModelInfo, ProviderEvent
 from ..harness.bootstrap import ensure_harness
 from ..harness.lessons import format_lessons, read_lessons, search_lessons
@@ -65,12 +62,6 @@ from ..kernel.audit import audit_event, read_events
 from ..kernel.budget import BudgetGovernor
 from ..kernel.manifest import manifest_path, verify_manifest, write_manifest
 from ..kernel.snapshot import rollback_to_tag
-from ..kernel.supervisor import (
-    STATE_DATABASE_CORRUPT_EXIT,
-    read_runtime,
-    runtime_endpoint,
-    runtime_healthy,
-)
 from ..maintenance import inspect_home, prune_orphans, rotate_daemon_log
 from ..mcp.client import (
     McpError,
@@ -95,10 +86,8 @@ from ..paths import (
     config_path,
     ensure_home,
     harness_dir,
-    runtime_path,
     siwah_home,
     state_path,
-    write_private,
 )
 from ..plugins import (
     PluginError,
@@ -128,13 +117,14 @@ from ..uninstall import (
     execute_plan,
     plan_lines,
 )
-from ..update import DEFAULT_REPO, apply_update, check_for_update
+from ..update import apply_update, check_for_update
 from ..version import __version__
+from .entrypoint import configure_streams
+from .launch import launch_tui
 from .plain_ui import JsonRenderer, PlainRenderer
+from .serve import run_daemon
 
-for _stream in (sys.stdout, sys.stderr):
-    with contextlib.suppress(AttributeError, ValueError):
-        _stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
+configure_streams()
 
 app = typer.Typer(
     name="siwah",
@@ -188,7 +178,7 @@ def main(
         if ui != "tui":
             typer.echo("--ui must be tui or plain", err=True)
             raise typer.Exit(2)
-        launch_tui(allow_all=allow_all)
+        raise typer.Exit(launch_tui(allow_all=allow_all))
 
 
 @app.command()
@@ -644,88 +634,13 @@ def cron_disable(job_id: str = typer.Argument(..., help="Job id to disable.")) -
     typer.echo(f"Disabled cron job {job_id}")
 
 
-def _port_available(host: str, port: int) -> bool:
-    family = socket.AF_INET6 if ":" in host else socket.AF_INET
-    with socket.socket(family, socket.SOCK_STREAM) as sock:
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        try:
-            sock.bind((host, port))
-        except OSError:
-            return False
-    return True
-
-
-def _pick_free_port(host: str, preferred: int | None) -> tuple[int, bool]:
-    """Return a usable port and whether a preferred port had to be replaced."""
-
-    if preferred and preferred > 0 and _port_available(host, preferred):
-        return preferred, False
-    family = socket.AF_INET6 if ":" in host else socket.AF_INET
-    with socket.socket(family, socket.SOCK_STREAM) as sock:
-        sock.bind((host, 0))
-        port = int(sock.getsockname()[1])
-    return port, bool(preferred and preferred > 0)
-
-
 @app.command()
 def serve(
     host: str | None = typer.Option(None, "--host"),
     port: int | None = typer.Option(None, "--port"),
 ) -> None:
     """Start the daemon and local HTTP + SSE API."""
-    import uvicorn
-
-    from ..server.app import create_app
-    from ..server.runtime import DaemonRuntime
-
-    try:
-        config = load_config()
-    except ConfigError as exc:
-        typer.echo(f"Config error: {exc}", err=True)
-        raise typer.Exit(2) from exc
-    try:
-        runtime = DaemonRuntime(config)
-    except CorruptStateDatabase as exc:
-        typer.echo(str(exc), err=True)
-        raise typer.Exit(STATE_DATABASE_CORRUPT_EXIT) from exc
-    token = os.environ.get("SIWAH_RUNTIME_TOKEN") or secrets.token_urlsafe(32)
-    nonce = os.environ.get("SIWAH_SUPERVISOR_NONCE", "")
-    bind_host = host or config.server.host
-    requested_port = port if port is not None else config.server.port
-    application = create_app(config, runtime=runtime, token=token, nonce=nonce)
-
-    for attempt in range(3):
-        bind_port, fallback = _pick_free_port(bind_host, requested_port if attempt == 0 else 0)
-        if fallback and requested_port:
-            typer.echo(
-                f"port {requested_port} is busy; using free port {bind_port}",
-                err=True,
-            )
-        write_private(
-            runtime_path(),
-            json.dumps(
-                {
-                    "host": bind_host,
-                    "port": bind_port,
-                    "token": token,
-                    "pid": os.getpid(),
-                },
-                indent=2,
-            )
-            + "\n",
-        )
-        typer.echo(f"siwah daemon: http://{bind_host}:{bind_port}/v1")
-        typer.echo(f"runtime credentials: {runtime_path()} (mode 600)")
-        try:
-            uvicorn.run(application, host=bind_host, port=bind_port, log_level="info")
-            return
-        except (OSError, SystemExit) as exc:
-            if attempt == 2:
-                with contextlib.suppress(OSError):
-                    runtime_path().unlink(missing_ok=True)
-                typer.echo(f"could not start siwah daemon: {exc}", err=True)
-                raise typer.Exit(1) from exc
-            typer.echo(f"daemon port {bind_port} became busy; retrying", err=True)
+    raise typer.Exit(run_daemon(host=host, port=port))
 
 
 @app.command()
@@ -2773,212 +2688,6 @@ def openapi() -> None:
 
     schema = _canonical_openapi(create_app(Config(), runtime=None).openapi())
     typer.echo(json.dumps(schema, indent=2, sort_keys=True))
-
-
-def _repo_tui_dir() -> Path:
-    return Path(__file__).resolve().parents[3] / "ui" / "tui"
-
-
-def _tui_binary_name() -> str:
-    return "siwah-tui.exe" if os.name == "nt" else "siwah-tui"
-
-
-def _find_tui_binary() -> Path | None:
-    candidates: list[Path] = []
-    explicit = os.environ.get("SIWAH_TUI_BINARY")
-    if explicit:
-        candidates.append(Path(explicit).expanduser())
-    home = Path(os.environ.get("SIWAH_HOME", Path.home() / ".siwah")).expanduser()
-    candidates.append(home / "bin" / _tui_binary_name())
-    candidates.append(Path.home() / ".siwah" / "bin" / _tui_binary_name())
-    candidates.append(Path(sys.executable).parent / _tui_binary_name())
-    found = shutil.which("siwah-tui")
-    if found:
-        candidates.append(Path(found))
-    candidates.append(_repo_tui_dir() / "dist" / _tui_binary_name())
-    for candidate in candidates:
-        if candidate.is_file():
-            return candidate
-    return None
-
-
-def _find_bun() -> str | None:
-    for candidate in (
-        shutil.which("bun"),
-        str(Path.home() / ".bun" / "bin" / "bun"),
-        str(Path.home() / ".bun" / "bin" / "bun.exe"),
-    ):
-        if candidate and Path(candidate).is_file():
-            return candidate
-    for local in (
-        Path.cwd() / ".tools" / "bun" / "bun.exe",
-        Path(__file__).resolve().parents[3] / ".tools" / "bun" / "bun.exe",
-    ):
-        if local.is_file():
-            return str(local)
-    return None
-
-
-def _ensure_daemon() -> tuple[str, str, subprocess.Popen[str] | None]:
-    endpoint = runtime_endpoint()
-    if endpoint is not None and runtime_healthy(endpoint):
-        return endpoint.server, endpoint.token, None
-
-    daemon_log = siwah_home() / "logs" / "daemon.log"
-    typer.echo("Starting siwah daemon…")
-    process = subprocess.Popen(
-        [sys.executable, "-m", "siwah", "supervise"],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        env=os.environ.copy(),
-        text=True,
-    )
-    for _ in range(300):
-        exit_code = process.poll()
-        if exit_code == STATE_DATABASE_CORRUPT_EXIT:
-            raise CorruptStateDatabase(state_path())
-        if exit_code is not None:
-            raise RuntimeError(f"siwah daemon exited before becoming healthy. See {daemon_log}")
-        endpoint = runtime_endpoint()
-        if endpoint is not None and runtime_healthy(endpoint):
-            return endpoint.server, endpoint.token, process
-        time.sleep(0.1)
-    process.terminate()
-    _stop_process_tree(process)
-    raise RuntimeError(f"siwah daemon did not become healthy. See {daemon_log}")
-
-
-def _stop_process_tree(process: subprocess.Popen[str]) -> None:
-    if os.name == "nt":
-        with contextlib.suppress(OSError, subprocess.SubprocessError):
-            subprocess.run(
-                ["taskkill", "/PID", str(process.pid), "/T", "/F"],
-                capture_output=True,
-                timeout=10,
-                check=False,
-            )
-    else:
-        with contextlib.suppress(OSError):
-            process.terminate()
-    with contextlib.suppress(subprocess.TimeoutExpired, OSError):
-        process.wait(timeout=5)
-
-
-def _terminate_runtime_daemon() -> None:
-    data = read_runtime()
-    if data is None:
-        return
-    pid = data.get("pid")
-    if not isinstance(pid, int) or pid == os.getpid():
-        return
-    if os.name == "nt":
-        with contextlib.suppress(OSError, subprocess.SubprocessError):
-            subprocess.run(
-                ["taskkill", "/PID", str(pid), "/T", "/F"],
-                capture_output=True,
-                timeout=10,
-                check=False,
-            )
-    else:
-        with contextlib.suppress(OSError):
-            os.kill(pid, signal.SIGTERM)
-    with contextlib.suppress(OSError):
-        runtime_path().unlink()
-
-
-def _promote_tui_binary() -> None:
-    """Activate a staged TUI build once the previous TUI is no longer running."""
-
-    name = _tui_binary_name()
-    home = Path(os.environ.get("SIWAH_HOME", Path.home() / ".siwah")).expanduser()
-    staged = home / "bin" / f"{name}.next"
-    target = home / "bin" / name
-    if not staged.is_file():
-        return
-    try:
-        staged.replace(target)
-    except OSError:
-        # Another TUI instance may still hold the executable on Windows.
-        return
-
-
-def launch_tui(*, allow_all: bool = False) -> None:
-    if allow_all:
-        os.environ["SIWAH_PERMISSION_MODE"] = "yolo"
-    if not (sys.stdin.isatty() and sys.stdout.isatty()):
-        typer.echo(
-            'The interactive TUI needs a terminal. Use `siwah run "<prompt>" --ui plain` '
-            "in non-interactive environments.",
-            err=True,
-        )
-        raise typer.Exit(1)
-    tui_dir = _repo_tui_dir()
-    source = tui_dir / "src" / "index.tsx"
-    daemon: subprocess.Popen[str] | None = None
-    completed: subprocess.CompletedProcess[bytes] | None = None
-    try:
-        while True:
-            _promote_tui_binary()
-            binary = _find_tui_binary()
-            if binary is not None:
-                command = [str(binary)]
-                workdir = str(Path.cwd())
-            else:
-                bun = _find_bun()
-                if bun is not None and source.is_file():
-                    command = [bun, "--conditions=browser", str(source)]
-                    workdir = str(tui_dir)
-                else:
-                    downloaded = False
-                    download_error = ""
-                    if os.environ.get("SIWAH_TUI_AUTO_DOWNLOAD", "1") != "0":
-                        typer.echo("Downloading the siwah TUI for this platform…")
-                        try:
-                            binary = ensure_tui_binary()
-                        except TuiInstallError as exc:
-                            download_error = f"\nDownload failed: {exc}"
-                        else:
-                            command = [str(binary)]
-                            workdir = str(Path.cwd())
-                            downloaded = True
-                    if not downloaded:
-                        typer.echo(
-                            "The TUI needs a compiled siwah-tui binary (or Bun with the TUI "
-                            "source). Install the full source build with:\n"
-                            "  curl -fsSL "
-                            f"https://raw.githubusercontent.com/{DEFAULT_REPO}/main/"
-                            "scripts/install/bootstrap.sh | bash\n"
-                            "Or put the binary in ~/.siwah/bin/, next to the siwah executable, "
-                            "or set SIWAH_TUI_BINARY. Use `siwah run ... --ui plain` when no TUI "
-                            f"is available.{download_error}",
-                            err=True,
-                        )
-                        raise typer.Exit(1)
-            try:
-                server, token, daemon = _ensure_daemon()
-            except RuntimeError as exc:
-                typer.echo(f"Could not start the daemon: {exc}", err=True)
-                raise typer.Exit(1) from exc
-            env = os.environ.copy()
-            env["SIWAH_SERVER"] = server
-            env["SIWAH_TOKEN"] = token
-            env.setdefault("SIWAH_WORKSPACE", str(Path.cwd()))
-            completed = subprocess.run(command, cwd=workdir, env=env)
-            if completed.returncode != 75:
-                break
-            typer.echo("Restarting siwah…")
-            if daemon is not None:
-                _stop_process_tree(daemon)
-                daemon = None
-            _terminate_runtime_daemon()
-    except KeyboardInterrupt:
-        raise typer.Exit(130) from None
-    finally:
-        if daemon is not None:
-            _stop_process_tree(daemon)
-            _terminate_runtime_daemon()
-    raise typer.Exit(completed.returncode if completed is not None else 1)
 
 
 def _resolve_model_ref(

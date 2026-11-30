@@ -3,6 +3,18 @@
 All notable public changes are recorded here. The format follows Keep a
 Changelog, and the project uses semantic versioning.
 
+## [1.3.4] — 2026-11-30
+
+### Changed
+
+- Start the TUI and daemon without loading unrelated CLI commands.
+- Show model and MCP pickers immediately while catalogs and connection checks load.
+- Reuse recent model catalogs and probe MCP servers concurrently with a bounded limit.
+
+### Fixed
+
+- Remove the 8,000-character quick-note validation and route long or multiline `#` prompts to the agent.
+
 ## [1.3.3] — 2026-11-30
 
 ### Fixed

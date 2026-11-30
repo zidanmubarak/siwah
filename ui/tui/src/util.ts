@@ -154,6 +154,13 @@ export function maskedSecret(value: string, max = 60): string {
   return `${"*".repeat(Math.min(value.length, max))}${value.length > max ? "…" : ""}`
 }
 
+const QUICK_NOTE_ROUTE_LIMIT = 8_000
+
+/** A short single-line leading hash is a quick note; longer or multiline text is a prompt. */
+export function isQuickNote(value: string): boolean {
+  return value.startsWith("#") && !value.includes("\n") && value.length <= QUICK_NOTE_ROUTE_LIMIT
+}
+
 /** Copy text with the host clipboard utility; OSC52 remains the renderer's job. */
 export function copyText(value: string): boolean {
   if (value.length === 0) return false

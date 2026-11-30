@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import random
+import time
 from pathlib import Path
 
 import httpx
@@ -26,6 +27,7 @@ from .openai_responses import OpenAIResponsesAdapter, supports_chatgpt_login
 from .profiles import load_profile
 
 MAX_TIMEOUT_ATTEMPTS = 5
+MODEL_CATALOG_TTL_S = 30
 
 
 class ProviderRegistry:
@@ -44,6 +46,9 @@ class ProviderRegistry:
         self.record_dir = record_dir
         self.chatgpt_auth = chatgpt_auth or ChatGPTAuth(auth.path.parent / "chatgpt" / "auth.json")
         self._adapters: dict[str, ProviderAdapter] = {}
+        self._catalog: dict[str, tuple[float, list[ModelInfo]]] = {}
+        self._catalog_locks: dict[str, asyncio.Lock] = {}
+        self._catalog_versions: dict[str, int] = {}
 
     def adapter(self, provider: str) -> ProviderAdapter:
         if provider in self._adapters:
@@ -76,7 +81,26 @@ class ProviderRegistry:
         return adapter
 
     async def list_models(self, provider: str) -> list[ModelInfo]:
-        return await self.adapter(provider).list_models()
+        adapter = self.adapter(provider)
+        lock = self._catalog_locks.setdefault(provider, asyncio.Lock())
+        async with lock:
+            cached = self._catalog.get(provider)
+            if cached and time.monotonic() < cached[0]:
+                return cached[1]
+            version = self._catalog_versions.get(provider, 0)
+            models = await adapter.list_models()
+            if version == self._catalog_versions.get(provider, 0):
+                self._catalog[provider] = (time.monotonic() + MODEL_CATALOG_TTL_S, models)
+            elif isinstance(adapter, (OpenAIChatAdapter, OpenAIResponsesAdapter)):
+                adapter.clear_catalog()
+            return models
+
+    def invalidate_catalog(self, provider: str) -> None:
+        self._catalog.pop(provider, None)
+        self._catalog_versions[provider] = self._catalog_versions.get(provider, 0) + 1
+        adapter = self._adapters.get(provider)
+        if isinstance(adapter, (OpenAIChatAdapter, OpenAIResponsesAdapter)):
+            adapter.clear_catalog()
 
     def cached_model(self, provider: str, model: str) -> ModelInfo | None:
         adapter = self._adapters.get(provider)
@@ -87,12 +111,13 @@ class ProviderRegistry:
     def invalidate_chatgpt_catalog(self, provider: str) -> None:
         adapter = self._adapters.get(provider)
         if isinstance(adapter, OpenAIResponsesAdapter):
-            adapter.clear_catalog()
+            self.invalidate_catalog(provider)
 
     async def aclose(self) -> None:
         for adapter in self._adapters.values():
             await adapter.aclose()
         self._adapters.clear()
+        self._catalog.clear()
 
 
 class RoleRouter:

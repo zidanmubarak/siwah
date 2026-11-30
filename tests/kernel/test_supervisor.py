@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from siwah.cli import main as cli_main
+from siwah.cli import launch as cli_launch
 from siwah.kernel.manifest import ManifestStatus, verify_manifest, write_manifest
 from siwah.kernel.snapshot import (
     SnapshotResult,
@@ -228,11 +228,11 @@ def test_ensure_daemon_starts_the_supervisor(tmp_path: Path, monkeypatch):
             return None
         return RuntimeEndpoint("http://127.0.0.1:9999", "token")
 
-    monkeypatch.setattr(cli_main, "runtime_endpoint", endpoint)
-    monkeypatch.setattr(cli_main, "runtime_healthy", lambda _endpoint: True)
-    monkeypatch.setattr(cli_main.subprocess, "Popen", FakeProcess)
+    monkeypatch.setattr(cli_launch, "runtime_endpoint", endpoint)
+    monkeypatch.setattr(cli_launch, "runtime_healthy", lambda _endpoint: True)
+    monkeypatch.setattr(cli_launch.subprocess, "Popen", FakeProcess)
 
-    server, token, process = cli_main._ensure_daemon()
+    server, token, process = cli_launch._ensure_daemon()
     assert server == "http://127.0.0.1:9999"
     assert token == "token"
     assert process is not None
@@ -241,11 +241,11 @@ def test_ensure_daemon_starts_the_supervisor(tmp_path: Path, monkeypatch):
 
 def test_ensure_daemon_surfaces_database_recovery_instructions(monkeypatch):
     process = type("ExitedProcess", (), {"poll": lambda self: STATE_DATABASE_CORRUPT_EXIT})()
-    monkeypatch.setattr(cli_main, "runtime_endpoint", lambda: None)
-    monkeypatch.setattr(cli_main.subprocess, "Popen", lambda *_args, **_kwargs: process)
+    monkeypatch.setattr(cli_launch, "runtime_endpoint", lambda: None)
+    monkeypatch.setattr(cli_launch.subprocess, "Popen", lambda *_args, **_kwargs: process)
 
     with pytest.raises(RuntimeError, match=r"State database is corrupt: .*state\.db"):
-        cli_main._ensure_daemon()
+        cli_launch._ensure_daemon()
 
 
 def test_runtime_endpoint_requires_the_supervisor_nonce_and_pid(tmp_path, monkeypatch):

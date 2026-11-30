@@ -1489,6 +1489,7 @@ class DaemonRuntime:
         if supports_chatgpt_login(self.config.providers[provider]):
             raise ValueError("Sign in with ChatGPT in your browser.")
         self.auth.save_key(provider, api_key)
+        self.registry.invalidate_catalog(provider)
 
     async def run_shell(
         self, session_id: str, command: str, *, approved: bool = False, timeout_s: float = 120.0

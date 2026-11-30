@@ -9,10 +9,12 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from typer import Exit
 from typer.testing import CliRunner
 
+from siwah import tui_install
+from siwah.cli import launch as cli_launch
 from siwah.cli import main as cli_main
+from siwah.cli import serve as cli_serve
 from siwah.cli.main import app
 from siwah.cli.plain_ui import PlainRenderer
 from siwah.config import AuthConfig, Config, ProviderConfig, RolesConfig
@@ -60,10 +62,10 @@ def test_pick_free_port_avoids_busy_preferred_port():
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as busy:
         busy.bind(("127.0.0.1", 0))
         preferred = int(busy.getsockname()[1])
-        port, fallback = cli_main._pick_free_port("127.0.0.1", preferred)
+        port, fallback = cli_serve._pick_free_port("127.0.0.1", preferred)
         assert fallback is True
         assert port != preferred
-    port, fallback = cli_main._pick_free_port("127.0.0.1", 0)
+    port, fallback = cli_serve._pick_free_port("127.0.0.1", 0)
     assert fallback is False
     assert port > 0
 
@@ -72,7 +74,10 @@ def test_find_tui_binary_prefers_explicit_path(tmp_path: Path, monkeypatch):
     binary = tmp_path / "custom-tui.exe"
     binary.write_text("binary", encoding="utf-8")
     monkeypatch.setenv("SIWAH_TUI_BINARY", str(binary))
-    assert cli_main._find_tui_binary() == binary
+    monkeypatch.setattr(
+        cli_launch.shutil, "which", lambda _name: pytest.fail("explicit binary needs no PATH scan")
+    )
+    assert cli_launch._find_tui_binary() == binary
 
 
 def test_find_tui_binary_uses_siwah_home_bin(tmp_path: Path, monkeypatch):
@@ -83,21 +88,21 @@ def test_find_tui_binary_uses_siwah_home_bin(tmp_path: Path, monkeypatch):
     binary = bin_dir / ("siwah-tui.exe" if os.name == "nt" else "siwah-tui")
     binary.write_text("binary", encoding="utf-8")
     monkeypatch.setenv("SIWAH_HOME", str(home))
-    assert cli_main._find_tui_binary() == binary
+    assert cli_launch._find_tui_binary() == binary
 
 
 def test_promote_tui_binary_activates_a_staged_build(tmp_path: Path, monkeypatch):
     home = tmp_path / "home"
     bin_dir = home / "bin"
     bin_dir.mkdir(parents=True)
-    name = cli_main._tui_binary_name()
+    name = cli_launch._tui_binary_name()
     target = bin_dir / name
     staged = bin_dir / f"{name}.next"
     target.write_text("old", encoding="utf-8")
     staged.write_text("new", encoding="utf-8")
     monkeypatch.setenv("SIWAH_HOME", str(home))
 
-    cli_main._promote_tui_binary()
+    cli_launch._promote_tui_binary()
 
     assert target.read_text(encoding="utf-8") == "new"
     assert not staged.exists()
@@ -106,25 +111,23 @@ def test_promote_tui_binary_activates_a_staged_build(tmp_path: Path, monkeypatch
 def test_launch_uses_staged_binary_on_first_launch(tmp_path: Path, monkeypatch):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    name = cli_main._tui_binary_name()
+    name = cli_launch._tui_binary_name()
     staged = bin_dir / f"{name}.next"
     staged.write_bytes(b"new")
     monkeypatch.setenv("SIWAH_HOME", str(tmp_path))
     monkeypatch.delenv("SIWAH_TUI_BINARY", raising=False)
     monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: True))
     monkeypatch.setattr(sys, "stdout", SimpleNamespace(isatty=lambda: True))
-    monkeypatch.setattr(cli_main, "_ensure_daemon", lambda: ("server", "token", None))
-    monkeypatch.setattr(cli_main, "_find_bun", lambda: None)
+    monkeypatch.setattr(cli_launch, "_ensure_daemon", lambda: ("server", "token", None))
+    monkeypatch.setattr(cli_launch, "_find_bun", lambda: None)
 
     def run(command, **_kwargs):
         assert command == [str(bin_dir / name)]
         assert (bin_dir / name).read_bytes() == b"new"
         return subprocess.CompletedProcess(command, 0)
 
-    monkeypatch.setattr(cli_main.subprocess, "run", run)
-    with pytest.raises(Exit) as result:
-        cli_main.launch_tui()
-    assert result.value.exit_code == 0
+    monkeypatch.setattr(cli_launch.subprocess, "run", run)
+    assert cli_launch.launch_tui() == 0
 
 
 def test_launch_without_tui_or_bun_prints_bootstrap_hint(tmp_path: Path, monkeypatch, capsys):
@@ -133,14 +136,12 @@ def test_launch_without_tui_or_bun_prints_bootstrap_hint(tmp_path: Path, monkeyp
     monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: True))
     monkeypatch.setattr(sys, "stdout", SimpleNamespace(isatty=lambda: True))
     monkeypatch.setenv("SIWAH_TUI_AUTO_DOWNLOAD", "0")
-    monkeypatch.setattr(cli_main, "_promote_tui_binary", lambda: None)
-    monkeypatch.setattr(cli_main, "_find_tui_binary", lambda: None)
-    monkeypatch.setattr(cli_main, "_find_bun", lambda: None)
-    monkeypatch.setattr(cli_main, "_repo_tui_dir", lambda: tmp_path / "missing")
+    monkeypatch.setattr(cli_launch, "_promote_tui_binary", lambda: None)
+    monkeypatch.setattr(cli_launch, "_find_tui_binary", lambda: None)
+    monkeypatch.setattr(cli_launch, "_find_bun", lambda: None)
+    monkeypatch.setattr(cli_launch, "_repo_tui_dir", lambda: tmp_path / "missing")
 
-    with pytest.raises(Exit) as result:
-        cli_main.launch_tui()
-    assert result.value.exit_code == 1
+    assert cli_launch.launch_tui() == 1
     assert "bootstrap.sh" in capsys.readouterr().err
 
 
@@ -151,23 +152,38 @@ def test_launch_downloads_the_tui_when_none_is_available(tmp_path: Path, monkeyp
     monkeypatch.setenv("SIWAH_HOME", str(tmp_path))
     monkeypatch.delenv("SIWAH_TUI_BINARY", raising=False)
     monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: True))
-    monkeypatch.setattr(sys, "stdout", SimpleNamespace(isatty=lambda: True))
-    monkeypatch.setattr(cli_main, "_promote_tui_binary", lambda: None)
-    monkeypatch.setattr(cli_main, "_find_tui_binary", lambda: None)
-    monkeypatch.setattr(cli_main, "_find_bun", lambda: None)
-    monkeypatch.setattr(cli_main, "_repo_tui_dir", lambda: tmp_path / "missing")
-    monkeypatch.setattr(cli_main, "ensure_tui_binary", lambda: target)
-    monkeypatch.setattr(cli_main, "_ensure_daemon", lambda: ("server", "token", None))
-    monkeypatch.setattr(cli_main.typer, "echo", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    monkeypatch.setattr(cli_launch, "_promote_tui_binary", lambda: None)
+    monkeypatch.setattr(cli_launch, "_find_tui_binary", lambda: None)
+    monkeypatch.setattr(cli_launch, "_find_bun", lambda: None)
+    monkeypatch.setattr(cli_launch, "_repo_tui_dir", lambda: tmp_path / "missing")
+    monkeypatch.setattr(tui_install, "ensure_tui_binary", lambda: target)
+    monkeypatch.setattr(cli_launch, "_ensure_daemon", lambda: ("server", "token", None))
 
     def run(command, **_kwargs):
         assert command == [str(target)]
         return subprocess.CompletedProcess(command, 0)
 
-    monkeypatch.setattr(cli_main.subprocess, "run", run)
-    with pytest.raises(Exit) as result:
-        cli_main.launch_tui()
-    assert result.value.exit_code == 0
+    monkeypatch.setattr(cli_launch.subprocess, "run", run)
+    assert cli_launch.launch_tui() == 0
+
+
+def test_default_entrypoint_uses_launcher_without_importing_command_tree():
+    process = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys; from siwah.cli.entrypoint import main; "
+            "status = main(); assert 'siwah.cli.main' not in sys.modules; "
+            "raise SystemExit(status)",
+        ],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert process.returncode == 1
+    assert "The interactive TUI needs a terminal" in process.stderr
 
 
 def test_install_tui_command_reports_the_target(tmp_path: Path, monkeypatch):

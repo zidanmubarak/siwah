@@ -193,8 +193,6 @@ def quick_note(content: str) -> tuple[Path, bool]:
     text = content.strip()
     if not text:
         raise ValueError("note is empty")
-    if len(text) > MAX_QUICK_NOTE:
-        raise ValueError(f"note exceeds {MAX_QUICK_NOTE} characters")
     marker = secret_marker(text)
     if marker:
         raise ValueError(f"refusing to store a {marker}")
