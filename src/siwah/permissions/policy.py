@@ -12,6 +12,7 @@ import re
 import shlex
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from itertools import pairwise
 from pathlib import Path
 from typing import Literal
 
@@ -22,6 +23,20 @@ from ..paths import harness_dir
 
 Decision = Literal["allow", "ask", "deny"]
 ApprovalDecision = Literal["once", "session", "always", "deny"]
+
+_RUNTIME_DIRECTORIES = (
+    "backup-redaction",
+    "bin",
+    "chatgpt",
+    "checkpoints",
+    "logs",
+    "mcp-auth",
+    "src",
+    "tool_outputs",
+    "trajectories",
+)
+_RUNTIME_FILES = ("auth.json", "runtime.json", "supervisor.key", "harness/mcp.json")
+_CREDENTIAL_NAMES = {".env", ".git-credentials", ".netrc", "_netrc"}
 
 
 class PathGuardError(RuntimeError):
@@ -59,8 +74,11 @@ class PermissionPolicy:
         self.workspace = workspace.resolve()
         self.config = config
         self.home = (home or harness_dir().parent).resolve()
-        self._provider_auth = (self.home / "auth.json").resolve()
-        self._chatgpt_auth = (self.home / "chatgpt").resolve()
+        self._runtime_directories = tuple(
+            (self.home / name).resolve() for name in _RUNTIME_DIRECTORIES
+        )
+        self._runtime_files = tuple((self.home / name).resolve() for name in _RUNTIME_FILES)
+        self._state_path = (self.home / "state.db").resolve()
         self.extra_write_roots = [path.resolve() for path in (extra_write_roots or [])]
         self._session_allow: set[str] = set()
 
@@ -81,7 +99,7 @@ class PermissionPolicy:
             resolved = path.resolve(strict=False)
         except OSError as exc:
             raise PathGuardError(f"Cannot resolve path {raw}: {exc}") from exc
-        if self.is_secret(resolved):
+        if self.is_secret(path) or (resolved != path and self.is_secret(resolved)):
             raise PathGuardError(f"Access to secret-like path is denied: {raw}")
         # The workspace-relative guard is bypassed when the session cwd is itself
         # inside a protected tree; also check against this installation's root.
@@ -95,13 +113,21 @@ class PermissionPolicy:
         return resolved
 
     def is_secret(self, path: Path) -> bool:
-        candidates = [path.name, str(path)]
+        candidates = [path.name, path.as_posix()]
         try:
             resolved = path.resolve()
-            if resolved == self._provider_auth or resolved.is_relative_to(self._chatgpt_auth):
+            if self._is_private_runtime(path) or self._is_private_runtime(resolved):
                 return True
-            relative = resolved.relative_to(self.workspace)
-            candidates.append(str(relative))
+            parts = tuple(part.lower() for part in resolved.parts)
+            if (
+                resolved.name.lower() in _CREDENTIAL_NAMES
+                or resolved.name.lower().startswith(".env.")
+                or ".ssh" in parts
+                or parts[-2:] == (".aws", "credentials")
+                or (".config", "gcloud") in pairwise(parts)
+            ):
+                return True
+            candidates.append(resolved.relative_to(self.workspace).as_posix())
         except (OSError, ValueError):
             pass
         return any(
@@ -109,6 +135,34 @@ class PermissionPolicy:
             for candidate in candidates
             for pattern in self.config.deny_paths
         )
+
+    def _is_private_runtime(self, path: Path) -> bool:
+        child = path.relative_to(self.home).parts if path.is_relative_to(self.home) else ()
+        return (
+            path in self._runtime_files
+            or any(path.is_relative_to(directory) for directory in self._runtime_directories)
+            or (bool(child) and child[0].lower().startswith("state-recovery-"))
+            or (
+                path.parent in (self.home, self._state_path.parent)
+                and fnmatch.fnmatch(path.name, "state*.db*")
+            )
+            or path == self._state_path
+        )
+
+    def _shell_mentions_secret_path(self, command: str) -> bool:
+        if self.is_secret(self.workspace):
+            return True
+        for tokens in _command_segments(command):
+            for argument in tokens[1:]:
+                if argument.startswith("-") and "=" in argument:
+                    argument = argument.split("=", 1)[1].strip("'\"")
+                try:
+                    name = re.sub(r"^\d*[<>]+", "", argument).strip("'\"")
+                    if name and self.is_secret(self.workspace / Path(name).expanduser()):
+                        return True
+                except (OSError, RuntimeError, ValueError):
+                    continue
+        return False
 
     def is_protected(self, path: Path) -> bool:
         """Kernel, evals, kernel tests, and the manifest are never agent-writable."""
@@ -125,7 +179,10 @@ class PermissionPolicy:
                 self.resolve(request.path, write=write)
             except PathGuardError:
                 return "deny"
-        if request.command and _is_catastrophic_command(request.command):
+        if request.command and (
+            self._shell_mentions_secret_path(request.command)
+            or _is_catastrophic_command(request.command)
+        ):
             return "deny"
 
         # Later rules win, so a specific deny can override an earlier broad allow.

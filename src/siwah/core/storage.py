@@ -13,7 +13,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..core.types import SUPERSEDED_TOOL_MESSAGE, Message, MessageAttachment, ToolCall, Usage
-from ..harness.memory import redact_secrets
+from ..kernel.secrets import redact_data, redact_secrets
 from ..paths import ensure_home, state_path, trajectories_dir
 
 SCHEMA = """
@@ -170,13 +170,34 @@ class UsageTotals(BaseModel):
     steps: int = 0
 
 
+class CorruptStateDatabase(RuntimeError):
+    def __init__(self, path: Path) -> None:
+        super().__init__(
+            f"State database is corrupt: {path}. Preserve the database and any "
+            "SQLite sidecar files, then restore a verified backup."
+        )
+
+
 class Store:
     def __init__(self, path: Path | None = None) -> None:
         ensure_home()
         self.path = path or state_path()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
-        self._connection = sqlite3.connect(self.path, check_same_thread=False, timeout=30)
+        try:
+            self._connection = sqlite3.connect(self.path, check_same_thread=False, timeout=30)
+            try:
+                self._initialize_schema()
+            except BaseException:
+                self._connection.close()
+                raise
+        except sqlite3.DatabaseError as exc:
+            primary_code = getattr(exc, "sqlite_errorcode", 0) & 0xFF
+            if primary_code in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB):
+                raise CorruptStateDatabase(self.path) from exc
+            raise
+
+    def _initialize_schema(self) -> None:
         self._connection.row_factory = sqlite3.Row
         with self._lock:
             self._connection.executescript(SCHEMA)
@@ -307,7 +328,7 @@ class Store:
             if metadata is not None:
                 self._connection.execute(
                     "UPDATE sessions SET metadata = ?, updated_at = ? WHERE id = ?",
-                    (json.dumps(_redacted_copy(metadata), ensure_ascii=False), now, session_id),
+                    (json.dumps(redact_data(metadata), ensure_ascii=False), now, session_id),
                 )
             self._connection.commit()
 
@@ -320,7 +341,7 @@ class Store:
         message_id = message_id or f"msg_{uuid.uuid4().hex}"
         # Never mutate provider/tool objects: live arguments must still execute
         # verbatim, while every durable representation is a redacted copy.
-        message = Message.model_validate(_redacted_copy(message.model_dump(mode="json")))
+        message = Message.model_validate(redact_data(message.model_dump(mode="json")))
         now = _now()
         with self._lock:
             seq = self._next_message_seq(session_id)
@@ -784,8 +805,8 @@ class Store:
                     session_id,
                     message_id,
                     name,
-                    json.dumps(_redacted_copy(arguments), ensure_ascii=False),
-                    json.dumps(_redacted_copy(result), ensure_ascii=False),
+                    json.dumps(redact_data(arguments), ensure_ascii=False),
+                    json.dumps(redact_data(result), ensure_ascii=False),
                     status,
                     duration_ms,
                     _now(),
@@ -969,7 +990,7 @@ class Store:
         return str(row["summary"]) if row is not None and row["summary"] else None
 
     def append_trajectory(self, session_id: str, payload: dict[str, Any]) -> None:
-        payload = _redacted_copy(payload)
+        payload = redact_data(payload)
         now = _now()
         with self._lock:
             seq = self._connection.execute(
@@ -991,31 +1012,6 @@ def _session_from_row(row: sqlite3.Row) -> Session:
     raw = dict(row)
     raw["metadata"] = json.loads(raw.get("metadata") or "{}")
     return Session.model_validate(raw)
-
-
-def _redacted_copy(value: Any) -> Any:
-    """Recursively sanitize text and keyed secret values without aliasing inputs."""
-
-    if isinstance(value, str):
-        return redact_secrets(value)
-    if isinstance(value, dict):
-        safe: dict[str, Any] = {}
-        for key, item in value.items():
-            if isinstance(item, str):
-                # The shared detector recognizes assignments as well as token
-                # shapes. Preserve valid JSON structure by redacting the value,
-                # not by replacing fragments in a serialized JSON document.
-                assignment = f"{key}={item}"
-                if redact_secrets(assignment) != assignment:
-                    safe[key] = redact_secrets(item)
-                    if safe[key] == item:
-                        safe[key] = "[REDACTED]"
-                    continue
-            safe[key] = _redacted_copy(item)
-        return safe
-    if isinstance(value, (list, tuple)):
-        return [_redacted_copy(item) for item in value]
-    return value
 
 
 def _now() -> str:

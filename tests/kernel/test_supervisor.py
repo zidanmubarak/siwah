@@ -14,7 +14,12 @@ from siwah.kernel.snapshot import (
     create_healthy_snapshot,
     rollback_to_tag,
 )
-from siwah.kernel.supervisor import BootResult, RuntimeEndpoint, Supervisor
+from siwah.kernel.supervisor import (
+    STATE_DATABASE_CORRUPT_EXIT,
+    BootResult,
+    RuntimeEndpoint,
+    Supervisor,
+)
 
 
 def _status(ok: bool, digest: str = "a" * 64) -> ManifestStatus:
@@ -84,6 +89,21 @@ def test_two_failed_boots_trigger_auto_rollback(tmp_path: Path):
     assert any(event == "rollback.auto" for event, _ in events)
     failed = [data for event, data in events if event == "boot.failed"]
     assert [item["failures"] for item in failed] == [1, 2]
+
+
+def test_corrupt_database_stops_at_first_boot_without_rolling_back(tmp_path: Path):
+    events: list[tuple[str, dict[str, Any]]] = []
+    boots = iter([BootResult(False, STATE_DATABASE_CORRUPT_EXIT)])
+    supervisor = Supervisor(
+        tmp_path,
+        boot=lambda _on_healthy: next(boots),
+        rollback=lambda _repo: pytest.fail("database corruption must not roll back code"),
+        verify=lambda _repo: _status(True),
+        audit=_audit(events),
+    )
+
+    assert supervisor.run() == STATE_DATABASE_CORRUPT_EXIT
+    assert events[-1][0] == "boot.state_database_corrupt"
 
 
 def test_clean_boot_creates_healthy_snapshot(tmp_path: Path):
@@ -217,6 +237,15 @@ def test_ensure_daemon_starts_the_supervisor(tmp_path: Path, monkeypatch):
     assert token == "token"
     assert process is not None
     assert calls and calls[0][-1] == "supervise"
+
+
+def test_ensure_daemon_surfaces_database_recovery_instructions(monkeypatch):
+    process = type("ExitedProcess", (), {"poll": lambda self: STATE_DATABASE_CORRUPT_EXIT})()
+    monkeypatch.setattr(cli_main, "runtime_endpoint", lambda: None)
+    monkeypatch.setattr(cli_main.subprocess, "Popen", lambda *_args, **_kwargs: process)
+
+    with pytest.raises(RuntimeError, match=r"State database is corrupt: .*state\.db"):
+        cli_main._ensure_daemon()
 
 
 def test_runtime_endpoint_requires_the_supervisor_nonce_and_pid(tmp_path, monkeypatch):

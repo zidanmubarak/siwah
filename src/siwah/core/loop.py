@@ -373,6 +373,24 @@ class AgentLoop:
         allowance_exhausted = _spending_limit(self.store, session.id, max_allowance, task_budget)
 
         workspace = Path(session.cwd).resolve()
+        policy = self._policies.get(session.id)
+        if (
+            policy is None
+            or policy.workspace != workspace
+            or policy.config != self.config.permissions
+        ):
+            policy = PermissionPolicy(workspace, self.config.permissions)
+            self._policies[session.id] = policy
+        if policy.is_secret(workspace):
+            message = (
+                "Choose a workspace outside Siwah's private runtime and credential directories."
+            )
+            self.store.update_session(session.id, status="idle")
+            await emit(
+                "error", {"code": "private_workspace", "message": message, "retryable": False}
+            )
+            await emit("run.end", {"reason": "error", "error": message})
+            return RunResult(session_id=session.id, error=message)
         memory_cue = bool(_MEMORY_CUE.search(prompt))
         model_ref = model_override or session.model or self.config.roles.main
         session_effort = session.metadata.get("effort") if session.metadata else None
@@ -383,14 +401,6 @@ class AgentLoop:
         )
         profile = self._profile(model_ref)
         await self._warm_catalog(model_ref)
-        policy = self._policies.get(session.id)
-        if (
-            policy is None
-            or policy.workspace != workspace
-            or policy.config != self.config.permissions
-        ):
-            policy = PermissionPolicy(workspace, self.config.permissions)
-            self._policies[session.id] = policy
         context = _LoopToolContext(
             workspace=workspace,
             policy=policy,

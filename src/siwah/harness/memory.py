@@ -10,9 +10,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from ..config import PermissionsConfig
 from ..kernel.secrets import redact_secrets as redact_secrets
 from ..kernel.secrets import secret_marker
 from ..paths import siwah_home
+from ..permissions.policy import PermissionPolicy
 
 MAX_USER_MEMORY = 64_000
 MAX_PROJECT_MEMORY = 64_000
@@ -81,13 +83,15 @@ def _read_raw(path: Path) -> tuple[str, bool]:
 
 
 def read_memory(workspace: Path) -> MemorySnapshot:
+    policy = PermissionPolicy(workspace, PermissionsConfig())
+
+    def read(path: Path, limit: int) -> MemoryFile:
+        return MemoryFile(path, "" if policy.is_secret(path) else _read(path, limit))
+
     return MemorySnapshot(
-        user=MemoryFile(user_memory_path(), _read(user_memory_path(), MAX_USER_MEMORY)),
-        project=MemoryFile(
-            project_memory_path(workspace),
-            _read(project_memory_path(workspace), MAX_PROJECT_MEMORY),
-        ),
-        quick=MemoryFile(quick_notes_path(), _read(quick_notes_path(), MAX_QUICK_NOTE)),
+        user=read(user_memory_path(), MAX_USER_MEMORY),
+        project=read(project_memory_path(workspace), MAX_PROJECT_MEMORY),
+        quick=read(quick_notes_path(), MAX_QUICK_NOTE),
     )
 
 
@@ -100,9 +104,12 @@ def agents_context(workspace: Path) -> str:
     """Read the AGENTS.md chain from the filesystem root down to the workspace."""
 
     root = workspace.expanduser().resolve()
+    policy = PermissionPolicy(root, PermissionsConfig())
     parts: list[str] = []
     for directory in reversed([root, *root.parents]):
         path = directory / "AGENTS.md"
+        if policy.is_secret(path):
+            continue
         content = _read(path, 8_000).strip()
         if content:
             parts.append(f"## Instructions from {path}\n{content}")
@@ -164,6 +171,7 @@ def write_memory(
     if mode not in {"append", "replace"}:
         raise ValueError("mode must be append or replace")
     path = user_memory_path() if target == "user" else project_memory_path(workspace)
+    _require_safe_memory_path(workspace, path)
     existing, readable = _read_raw(path)
     if not readable:
         raise ValueError(f"refusing to rewrite unreadable memory file: {path.name}")
@@ -191,6 +199,7 @@ def quick_note(content: str) -> tuple[Path, bool]:
     if marker:
         raise ValueError(f"refusing to store a {marker}")
     path = quick_notes_path()
+    _require_safe_memory_path(siwah_home(), path)
     existing, readable = _read_raw(path)
     if not readable:
         raise ValueError(f"refusing to rewrite unreadable memory file: {path.name}")
@@ -233,6 +242,7 @@ def init_agents_file(workspace: Path) -> tuple[Path, bool, str]:
     """Create AGENTS.md from a deterministic repository scan when absent."""
 
     path = agent_instructions_path(workspace)
+    _require_safe_memory_path(workspace, path)
     if path.exists():
         return path, False, _read(path, 8_000)
     content = agents_template(workspace)
@@ -357,8 +367,14 @@ def agents_template(workspace: Path) -> str:
 
 def init_project_memory(workspace: Path) -> tuple[Path, bool, str]:
     path = project_memory_path(workspace)
+    _require_safe_memory_path(workspace, path)
     if path.exists():
         return path, False, _read(path, MAX_PROJECT_MEMORY)
     content = project_memory_template(workspace)
     _atomic_write(path, content)
     return path, True, content
+
+
+def _require_safe_memory_path(workspace: Path, path: Path) -> None:
+    if PermissionPolicy(workspace, PermissionsConfig()).is_secret(path):
+        raise ValueError("The memory or guidance file points to a protected path")

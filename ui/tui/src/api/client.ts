@@ -196,8 +196,8 @@ export class SiwahApi {
     return this.request<Schemas["SessionListResponse"]>("/v1/sessions")
   }
 
-  session(sessionId: string) {
-    return this.request<Session>(`/v1/sessions/${encodeURIComponent(sessionId)}`)
+  session(sessionId: string, signal?: AbortSignal) {
+    return this.request<Session>(`/v1/sessions/${encodeURIComponent(sessionId)}`, { signal })
   }
 
   createSession(body: CreateSession) {
@@ -356,7 +356,7 @@ export class SiwahApi {
   abort(sessionId: string) {
     return this.request<Schemas["OkResponse"]>(
       `/v1/sessions/${encodeURIComponent(sessionId)}/abort`,
-      { method: "POST" },
+      { method: "POST", signal: AbortSignal.timeout(3000) },
     )
   }
 

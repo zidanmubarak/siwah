@@ -3,6 +3,15 @@
 All notable public changes are recorded here. The format follows Keep a
 Changelog, and the project uses semantic versioning.
 
+## [1.3.1] — 2026-11-30
+
+### Fixed
+
+- Keep Windows shell prompts out of the TUI and clean up child processes when a command stops.
+- Show cancellation progress and reconcile the run if its final event is missed.
+- Protect installation files and credentials from agent tools and redact recognized credentials from tool output.
+- Report corrupt session databases without retrying the daemon or rolling back code.
+
 ## [1.3.0] — 2026-11-30
 
 ### Added

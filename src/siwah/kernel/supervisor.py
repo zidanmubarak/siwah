@@ -40,6 +40,7 @@ class BootResult:
 
 RUNTIME_TOKEN_ENV = "SIWAH_RUNTIME_TOKEN"
 SUPERVISOR_NONCE_ENV = "SIWAH_SUPERVISOR_NONCE"
+STATE_DATABASE_CORRUPT_EXIT = 78
 
 
 @dataclass(frozen=True)
@@ -222,6 +223,9 @@ class Supervisor:
                 result = self.boot(self._snapshot_healthy)
             except Exception as exc:  # supervisor must survive a failed launch
                 result = BootResult(False, 1, f"{type(exc).__name__}: {exc}")
+            if not result.healthy and result.exit_code == STATE_DATABASE_CORRUPT_EXIT:
+                self.audit("boot.state_database_corrupt", {"exit_code": result.exit_code})
+                return result.exit_code
             if result.healthy:
                 if result.exit_code == 0:
                     self.audit("boot.clean_exit", {"exit_code": 0})

@@ -257,6 +257,7 @@ export class TuiStore {
   readonly messages = callableSignal<UiMessage[]>([])
   readonly sessions = callableSignal<Session[]>([])
   readonly running = callableSignal(false)
+  readonly cancelling = callableSignal(false)
   readonly connection = callableSignal<Connection>("offline")
   readonly usage = callableSignal<Usage | null>(null)
   readonly contextState = callableSignal<ContextState>({
@@ -344,7 +345,7 @@ export class TuiStore {
     sessionId: string
     response: ReturnType<SiwahApi["sendMessage"]>
   } | null = null
-  private readonly abortingSessions = new Set<string>()
+  private cancellation: symbol | null = null
   private readonly requestVersions = new Map<string, number>()
   private readonly seenEventIds = new Set<string>()
   private readonly decidingPermissions = new WeakSet<PermissionState>()
@@ -484,6 +485,7 @@ export class TuiStore {
     this.seenEventIds.clear()
     this.session(null)
     this.running(false)
+    this.clearCancellation()
     this.setRunPhase(null)
     this.permission(null)
     this.setQuestion(null)
@@ -1428,40 +1430,96 @@ export class TuiStore {
   }
 
   async abort(): Promise<void> {
+    const api = this.api
     const session = this.session()
-    if (!this.api || !session || this.abortingSessions.has(session.id)) return
+    if (!api || !session || !this.running() || this.cancellation) return
     const current = this.scope()
-    this.abortingSessions.add(session.id)
-    this.notify("Cancelling run…", "warning")
+    const cancellation = Symbol("cancel run")
+    this.cancellation = cancellation
+    this.cancelling(true)
+    const ownsCancellation = () => current() && this.cancellation === cancellation
+    let reconciling = false
     try {
       // Esc can arrive after the local echo but before the daemon admits the run.
       const admission = this.pendingAdmission
       if (admission?.sessionId === session.id && !this.activeRunId()) {
         await admission.response.catch(() => undefined)
-        if (!current() || !this.running()) return
+        if (!ownsCancellation() || !this.running()) return
       }
-      const result = await this.api.abort(session.id)
-      if (!current() || !this.running()) return
+      const runId = this.activeRunId()
+      const result = await api.abort(session.id)
+      if (!ownsCancellation() || !this.running() || (runId && this.activeRunId() !== runId)) return
       this.clearQueuedPrompts()
-      if (result.ok) return
-      // The daemon has no live task, but a persisted/streamed status can still
-      // say running after a restart or lost terminal event. Clear the stale UI.
-      this.running(false)
-      this.permission(null)
-      this.setQuestion(null)
-      this.providerRetry(null)
-      this.pendingRunError = null
-      const active = this.session()
-      if (active) {
-        this.session({ ...active, status: "idle" })
-        this.setSessionStatus(active.id, "idle")
+      if (result.ok) {
+        reconciling = true
+        void this.reconcileCancellation(
+          api,
+          session.id,
+          runId ?? this.activeRunId(),
+          ownsCancellation,
+        )
+      } else {
+        this.finishStoppedRun("idle")
+        this.notify("No active run; session state cleared", "warning")
       }
-      this.finishStreaming()
-      this.notify("No active run; session state cleared", "warning")
     } catch (error) {
-      if (current()) this.notify(errorSuggestion(error), "error")
+      if (ownsCancellation()) this.notify(`Could not cancel: ${errorSuggestion(error)}`, "error")
     } finally {
-      this.abortingSessions.delete(session.id)
+      if (!reconciling && ownsCancellation()) this.clearCancellation()
+    }
+  }
+
+  private clearCancellation(): void {
+    this.cancellation = null
+    this.cancelling(false)
+  }
+
+  private finishStoppedRun(status: string): void {
+    this.running(false)
+    this.clearCancellation()
+    this.activeRunId(null)
+    this.setRunPhase(null)
+    this.permission(null)
+    this.setQuestion(null)
+    this.providerRetry(null)
+    this.pendingRunError = null
+    const active = this.session()
+    if (active) {
+      this.session({ ...active, status })
+      this.setSessionStatus(active.id, status)
+    }
+    this.cancelRunningTools()
+    this.finishStreaming()
+  }
+
+  private async reconcileCancellation(
+    api: SiwahApi,
+    sessionId: string,
+    runId: string | null,
+    ownsCancellation: () => boolean,
+  ): Promise<void> {
+    const ownsRun = () => ownsCancellation() && this.running() && this.activeRunId() === runId
+    try {
+      // Normally run.end arrives first. The daemon's live-task status is the
+      // fallback when that event was lost or the stream is reconnecting.
+      for (let attempt = 0; attempt < 4; attempt++) {
+        await sleep(500)
+        if (!ownsRun()) return
+        try {
+          const snapshot = await api.session(sessionId, AbortSignal.timeout(2000))
+          if (!ownsRun()) return
+          if (snapshot.status !== "running") {
+            this.finishStoppedRun(snapshot.status)
+            return
+          }
+        } catch {
+          // A local network failure does not establish that the task stopped.
+        }
+      }
+      if (ownsRun())
+        this.notify("Run still active or unconfirmed. Press cancel to retry.", "warning")
+    } finally {
+      if (ownsCancellation()) this.clearCancellation()
     }
   }
 
@@ -2355,6 +2413,7 @@ export class TuiStore {
         }
         if (state === "idle") {
           this.setRunPhase(null)
+          this.clearCancellation()
           this.setQuestion(null)
           this.running(false)
           if (activeId) this.setSessionStatus(activeId, "idle")
@@ -2362,6 +2421,7 @@ export class TuiStore {
         break
       }
       case "run.end": {
+        this.clearCancellation()
         this.activeRunId(null)
         this.setRunPhase(null)
         const reason = text(data.reason, "completed")
@@ -2391,6 +2451,7 @@ export class TuiStore {
         break
       }
       case "cancelled": {
+        this.clearCancellation()
         this.providerRetry(null)
         this.pendingRunError = null
         this.clearQueuedPrompts()

@@ -10,6 +10,7 @@ from collections.abc import AsyncGenerator
 from datetime import UTC, datetime
 from typing import Any
 
+from ..kernel.secrets import redact_data
 from .schema import EventEnvelope
 
 _TOOL_ACTIVITY_HISTORY = 128
@@ -35,6 +36,10 @@ class EventBus:
     async def publish(
         self, event_type: str, data: dict[str, Any], *, turn_id: str | None = None
     ) -> EventEnvelope:
+        if event_type == "diff" or event_type.startswith(
+            ("tool.", "job.", "permission.", "subagent.")
+        ):
+            data = redact_data(data)
         async with self._lock:
             self._sequence += 1
             envelope = EventEnvelope(

@@ -12,8 +12,9 @@ from uuid import uuid4
 
 from .config import SandboxConfig
 from .jobs import safe_environment, stop_and_drain
-from .process import terminate_process_tree
-from .shell import shell_argv
+from .process import terminate_process_tree as terminate_unwrapped_tree
+from .shell import captured_argv, captured_spawn_options, shell_argv
+from .shell import terminate_captured_tree as terminate_process_tree
 
 
 @dataclass(frozen=True)
@@ -101,13 +102,13 @@ class Sandbox:
             env.update(env_extra)
         try:
             process = await asyncio.create_subprocess_exec(
-                *argv,
+                *captured_argv(argv),
                 cwd=str(self.cwd),
                 env=env,
                 stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT,
-                start_new_session=True,
+                **captured_spawn_options(),
             )
         except OSError as exc:
             return SandboxResult(False, f"sandbox failed: {exc}", 1, backend)
@@ -156,7 +157,7 @@ class Sandbox:
             )
             await asyncio.wait_for(cleanup.wait(), timeout=10)
         except TimeoutError:
-            await terminate_process_tree(cleanup)
+            await terminate_unwrapped_tree(cleanup)
         except OSError:
             pass
 

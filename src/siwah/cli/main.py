@@ -51,7 +51,7 @@ from ..core.cron import (
     parse_schedule,
     run_lock,
 )
-from ..core.storage import Store
+from ..core.storage import CorruptStateDatabase, Store
 from ..core.types import Message, ModelInfo, ProviderEvent
 from ..harness.bootstrap import ensure_harness
 from ..harness.lessons import format_lessons, read_lessons, search_lessons
@@ -65,7 +65,12 @@ from ..kernel.audit import audit_event, read_events
 from ..kernel.budget import BudgetGovernor
 from ..kernel.manifest import manifest_path, verify_manifest, write_manifest
 from ..kernel.snapshot import rollback_to_tag
-from ..kernel.supervisor import read_runtime, runtime_endpoint, runtime_healthy
+from ..kernel.supervisor import (
+    STATE_DATABASE_CORRUPT_EXIT,
+    read_runtime,
+    runtime_endpoint,
+    runtime_healthy,
+)
 from ..maintenance import inspect_home, prune_orphans, rotate_daemon_log
 from ..mcp.client import (
     McpError,
@@ -678,7 +683,11 @@ def serve(
     except ConfigError as exc:
         typer.echo(f"Config error: {exc}", err=True)
         raise typer.Exit(2) from exc
-    runtime = DaemonRuntime(config)
+    try:
+        runtime = DaemonRuntime(config)
+    except CorruptStateDatabase as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(STATE_DATABASE_CORRUPT_EXIT) from exc
     token = os.environ.get("SIWAH_RUNTIME_TOKEN") or secrets.token_urlsafe(32)
     nonce = os.environ.get("SIWAH_SUPERVISOR_NONCE", "")
     bind_host = host or config.server.host
@@ -2815,6 +2824,7 @@ def _ensure_daemon() -> tuple[str, str, subprocess.Popen[str] | None]:
     if endpoint is not None and runtime_healthy(endpoint):
         return endpoint.server, endpoint.token, None
 
+    daemon_log = siwah_home() / "logs" / "daemon.log"
     typer.echo("Starting siwah daemon…")
     process = subprocess.Popen(
         [sys.executable, "-m", "siwah", "supervise"],
@@ -2825,15 +2835,18 @@ def _ensure_daemon() -> tuple[str, str, subprocess.Popen[str] | None]:
         text=True,
     )
     for _ in range(300):
-        if process.poll() is not None:
-            break
+        exit_code = process.poll()
+        if exit_code == STATE_DATABASE_CORRUPT_EXIT:
+            raise CorruptStateDatabase(state_path())
+        if exit_code is not None:
+            raise RuntimeError(f"siwah daemon exited before becoming healthy. See {daemon_log}")
         endpoint = runtime_endpoint()
         if endpoint is not None and runtime_healthy(endpoint):
             return endpoint.server, endpoint.token, process
         time.sleep(0.1)
     process.terminate()
     _stop_process_tree(process)
-    raise RuntimeError("siwah daemon did not become healthy")
+    raise RuntimeError(f"siwah daemon did not become healthy. See {daemon_log}")
 
 
 def _stop_process_tree(process: subprocess.Popen[str]) -> None:

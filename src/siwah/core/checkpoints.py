@@ -7,14 +7,16 @@ is a hard reset of that shadow repository, which restores tracked files exactly.
 
 from __future__ import annotations
 
-import os
 import shutil
 import subprocess
 import threading
 from pathlib import Path
 from typing import Any
 
+from ..config import PermissionsConfig
+from ..jobs import safe_environment
 from ..paths import siwah_home
+from ..permissions.policy import PermissionPolicy
 from .storage import Store
 
 _EXCLUDES = """# Managed by siwah checkpoints.
@@ -35,9 +37,29 @@ __pycache__/
 coverage/
 """
 
+_CREDENTIAL_GLOBS = (
+    "**/.env",
+    "**/.env.*",
+    "**/.ssh",
+    "**/.ssh/**",
+    "**/.aws/credentials",
+    "**/.config/gcloud",
+    "**/.config/gcloud/**",
+    "**/.git-credentials",
+    "**/.netrc",
+    "**/_netrc",
+    "**/id_rsa",
+    "**/id_ed25519",
+    "**/credentials.json",
+)
+
 
 def checkpoint_git_environment() -> dict[str, str]:
-    return {key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")}
+    return {
+        key: value
+        for key, value in safe_environment().items()
+        if not key.upper().startswith("GIT_")
+    }
 
 
 class CheckpointError(RuntimeError):
@@ -56,10 +78,19 @@ class CheckpointManager:
         self.workspace = workspace.resolve()
         self.session_id = session_id
         self.store = store
-        self.git_dir = (root or (siwah_home() / "checkpoints")) / session_id
+        home = siwah_home().resolve()
+        self.git_dir = (root or (home / "checkpoints")) / session_id
+        self._policy = PermissionPolicy(self.workspace, PermissionsConfig(), home=home)
+        self._excluded_paths = [f":(glob,icase){pattern}" for pattern in _CREDENTIAL_GLOBS]
+        if home != self.workspace and home.is_relative_to(self.workspace):
+            self._excluded_paths.append(f":(literal){home.relative_to(self.workspace).as_posix()}")
         self._lock = threading.Lock()
         self._ready = False
-        self._enabled = shutil.which("git") is not None
+        self._enabled = (
+            shutil.which("git") is not None
+            and self.workspace != home
+            and not self._policy.is_secret(self.workspace)
+        )
 
     @property
     def enabled(self) -> bool:
@@ -84,6 +115,8 @@ class CheckpointManager:
             stdout=subprocess.PIPE if capture else subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             text=capture,
+            encoding="utf-8" if capture else None,
+            errors="surrogateescape" if capture else None,
             timeout=timeout,
             check=False,
         )
@@ -136,7 +169,15 @@ class CheckpointManager:
             return None
         with self._lock:
             try:
-                self._git("add", "-A", "--", ".", timeout=60)
+                tracked_private = self._git(
+                    "ls-files", "--cached", "-z", "--", *self._excluded_paths, capture=True
+                ).stdout
+                if tracked_private:
+                    # Do not keep tracking previously captured private paths or
+                    # rewrite historical checkpoint data implicitly.
+                    return None
+                excludes = [path.replace(":(", ":(exclude,", 1) for path in self._excluded_paths]
+                self._git("add", "-A", "--", ".", *excludes, timeout=60)
                 staged = self._git("diff", "--cached", "--quiet", check=False)
                 if staged.returncode == 0 and not allow_empty:
                     return None
@@ -195,6 +236,19 @@ class CheckpointManager:
             valid = self._git("cat-file", "-e", f"{commit_hash}^{{commit}}", check=False)
             if valid.returncode != 0:
                 raise CheckpointError(f"Unknown checkpoint commit: {commit_hash}")
+            tracked_private = self._git(
+                "ls-files", "--cached", "-z", "--", *self._excluded_paths, capture=True
+            ).stdout
+            targets = (
+                self._git("ls-tree", "-r", "-z", "--name-only", commit_hash, capture=True).stdout
+                or ""
+            )
+            if tracked_private or any(
+                self._policy.is_secret(self.workspace / path)
+                for path in targets.split("\0")
+                if path
+            ):
+                raise CheckpointError("Cannot restore a checkpoint that tracks private files")
             self._git("reset", "--hard", commit_hash, timeout=60)
         return True
 

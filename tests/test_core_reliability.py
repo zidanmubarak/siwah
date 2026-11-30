@@ -208,6 +208,7 @@ async def test_verifier_cancellation_terminates_process_and_drains_reader(
     stopped = asyncio.Event()
 
     class Process:
+        pid = 1234
         returncode = None
 
         async def communicate(self):
@@ -226,7 +227,8 @@ async def test_verifier_cancellation_terminates_process_and_drains_reader(
         target.returncode = -1
         stopped.set()
 
-    monkeypatch.setattr("siwah.core.verify.asyncio.create_subprocess_shell", spawn)
+    monkeypatch.setattr("siwah.core.verify.capture_system_shell", spawn)
+    monkeypatch.setattr("siwah.jobs.os.killpg", lambda *_args: None, raising=False)
     monkeypatch.setattr("siwah.core.verify.terminate_process_tree", terminate)
     context = ToolContext(
         workspace=tmp_path,

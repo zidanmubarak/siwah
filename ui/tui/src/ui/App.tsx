@@ -467,7 +467,7 @@ function Shell() {
       void store.abort()
       return
     }
-    if (store.permission()) return
+    if (store.permission() && !bindingMatches(key, keybinds.exit)) return
 
     if (!inlineKind() && promptText() === "" && (key.name === "up" || key.name === "down")) {
       const value = key.name === "up" ? store.historyPrevious() : store.historyNext()

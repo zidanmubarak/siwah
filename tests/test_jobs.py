@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -65,5 +67,35 @@ async def test_job_limit_is_enforced(tmp_path: Path):
         await manager.start('python -c "import time; time.sleep(5)"')
         with pytest.raises(RuntimeError, match="maximum background jobs"):
             await manager.start('python -c "import time; time.sleep(5)"')
+    finally:
+        await manager.close()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows PowerShell background capture")
+async def test_background_powershell_captures_delayed_output(tmp_path: Path):
+    if shutil.which("powershell.exe") is None:
+        pytest.skip("Windows PowerShell is unavailable")
+    progressed = asyncio.Event()
+    finished = asyncio.Event()
+
+    async def emit(event: str, _data: dict[str, Any]) -> None:
+        if event == "job.progress":
+            progressed.set()
+        if event == "job.completed":
+            finished.set()
+
+    manager = JobManager(JobsConfig(max_jobs=1), cwd=tmp_path, emit=emit)
+    script = (
+        "[Console]::WriteLine('first'); Read-Host 'controlled-prompt'; "
+        "Start-Sleep -Milliseconds 350; [Console]::WriteLine('last')"
+    )
+    command = f'powershell.exe -NoLogo -NoProfile -Command "{script}"'
+    try:
+        job = await manager.start(command)
+        await asyncio.wait_for(progressed.wait(), timeout=8)
+        assert manager.tail(job.id).splitlines()[0] == "first"
+        await asyncio.wait_for(finished.wait(), timeout=8)
+        assert job.status == "completed"
+        assert manager.tail(job.id).splitlines() == ["first", "last"]
     finally:
         await manager.close()

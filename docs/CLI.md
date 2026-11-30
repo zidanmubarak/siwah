@@ -286,6 +286,12 @@ siwah serve --host 127.0.0.1 --port 8765
 Use `siwah serve` for debugging. Normal use goes through the launcher and the
 supervisor.
 
+If SQLite reports a corrupt session database, the launcher displays its path
+and `siwah serve` exits with code 78. Keep the database and its SQLite sidecar
+files and restore a verified backup while the daemon is stopped. Preserve
+session artifacts until recovery is complete. For other startup failures,
+inspect `~/.siwah/logs/daemon.log`.
+
 ## `acp`
 
 ```text

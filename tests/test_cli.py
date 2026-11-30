@@ -17,7 +17,24 @@ from siwah.cli.main import app
 from siwah.cli.plain_ui import PlainRenderer
 from siwah.config import AuthConfig, Config, ProviderConfig, RolesConfig
 from siwah.core import loop as agent_loop
+from siwah.kernel.supervisor import STATE_DATABASE_CORRUPT_EXIT
+from siwah.paths import state_path
 from siwah.version import __version__
+
+
+def test_serve_preserves_a_corrupt_state_database(tmp_path, monkeypatch):
+    monkeypatch.setenv("SIWAH_HOME", str(tmp_path))
+    damaged_bytes = b"this is not a SQLite database"
+    path = state_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(damaged_bytes)
+
+    result = CliRunner().invoke(app, ["serve"])
+
+    assert result.exit_code == STATE_DATABASE_CORRUPT_EXIT
+    assert "State database is corrupt" in result.stderr
+    assert "restore a verified backup" in result.stderr
+    assert path.read_bytes() == damaged_bytes
 
 
 def test_version_and_openapi():

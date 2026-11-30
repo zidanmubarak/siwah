@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import html
 import ipaddress
-import os
 import re
 from typing import Any
 from urllib.parse import urljoin
@@ -14,11 +13,11 @@ import httpx
 from pydantic import ValidationError
 
 from ..core.questions import Question
-from ..jobs import stop_and_drain
+from ..jobs import safe_environment, stop_and_drain
 from ..kernel.secrets import redact_secrets
 from ..permissions.policy import PermissionRequest
-from ..process import terminate_process_tree
-from ..shell import shell_argv
+from ..shell import captured_argv, captured_spawn_options, shell_argv
+from ..shell import terminate_captured_tree as terminate_process_tree
 from .base import (
     TodoItem,
     Tool,
@@ -68,12 +67,22 @@ class BashTool(Tool):
 
     async def run(self, context: ToolContext, **arguments: Any) -> ToolResult:
         command = str(arguments["command"])
+        shown_command = redact_secrets(command)
+        excluded_env = (
+            {
+                provider.auth.env
+                for provider in context.router.config.providers.values()
+                if provider.auth.env
+            }
+            if context.router is not None
+            else set()
+        )
         allowed, reason = await context.authorize(
             PermissionRequest(
                 tool=self.name,
                 kind="bash",
                 command=command,
-                preview=f"$ {command}",
+                preview=f"$ {shown_command}",
             )
         )
         if not allowed:
@@ -89,12 +98,15 @@ class BashTool(Tool):
                 return ToolResult.failure("Background jobs are unavailable")
             try:
                 job = await manager.start(
-                    command, tool_call_id=context.tool_call_id, emit=context.emit
+                    command,
+                    tool_call_id=context.tool_call_id,
+                    emit=context.emit,
+                    excluded_env=excluded_env,
                 )
             except RuntimeError as exc:
-                return ToolResult.failure(str(exc))
+                return ToolResult.failure(redact_secrets(str(exc)))
             return ToolResult.success(
-                f"started {job.id}: {command}",
+                f"started {job.id}: {shown_command}",
                 data={"job_id": job.id, "background": True},
             )
         if _looks_long_running(command):
@@ -107,20 +119,20 @@ class BashTool(Tool):
             sandboxed = await context.sandbox.shell(command, timeout_s=timeout)
             return ToolResult(
                 ok=sandboxed.ok,
-                output=sandboxed.output,
+                output=redact_secrets(sandboxed.output),
                 error=None
                 if sandboxed.ok
                 else f"Sandbox command exited with {sandboxed.returncode}",
                 data={"exit_code": sandboxed.returncode, "sandbox": sandboxed.backend},
             )
         process = await asyncio.create_subprocess_exec(
-            *shell_argv(command),
+            *captured_argv(shell_argv(command)),
             cwd=str(context.workspace),
-            env=_safe_environment(),
+            env=safe_environment(excluded_env),
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
-            start_new_session=True,
+            **captured_spawn_options(),
         )
         reader = asyncio.create_task(process.communicate())
         try:
@@ -130,12 +142,12 @@ class BashTool(Tool):
             raise
         except TimeoutError:
             data = await stop_and_drain(process, reader, terminate=terminate_process_tree)
-            partial = data.decode("utf-8", errors="replace")
-            message = f"Command timed out after {timeout:g}s: {command}"
+            partial = redact_secrets(data.decode("utf-8", errors="replace"))
+            message = f"Command timed out after {timeout:g}s: {shown_command}"
             if partial:
                 message += f"\n\nPartial output before timeout:\n{partial}"
             return ToolResult.failure(message)
-        output = stdout.decode("utf-8", errors="replace")
+        output = redact_secrets(stdout.decode("utf-8", errors="replace"))
         if process.returncode != 0:
             return ToolResult(
                 ok=False,
@@ -403,16 +415,6 @@ class WebFetchTool(Tool):
         return ToolResult.success(
             text, data={"status": response.status_code, "url": str(response.url)}
         )
-
-
-def _safe_environment() -> dict[str, str]:
-    env: dict[str, str] = {}
-    for key, value in os.environ.items():
-        upper = key.upper()
-        if any(marker in upper for marker in ("API_KEY", "SECRET", "TOKEN", "PASSWORD")):
-            continue
-        env[key] = value
-    return env
 
 
 def _is_local_host(hostname: str) -> bool:

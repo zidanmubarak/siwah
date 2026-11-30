@@ -1510,7 +1510,7 @@ class DaemonRuntime:
             tool="bash",
             kind="bash",
             command=command,
-            preview=f"$ {command}",
+            preview=f"$ {redact_secrets(command)}",
         )
         decision = policy.check(request)
         if decision == "deny":
@@ -1527,6 +1527,7 @@ class DaemonRuntime:
             session_id=session_id,
             agent_config=self.config.agent,
             approver=approver,
+            router=self.router,
             sandbox=Sandbox(self.config.sandbox, cwd=workspace)
             if self.config.sandbox.enabled
             else None,

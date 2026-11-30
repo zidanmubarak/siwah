@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from ..config import AgentConfig
 from ..core.questions import AskUser
 from ..core.types import ToolSpec
+from ..kernel.secrets import redact_data
 from ..permissions.policy import Approval, Approver, PermissionPolicy, PermissionRequest
 
 if TYPE_CHECKING:
@@ -130,9 +131,10 @@ class ToolRegistry:
         try:
             result = await tool.run(context, **arguments)
         except TypeError as exc:
-            return ToolResult.failure(f"Invalid arguments for {name}: {exc}")
+            result = ToolResult.failure(f"Invalid arguments for {name}: {exc}")
         except Exception as exc:  # tools must never crash the loop
-            return ToolResult.failure(f"{name} failed: {exc}")
+            result = ToolResult.failure(f"{name} failed: {exc}")
+        result = result.model_copy(update=redact_data(result.model_dump()))
         limit = context.agent_config.tool_output_limit
         if len(result.output) > limit:
             from ..core.context import summarize_text, write_tool_output

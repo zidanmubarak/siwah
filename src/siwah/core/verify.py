@@ -6,7 +6,6 @@ import asyncio
 import hashlib
 import importlib.util
 import json
-import os
 import shutil
 import sys
 import tempfile
@@ -21,9 +20,11 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..config import PermissionsConfig, VerifyConfig
 from ..harness.memory import redact_secrets
+from ..jobs import safe_environment, stop_and_drain
 from ..permissions.policy import PermissionPolicy, PermissionRequest
-from ..process import terminate_process_tree
 from ..sandbox import Sandbox
+from ..shell import capture_system_shell
+from ..shell import terminate_captured_tree as terminate_process_tree
 
 Status = Literal["passed", "failed", "unavailable", "flaky"]
 
@@ -240,14 +241,8 @@ class Verifier:
                 failure_fingerprint=hashlib.sha256(result.output.encode()).hexdigest(),
             )
         try:
-            process = await asyncio.create_subprocess_shell(
-                command.command,
-                cwd=str(self.workspace),
-                env=environment,
-                stdin=asyncio.subprocess.DEVNULL,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.STDOUT,
-                start_new_session=True,
+            process = await capture_system_shell(
+                command.command, cwd=self.workspace, env=environment
             )
         except OSError as exc:
             shutil.rmtree(pycache, ignore_errors=True)
@@ -267,11 +262,9 @@ class Verifier:
             )
         except TimeoutError:
             timed_out = True
-            await terminate_process_tree(process)
-            stdout, _ = await reader
+            stdout = await stop_and_drain(process, reader, terminate=terminate_process_tree)
         except asyncio.CancelledError:
-            await terminate_process_tree(process)
-            await reader
+            await stop_and_drain(process, reader, terminate=terminate_process_tree)
             raise
         finally:
             shutil.rmtree(pycache, ignore_errors=True)
@@ -368,12 +361,7 @@ def _dedupe(commands: list[VerifyCommand]) -> list[VerifyCommand]:
 
 
 def _verify_environment() -> dict[str, str]:
-    env: dict[str, str] = {}
-    for key, value in os.environ.items():
-        upper = key.upper()
-        if any(marker in upper for marker in ("API_KEY", "SECRET", "TOKEN", "PASSWORD")):
-            continue
-        env[key] = value
+    env = safe_environment()
     env["PYTHONUNBUFFERED"] = "1"
     return env
 

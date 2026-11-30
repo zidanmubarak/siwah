@@ -479,6 +479,7 @@ test("failed abort does not finish a run or tool that may still be executing", a
   event(store, 2, "tool.start", { message_id: "m", tool_call_id: "call", name: "bash" })
   await store.abort()
   expect(store.running()).toBe(true)
+  expect(store.cancelling()).toBe(false)
   expect(store.messages()[0]?.streaming).toBe(true)
   expect(store.messages()[0]?.toolCalls[0]?.status).toBe("running")
 })
@@ -488,8 +489,32 @@ test("successful abort waits for a final event before declaring completion", asy
   store.running(true)
   await store.abort()
   expect(store.running()).toBe(true)
+  expect(store.cancelling()).toBe(true)
   event(store, 1, "run.end", { reason: "aborted" })
   expect(store.running()).toBe(false)
+  expect(store.cancelling()).toBe(false)
+})
+
+test("cancel reconciles a lost terminal event using the daemon's live session status", async () => {
+  let lookups = 0
+  const store = ready({
+    abort: async () => ({ ok: true }),
+    session: async (id: string) => {
+      lookups += 1
+      return session(id, { status: lookups === 1 ? "running" : "idle" })
+    },
+  })
+  store.running(true)
+  event(store, 1, "message.start", { message_id: "m", role: "assistant" })
+  event(store, 2, "tool.start", { message_id: "m", tool_call_id: "call", name: "bash" })
+  await store.abort()
+  expect(store.cancelling()).toBe(true)
+  expect(store.running()).toBe(true)
+  for (let attempt = 0; attempt < 20 && store.cancelling(); attempt++) await Bun.sleep(100)
+  expect(lookups).toBe(2)
+  expect(store.cancelling()).toBe(false)
+  expect(store.running()).toBe(false)
+  expect(store.messages()[0]?.toolCalls[0]?.status).toBe("cancelled")
 })
 
 test("abort waits for in-flight admission and coalesces repeated presses", async () => {

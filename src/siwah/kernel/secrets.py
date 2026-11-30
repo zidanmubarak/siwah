@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from typing import Any
 
 _SECRET_PATTERNS = [
     re.compile(
@@ -11,7 +12,8 @@ _SECRET_PATTERNS = [
         re.DOTALL,
     ),
     re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b"),
-    re.compile(r"\bgh[pousr]_[A-Za-z0-9_]{20,}\b"),
+    re.compile(r"\b(?:gh[pour]_|github_pat_)[A-Za-z0-9_]{20,}\b"),
+    re.compile(r"\bghs_[A-Za-z0-9_-]{20,}(?:\.[A-Za-z0-9_-]+){0,2}(?![A-Za-z0-9_-])"),
     re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
     re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b"),
     re.compile(
@@ -35,4 +37,22 @@ def redact_secrets(value: str) -> str:
     return value
 
 
-__all__ = ["redact_secrets", "secret_marker"]
+def redact_data(value: Any) -> Any:
+    """Sanitize text and keyed secret values while preserving JSON structure."""
+    if isinstance(value, str):
+        return redact_secrets(value)
+    if isinstance(value, dict):
+        safe = {}
+        for key, item in value.items():
+            if isinstance(item, str) and secret_marker(f"{key}={item}"):
+                scrubbed = redact_secrets(item)
+                safe[key] = scrubbed if scrubbed != item else "[REDACTED]"
+            else:
+                safe[key] = redact_data(item)
+        return safe
+    if isinstance(value, (list, tuple)):
+        return [redact_data(item) for item in value]
+    return value
+
+
+__all__ = ["redact_data", "redact_secrets", "secret_marker"]

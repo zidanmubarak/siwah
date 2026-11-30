@@ -16,7 +16,8 @@ export function ActivityBar(props: {
   const dimensions = useDimensions()
   const [now, setNow] = createSignal(Date.now())
   const spinning = () =>
-    store.running() && !store.permission() && !store.question() && !store.providerRetry()
+    store.running() &&
+    (store.cancelling() || (!store.permission() && !store.question() && !store.providerRetry()))
   const queueLabel = () => {
     const queue = store.queuedPrompts()
     return queue.length
@@ -25,6 +26,7 @@ export function ActivityBar(props: {
   }
   const shortcut = () => {
     if (props.away) return `↓ latest · ${props.jumpKey}`
+    if (store.cancelling()) return ""
     if (store.question() && !store.permission()) return `${props.exitKey} cancel run`
     return store.running() ? `${props.cancelKey} cancel` : ""
   }
@@ -40,6 +42,7 @@ export function ActivityBar(props: {
     onCleanup(() => clearInterval(timer))
   })
   const activity = createMemo(() => {
+    if (store.cancelling()) return "cancelling run…"
     if (store.permission()) return "permission required"
     if (store.question()) return "waiting for your answer"
     if (!store.running()) return ""

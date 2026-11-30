@@ -9,16 +9,15 @@ import signal
 import time
 import uuid
 from collections import deque
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from .config import JobsConfig
-from .kernel.secrets import redact_secrets
-from .process import terminate_process_tree
-from .shell import shell_argv
+from .kernel.secrets import redact_secrets, secret_marker
+from .shell import captured_argv, captured_spawn_options, shell_argv, terminate_captured_tree
 
 JobEmitter = Callable[[str, dict[str, Any]], Awaitable[None]]
 JobSink = Callable[["Job"], Awaitable[None]]
@@ -68,7 +67,12 @@ class JobManager:
         self._tasks: set[asyncio.Task[Any]] = set()
 
     async def start(
-        self, command: str, *, tool_call_id: str | None = None, emit: JobEmitter | None = None
+        self,
+        command: str,
+        *,
+        tool_call_id: str | None = None,
+        emit: JobEmitter | None = None,
+        excluded_env: Collection[str] = (),
     ) -> Job:
         if (
             len([job for job in self.jobs.values() if job.status == "running"])
@@ -76,13 +80,15 @@ class JobManager:
         ):
             raise RuntimeError(f"maximum background jobs ({self.config.max_jobs}) reached")
         process = await asyncio.create_subprocess_exec(
-            *shell_argv(command),
+            *captured_argv(shell_argv(command)),
             cwd=str(self.cwd),
-            env=self.environment or safe_environment(),
+            env=self.environment
+            if self.environment is not None
+            else safe_environment(excluded_env),
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
-            start_new_session=True,
+            **captured_spawn_options(),
         )
         job = Job(
             id=f"job_{uuid.uuid4().hex[:12]}",
@@ -168,7 +174,7 @@ class JobManager:
             return False
         job.kill_requested = True
         try:
-            await terminate_process_tree(job.process)
+            await terminate_captured_tree(job.process)
         except (OSError, asyncio.CancelledError):
             job.kill_requested = False
             raise
@@ -191,11 +197,25 @@ class JobManager:
             await asyncio.gather(*tasks, return_exceptions=True)
 
 
-def safe_environment() -> dict[str, str]:
+def safe_environment(excluded: Collection[str] = ()) -> dict[str, str]:
+    aliases = {name.upper() for name in excluded}
+    markers = (
+        "API_KEY",
+        "APIKEY",
+        "ACCESS_KEY",
+        "SECRET",
+        "TOKEN",
+        "PASSWORD",
+        "PASSWD",
+        "PRIVATE_KEY",
+        "CREDENTIAL",
+        "AUTHORIZATION",
+        "CONNECTION_STRING",
+    )
     env: dict[str, str] = {}
     for key, value in os.environ.items():
         upper = key.upper()
-        if any(marker in upper for marker in ("API_KEY", "SECRET", "TOKEN", "PASSWORD")):
+        if upper in aliases or any(marker in upper for marker in markers) or secret_marker(value):
             continue
         env[key] = value
     return env
