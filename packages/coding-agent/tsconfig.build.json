@@ -1,0 +1,17 @@
+{
+	"extends": "../../tsconfig.base.json",
+	"compilerOptions": {
+		"outDir": "./dist",
+		"paths": {
+			"@zidanmubarak/siwah-agent-core": ["../agent/dist/index.d.ts"],
+			"@zidanmubarak/siwah-agent-core/*": ["../agent/dist/*.d.ts"],
+			"@zidanmubarak/siwah-ai": ["../ai/dist/index.d.ts"],
+			"@zidanmubarak/siwah-ai/*": ["../ai/dist/*.d.ts", "../ai/dist/providers/*.d.ts"],
+			"@zidanmubarak/siwah-tui": ["../tui/dist/index.d.ts"],
+			"@zidanmubarak/siwah-tui/*": ["../tui/dist/*.d.ts", "../tui/dist/components/*.d.ts"]
+		},
+		"rootDir": "./src"
+	},
+	"include": ["src/**/*.ts", "src/**/*.d.ts"],
+	"exclude": ["node_modules", "dist", "src/experimental"]
+}
