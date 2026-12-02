@@ -71,7 +71,7 @@ function countOccurrences(text: string, search: string): number {
 	return text.split(search).length - 1;
 }
 
-// Regression tests for https://github.com/zidanmubarak/siwah/issues/12522: only interactive mode and --list-models reported models.json errors, so
+// Regression tests for https://github.com/earendil-works/pi/issues/12522: only interactive mode and --list-models reported models.json errors, so
 // print, JSON and RPC modes failed with "Model not found" or "No API key found" and never named the cause.
 describe("models.json error", () => {
 	it("is a warning in the services diagnostics, so SDK runtimes report it too", async () => {

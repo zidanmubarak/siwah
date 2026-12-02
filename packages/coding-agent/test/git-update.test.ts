@@ -190,7 +190,7 @@ describe("DefaultPackageManager git update", () => {
 	});
 
 	describe("git clean failures", () => {
-		// https://github.com/zidanmubarak/siwah/issues/11597
+		// https://github.com/earendil-works/pi/issues/11597
 		it("should install dependencies and retry the clean later when git clean fails", async () => {
 			setupRemoteAndInstall();
 			const newCommit = createCommit(

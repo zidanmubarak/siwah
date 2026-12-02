@@ -122,8 +122,8 @@ describe("startup dialog program status", () => {
 	// The spec defines permission as approval to do something; trusting a folder lets pi run its extensions.
 	it("reports the project trust prompt as a permission request", async () => {
 		const projectDir = join(agentDir, "project");
-		mkdirSync(join(projectDir, ".pi"), { recursive: true });
-		writeFileSync(join(projectDir, ".pi", "settings.json"), "{}");
+		mkdirSync(join(projectDir, ".siwah"), { recursive: true });
+		writeFileSync(join(projectDir, ".siwah", "settings.json"), "{}");
 		const trusted = resolveProjectTrusted({
 			cwd: projectDir,
 			trustStore: new ProjectTrustStore(agentDir),

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { InteractiveMode } from "../../../src/modes/interactive/interactive-mode.ts";
 
-// Regression for https://github.com/zidanmubarak/siwah/issues/12133
+// Regression for https://github.com/earendil-works/pi/issues/12133
 //
 // On Windows, a console Ctrl+Break (the user's key, or a child process in the
 // same console calling GenerateConsoleCtrlEvent) ends a process that has no

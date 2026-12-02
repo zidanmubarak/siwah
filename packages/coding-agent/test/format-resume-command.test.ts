@@ -91,12 +91,12 @@ describe("formatResumeCommand", () => {
 		const sessionManager = createSessionManager({
 			sessionFile,
 			sessionId: "test-session",
-			sessionDir: "/tmp/custom pi sessions",
+			sessionDir: "/tmp/custom siwah sessions",
 			usesDefaultSessionDir: false,
 		});
 
 		expect(formatResumeCommand(sessionManager)).toBe(
-			`${APP_COMMAND} --session-dir '/tmp/custom pi sessions' --session test-session`,
+			`${APP_COMMAND} --session-dir '/tmp/custom siwah sessions' --session test-session`,
 		);
 	});
 

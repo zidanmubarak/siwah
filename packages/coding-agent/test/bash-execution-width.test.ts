@@ -80,7 +80,7 @@ describe("BashExecutionComponent width handling (#2569)", () => {
 	});
 });
 
-// Regression test for https://github.com/zidanmubarak/siwah/issues/12517
+// Regression test for https://github.com/earendil-works/pi/issues/12517
 describe("BashExecutionComponent cancel hint", () => {
 	beforeAll(() => {
 		initTheme(undefined, false);
