@@ -1,0 +1,29 @@
+size=80x40
+
+    ▄██▄▄▄ v2.0.0-dev.0
+   ▄█▄█▀▀▀▀
+ ▄█▀▀██ escape interrupt · ctrl+c/ctrl+d clear/exit · / commands · ! bash ·
+ ctrl+o more
+ Press ctrl+o to show full startup help and loaded resources.
+
+ siwah can explain its own features and look up its docs. Ask it how to use or
+ extend siwah.
+
+
+[Context]
+  AGENTS.md
+
+
+ Warning: fd not found. Automatic download is disabled; install it or set
+ SIWAH_ALLOW_TOOL_DOWNLOAD=1.
+
+ Warning: No models available. Use /login to log into a provider via OAuth or
+ API key. See:
+   D:\github\siwah\.refs\v2\packages\coding-agent\docs\providers.md
+   D:\github\siwah\.refs\v2\packages\coding-agent\docs\models.md
+
+────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────
+D:\github\siwah\.refs\v2 (v2)
+0.0%/0 (auto)                                                            unknown
