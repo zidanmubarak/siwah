@@ -1,0 +1,23 @@
+{
+	"extends": "../../tsconfig.base.json",
+	"compilerOptions": {
+		"outDir": "./dist",
+		"paths": {
+			"@zidanmubarak/chord": ["../chord/dist/index.d.ts"],
+			"@zidanmubarak/chord/context": ["../chord/dist/context/index.d.ts"],
+			"@zidanmubarak/chord/delta": ["../chord/dist/delta/index.d.ts"],
+			"@zidanmubarak/chord/json": ["../chord/dist/json.d.ts"],
+			"@zidanmubarak/chord/watch": ["../chord/dist/watch.d.ts"],
+			"@zidanmubarak/chord/output": ["../chord/dist/output.d.ts"],
+			"@zidanmubarak/chord/sqlite": ["../chord/dist/sqlite/index.d.ts"],
+			"@zidanmubarak/chord/sqlite/node": ["../chord/dist/sqlite/node.d.ts"],
+			"@zidanmubarak/chord/sqlite/cloudflare": ["../chord/dist/sqlite/cloudflare.d.ts"],
+			"@zidanmubarak/siwah-ai": ["../ai/dist/index.d.ts"]
+		},
+		"rootDir": "./src"
+	},
+	"include": ["src/**/*.ts"],
+	// Ambient declarations the build needs; `exclude` below does not apply to `files`.
+	"files": ["src/images/photon-wasm.d.ts"],
+	"exclude": ["node_modules", "dist", "**/*.d.ts", "src/**/*.d.ts"]
+}
