@@ -1,8 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 112" width="320" height="112" role="img" aria-labelledby="siwah-logo-light-title">
-  <title id="siwah-logo-light-title">siwah with the Hornbill mascot</title>
-  <g transform="translate(20 16) scale(8)" shape-rendering="crispEdges">
-    <path fill="#B45309" d="M7 0h3v1h-3z M6 1h5v1h-5z M5 2h4v1h-4z M5 3h2v1h-2z M8 3h1v1h-1z M4 4h5v1h-5z M3 5h6v1h-6z M2 6h7v1h-7z M1 7h7v1h-7z M0 8h4v1h-4z M5 8h2v1h-2z M0 9h2v1h-2z M5 9h3v1h-3z"/>
-    <path fill="#17202B" d="M11 1h2v1h-2z M9 2h5v1h-5z M9 3h6v1h-6z M13 4h2v1h-2z"/>
-  </g>
-  <text x="160" y="75" fill="#17202B" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="46" font-weight="700">siwah</text>
-</svg>
