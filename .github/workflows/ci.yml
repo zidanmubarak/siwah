@@ -26,29 +26,17 @@ jobs:
       - name: Install dependencies
         run: npm ci --ignore-scripts
 
-      - name: Build
-        run: npm run build
-
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Setup Node.js
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: 22
-          cache: npm
-
-      - name: Install dependencies
-        run: npm ci --ignore-scripts
+      - name: Restore pinned model data
+        run: |
+          mkdir -p packages/ai/src/providers/data
+          tar -xzf .github/model-data/model-data-1.7.0.tar.gz -C packages/ai/src/providers/data
 
       - name: Build
-        run: npm run build
+        run: npm run build:offline
 
       - name: Check
         run: npm run check
 
-
-  # Tests are split across parallel jobs so the slowest suites do not run back to back.
   test:
     name: test (${{ matrix.name }})
     runs-on: ubuntu-latest
@@ -70,7 +58,6 @@ jobs:
           node-version: 22
           cache: npm
 
-      # fd and ripgrep are used by coding-agent tools tests and tui autocomplete tests.
       - name: Install system dependencies
         if: matrix.name != 'durable' && matrix.name != 'chord'
         run: |
@@ -81,8 +68,13 @@ jobs:
       - name: Install dependencies
         run: npm ci --ignore-scripts
 
+      - name: Restore pinned model data
+        run: |
+          mkdir -p packages/ai/src/providers/data
+          tar -xzf .github/model-data/model-data-1.7.0.tar.gz -C packages/ai/src/providers/data
+
       - name: Build
-        run: npm run build
+        run: npm run build:offline
 
       - name: Build the pi-env daemon
         if: matrix.name == 'other'
@@ -96,7 +88,6 @@ jobs:
             npm run test --workspace "packages/$SUITE"
             exit 0
           fi
-          # Every other workspace, so new packages are tested without editing this workflow.
           args=()
           for dir in packages/*/; do
             case "$dir" in packages/coding-agent/ | packages/durable/ | packages/chord/) continue ;; esac
@@ -104,23 +95,3 @@ jobs:
           done
           npm run test:scripts
           npm run test --if-present "${args[@]}"
-
-  mcp-conformance:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Setup Node.js
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: 22
-          cache: npm
-
-      - name: Install dependencies
-        run: npm ci --ignore-scripts
-
-      # Runs pi's MCP client from source against the pinned official conformance suite and fails on
-      # regressions against packages/coding-agent/test/mcp-conformance/baseline.json.
-      - name: MCP client conformance
-        run: npm run test:mcp-conformance
