@@ -1,0 +1,208 @@
+// Type-checks the example extensions against the modules extensions see at run time (core/extensions/virtual-modules.ts):
+// "@zidanmubarak/siwah-ai" is the extension view, which adds TypeBox's Type, Static and TSchema to the compat entry (the
+// view imports "@zidanmubarak/siwah-ai/compat", so that path stays the package's own).
+// The other paths repeat the root tsconfig.json; keep them in sync.
+// Also the test that imports the subagent example: it type-checks only against the extension view.
+{
+	"extends": "../../../tsconfig.json",
+	"compilerOptions": {
+		"paths": {
+			"@zidanmubarak/chord": [
+				"../../../packages/chord/src/index.ts"
+			],
+			"@zidanmubarak/chord/context": [
+				"../../../packages/chord/src/context/index.ts"
+			],
+			"@zidanmubarak/chord/delta": [
+				"../../../packages/chord/src/delta/index.ts"
+			],
+			"@zidanmubarak/chord/json": [
+				"../../../packages/chord/src/json.ts"
+			],
+			"@zidanmubarak/chord/watch": [
+				"../../../packages/chord/src/watch.ts"
+			],
+			"@zidanmubarak/chord/output": [
+				"../../../packages/chord/src/output.ts"
+			],
+			"@zidanmubarak/chord/sqlite": [
+				"../../../packages/chord/src/sqlite/index.ts"
+			],
+			"@zidanmubarak/chord/sqlite/node": [
+				"../../../packages/chord/src/sqlite/node.ts"
+			],
+			"@zidanmubarak/chord/sqlite/cloudflare": [
+				"../../../packages/chord/src/sqlite/cloudflare.ts"
+			],
+			"@zidanmubarak/chord/telemetry-sqlite": [
+				"../../../packages/chord/src/telemetry-sqlite/index.ts"
+			],
+			"@zidanmubarak/chord/http": [
+				"../../../packages/chord/src/node/http/index.ts"
+			],
+			"@zidanmubarak/chord/workers": [
+				"../../../packages/chord/src/node/workers/index.ts"
+			],
+			"@zidanmubarak/chord/workers/child": [
+				"../../../packages/chord/src/node/workers/child.ts"
+			],
+			"@zidanmubarak/chord/plugins": [
+				"../../../packages/chord/src/node/plugins/index.ts"
+			],
+			"@zidanmubarak/chord/plugins/runtime": [
+				"../../../packages/chord/src/node/plugins/runtime.ts"
+			],
+			"@zidanmubarak/chord/app": [
+				"../../../packages/chord/src/node/app/index.ts"
+			],
+			"@zidanmubarak/chord/app/files": [
+				"../../../packages/chord/src/node/app/files-entry.ts"
+			],
+			"@zidanmubarak/chord/web": [
+				"../../../packages/chord/src/web/index.ts"
+			],
+			"@zidanmubarak/chord/surfaces": [
+				"../../../packages/chord/src/node/surfaces/index.ts"
+			],
+			"@zidanmubarak/chord/react": [
+				"../../../packages/chord/src/react/index.ts"
+			],
+			"@zidanmubarak/chord/tui": [
+				"../../../packages/chord/src/tui/index.ts"
+			],
+			"@zidanmubarak/chord/tui/launcher": [
+				"../../../packages/chord/src/node/tui/index.ts"
+			],
+			"@zidanmubarak/chord/sync": [
+				"../../../packages/chord/src/sync/index.ts"
+			],
+			"@test/contracts/*": [
+				"../../chord/test/node/fixtures/plugins/contracts/*.ts"
+			],
+			"@example/contracts/*": [
+				"../../chord/test/examples/35-plugins/plugins/contracts/*.ts"
+			],
+			"@example/weather/*": [
+				"../../chord/test/examples/36-plugin-failures/plugins/weather/*.ts"
+			],
+			"@example/prices/*": [
+				"../../chord/test/examples/36-plugin-failures/plugins/prices/*.ts"
+			],
+			"@example/shapes/*": [
+				"../../chord/test/examples/37-plugin-imports/plugins/shapes/*.ts"
+			],
+			"@example/shared/*": [
+				"../../chord/test/examples/38-watch-and-rollout/plugins/contracts/*.ts"
+			],
+			"@zidanmubarak/siwah-telemetry": [
+				"../../../packages/telemetry/src/index.ts"
+			],
+			"@zidanmubarak/siwah-telemetry/testing": [
+				"../../../packages/telemetry/src/testing/index.ts"
+			],
+			"@zidanmubarak/siwah-telemetry/render": [
+				"../../../packages/telemetry/src/render.ts"
+			],
+			"@zidanmubarak/siwah-codemode": [
+				"../../../packages/codemode/src/index.ts"
+			],
+			"@zidanmubarak/siwah-codemode/cloudflare": [
+				"../../../packages/codemode/src/cloudflare.ts"
+			],
+			"@zidanmubarak/siwah-codemode/declarations": [
+				"../../../packages/codemode/src/declarations.ts"
+			],
+			"@zidanmubarak/siwah-codemode/portable": [
+				"../../../packages/codemode/src/portable.ts"
+			],
+			"@zidanmubarak/siwah-codemode/source": [
+				"../../../packages/codemode/src/source.ts"
+			],
+			"@zidanmubarak/siwah-codemode/worker": [
+				"../../../packages/codemode/src/runtime/worker.ts"
+			],
+			"@zidanmubarak/siwah-schema": [
+				"../../../packages/schema/src/index.ts"
+			],
+			"@zidanmubarak/siwah-schema/formats": [
+				"../../../packages/schema/src/formats/index.ts"
+			],
+			"@zidanmubarak/siwah-mcp": [
+				"../../../packages/mcp/src/index.ts"
+			],
+			"@zidanmubarak/siwah-mcp/oauth": [
+				"../../../packages/mcp/src/oauth/index.ts"
+			],
+			"@zidanmubarak/siwah-mcp/testing": [
+				"../../../packages/mcp/src/testing/index.ts"
+			],
+			"@zidanmubarak/siwah-ai": [
+				"../../../packages/coding-agent/src/core/extensions/pi-ai-extension-view.ts"
+			],
+			"@zidanmubarak/siwah-ai/oauth": [
+				"../../../packages/ai/src/oauth.ts"
+			],
+			"@zidanmubarak/siwah-ai/*": [
+				"../../../packages/ai/src/*.ts",
+				"../../../packages/ai/src/providers/*.ts"
+			],
+			"@zidanmubarak/siwah-ai/dist/*": [
+				"../../../packages/ai/src/*"
+			],
+			"@zidanmubarak/siwah-durable": [
+				"../../../packages/durable/src/index.ts"
+			],
+			"@zidanmubarak/siwah-durable/testing": [
+				"../../../packages/durable/src/testing/index.ts"
+			],
+			"@zidanmubarak/siwah-durable/*": [
+				"../../../packages/durable/src/*.ts",
+				"../../../packages/durable/src/*/index.ts",
+				"../../../packages/durable/src/*"
+			],
+			"@zidanmubarak/siwah-env": [
+				"../../../packages/env/src/index.ts"
+			],
+			"@zidanmubarak/siwah-agent-core": [
+				"../../../packages/agent/src/index.ts"
+			],
+			"@zidanmubarak/siwah-coding-agent": [
+				"../../../packages/coding-agent/src/index.ts"
+			],
+			"@zidanmubarak/siwah-coding-agent/hooks": [
+				"../../../packages/coding-agent/src/core/hooks/index.ts"
+			],
+			"@zidanmubarak/siwah-coding-agent/*": [
+				"../../../packages/coding-agent/src/*"
+			],
+			"typebox": [
+				"../../../node_modules/typebox"
+			],
+			"@zidanmubarak/siwah-tui": [
+				"../../../packages/tui/src/index.ts"
+			],
+			"@zidanmubarak/siwah-tui/*": [
+				"../../../packages/tui/src/*"
+			],
+			"@earendil-works/pi-agent-old": [
+				"../../../packages/agent-old/src/index.ts"
+			],
+			"@earendil-works/pi-agent-old/*": [
+				"../../../packages/agent-old/src/*"
+			],
+			"@mariozechner/pi-ai": [
+				"../../../packages/coding-agent/src/core/extensions/pi-ai-extension-view.ts"
+			]
+		}
+	},
+	"include": [
+		"./extensions/**/*",
+		"../../*/src/**/*.d.ts",
+		"../test/suite/regressions/8261-subagent-project-trust.test.ts",
+		"../test/subagent-extension.test.ts"
+	],
+	"exclude": [
+		"**/node_modules/**",
+		"./extensions/gondolin/**"
+	]
+}
