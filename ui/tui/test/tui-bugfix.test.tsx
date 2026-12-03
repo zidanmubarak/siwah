@@ -160,6 +160,30 @@ test("provider backoff is visible in the activity line and clears on stream star
   }
 })
 
+test("unlimited reconnect shows the attempt without a denominator", async () => {
+  const store = readyStore()
+  store.running(true)
+  store.providerRetry({
+    delayMs: 2000,
+    attempt: 4,
+    max: 0,
+    model: "mock/model-a",
+    code: "provider_transport",
+  })
+  const setup = await testRender(() => <App store={store} initialize={false} />, {
+    width: 100,
+    height: 24,
+  })
+  try {
+    await setup.renderOnce()
+    const frame = setup.captureCharFrame()
+    expect(frame).toContain("attempt 4")
+    expect(frame).not.toContain("attempt 4/0")
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
 test("tasks use one row each and align with the composer's right edge", async () => {
   const store = readyStore()
   store.todos(

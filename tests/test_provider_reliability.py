@@ -504,9 +504,231 @@ async def test_timeout_retries_after_reasoning_and_resets_the_preview(
 
 
 @pytest.mark.asyncio
+async def test_transport_reconnect_after_reasoning_resets_and_retries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = Config(
+        providers={
+            "mock": provider_config(
+                max_retries=0,
+                reconnect=True,
+                reconnect_max_attempts=3,
+                reconnect_max_delay_s=5,
+            )
+        },
+        roles=RolesConfig(main="mock/model-a"),
+    )
+    registry = ProviderRegistry(config, AuthStore(tmp_path / "auth.json"))
+    events: list[ProviderEvent] = []
+
+    class ReconnectingAdapter:
+        api = "openai_chat"
+        provider_name = "mock"
+
+        def __init__(self) -> None:
+            self.config = config.providers["mock"]
+            self.calls = 0
+
+        async def stream_chat(self, request, *, session_id, emit):
+            self.calls += 1
+            await emit(ProviderEvent(type="reasoning.delta", text=f"thinking {self.calls} "))
+            if self.calls == 1:
+                raise ProviderError(
+                    "Provider transport failed (ReadError)",
+                    code="provider_transport",
+                    retryable=True,
+                )
+            await emit(ProviderEvent(type="text.delta", text="done"))
+            return StreamOutcome(
+                provider="mock", model="model-a", text="done", finish_reason="stop"
+            )
+
+        async def aclose(self):
+            return None
+
+    adapter = ReconnectingAdapter()
+    registry._adapters["mock"] = adapter  # type: ignore[assignment]
+
+    async def emit(event: ProviderEvent) -> None:
+        events.append(event)
+
+    async def sleep(_delay: float) -> None:
+        return None
+
+    monkeypatch.setattr("siwah.providers.registry.asyncio.sleep", sleep)
+    try:
+        result = await RoleRouter(config, registry).stream(
+            "main", messages=[], tools=[], session_id="ses", emit=emit
+        )
+    finally:
+        await registry.aclose()
+    assert result.text == "done"
+    assert adapter.calls == 2
+    types = [event.type for event in events]
+    assert "reset" in types
+    assert "retry" in types
+    assert types.index("reset") < types.index("retry")
+    retry = next(event.retry for event in events if event.retry is not None)
+    assert retry.code == "provider_transport"
+    assert retry.max_attempts == 3
+
+
+@pytest.mark.asyncio
+async def test_transport_reconnect_can_be_disabled_after_partial_output(
+    tmp_path: Path,
+) -> None:
+    config = Config(
+        providers={
+            "mock": provider_config(max_retries=2, reconnect=False),
+        },
+        roles=RolesConfig(main="mock/model-a"),
+    )
+    registry = ProviderRegistry(config, AuthStore(tmp_path / "auth.json"))
+    events: list[ProviderEvent] = []
+
+    class FailingAdapter:
+        api = "openai_chat"
+        provider_name = "mock"
+
+        def __init__(self) -> None:
+            self.config = config.providers["mock"]
+            self.calls = 0
+
+        async def stream_chat(self, request, *, session_id, emit):
+            self.calls += 1
+            await emit(ProviderEvent(type="reasoning.delta", text="partial"))
+            raise ProviderError(
+                "Provider transport failed (ReadError)",
+                code="provider_transport",
+                retryable=True,
+            )
+
+        async def aclose(self):
+            return None
+
+    adapter = FailingAdapter()
+    registry._adapters["mock"] = adapter  # type: ignore[assignment]
+
+    async def emit(event: ProviderEvent) -> None:
+        events.append(event)
+
+    try:
+        with pytest.raises(ProviderError) as caught:
+            await RoleRouter(config, registry).stream(
+                "main", messages=[], tools=[], session_id="ses", emit=emit
+            )
+    finally:
+        await registry.aclose()
+    assert caught.value.code == "provider_transport"
+    assert adapter.calls == 1
+    assert [event.type for event in events] == ["reasoning.delta"]
+
+
+@pytest.mark.asyncio
+async def test_transport_reconnect_limit_is_respected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = Config(
+        providers={
+            "mock": provider_config(
+                max_retries=0,
+                reconnect=True,
+                reconnect_max_attempts=2,
+            )
+        },
+        roles=RolesConfig(main="mock/model-a"),
+    )
+    registry = ProviderRegistry(config, AuthStore(tmp_path / "auth.json"))
+    events: list[ProviderEvent] = []
+
+    class FailingAdapter:
+        api = "openai_chat"
+        provider_name = "mock"
+
+        def __init__(self) -> None:
+            self.config = config.providers["mock"]
+            self.calls = 0
+
+        async def stream_chat(self, request, *, session_id, emit):
+            self.calls += 1
+            raise ProviderError(
+                "Provider transport failed (ReadError)",
+                code="provider_transport",
+                retryable=True,
+            )
+
+        async def aclose(self):
+            return None
+
+    adapter = FailingAdapter()
+    registry._adapters["mock"] = adapter  # type: ignore[assignment]
+
+    async def emit(event: ProviderEvent) -> None:
+        events.append(event)
+
+    async def sleep(_delay: float) -> None:
+        return None
+
+    monkeypatch.setattr("siwah.providers.registry.asyncio.sleep", sleep)
+    try:
+        with pytest.raises(ProviderError) as caught:
+            await RoleRouter(config, registry).stream(
+                "main", messages=[], tools=[], session_id="ses", emit=emit
+            )
+    finally:
+        await registry.aclose()
+    assert caught.value.code == "provider_transport"
+    assert adapter.calls == 2
+    retry = next(event.retry for event in events if event.retry is not None)
+    assert retry.max_attempts == 2
+
+
+@pytest.mark.asyncio
+async def test_transport_error_names_type_host_model_and_elapsed(tmp_path: Path) -> None:
+    config = Config(
+        providers={
+            "mock": provider_config(
+                base_url="https://mock.invalid/v1",
+                max_retries=0,
+                reconnect=False,
+            )
+        },
+        roles=RolesConfig(main="mock/model-a"),
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadError("", request=request)
+
+    registry = ProviderRegistry(
+        config, AuthStore(tmp_path / "auth.json"), transport=httpx.MockTransport(handler)
+    )
+    try:
+        with pytest.raises(ProviderError) as caught:
+            await RoleRouter(config, registry).stream(
+                "main", messages=[], tools=[], session_id="ses", emit=noop
+            )
+    finally:
+        await registry.aclose()
+    message = str(caught.value)
+    assert "ReadError" in message
+    assert "model-a" in message
+    assert "mock.invalid" in message
+    assert "after" in message
+    assert "transport did not provide a detail" in message
+    assert caught.value.code == "provider_transport"
+    assert caught.value.retryable is True
+
+
+@pytest.mark.asyncio
 async def test_timeout_error_names_transport_budget_and_model(tmp_path: Path) -> None:
     config = Config(
-        providers={"mock": provider_config(base_url="https://mock.invalid/v1", max_retries=0)},
+        providers={
+            "mock": provider_config(
+                base_url="https://mock.invalid/v1",
+                max_retries=0,
+                reconnect=False,
+            )
+        },
         roles=RolesConfig(main="mock/model-a"),
     )
 

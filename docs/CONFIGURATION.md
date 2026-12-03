@@ -169,6 +169,9 @@ cost_field = "usage.cost"
 max_retries = 2
 timeout_s = 120
 connect_timeout_s = 15
+reconnect = true
+reconnect_max_attempts = 0
+reconnect_max_delay_s = 30
 ```
 
 | Field | Default | Meaning |
@@ -187,6 +190,9 @@ connect_timeout_s = 15
 | `max_retries` | `2` | Provider retry budget before surfacing an error. |
 | `timeout_s` | `120` | Request timeout in seconds. |
 | `connect_timeout_s` | `15` | Connection timeout in seconds. |
+| `reconnect` | `true` | Wait and retry after a transport disconnect during a run. |
+| `reconnect_max_attempts` | `0` | Transport reconnect limit. `0` waits until the provider returns; `1` disables retries. |
+| `reconnect_max_delay_s` | `30` | Maximum backoff between transport reconnect attempts. |
 
 ### Credentials
 

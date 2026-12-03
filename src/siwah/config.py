@@ -48,6 +48,9 @@ class ProviderConfig(BaseModel):
     max_retries: int = 2
     timeout_s: float = 120.0
     connect_timeout_s: float = 15.0
+    reconnect: bool = True
+    reconnect_max_attempts: int = Field(default=0, ge=0)
+    reconnect_max_delay_s: float = Field(default=30.0, gt=0, allow_inf_nan=False)
 
     @field_validator("base_url", "models_url")
     @classmethod
@@ -303,6 +306,9 @@ auth = { scheme = "bearer", env = "OPENCODE_API_KEY" }
 headers = { "User-Agent" = "siwah/{version}", "x-opencode-session" = "{session_id}" }
 stream_usage = true
 cost_field = "usage.opencode.allowance"
+reconnect = true
+reconnect_max_attempts = 0
+reconnect_max_delay_s = 30
 
 [providers.openai]
 api = "openai_chat"

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import time
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from pathlib import Path
@@ -175,6 +176,7 @@ class OpenAIChatAdapter(ProviderAdapter):
         partials: dict[int, dict[str, str]] = {}
         slot_ids: dict[str, int] = {}
         saw_terminal = False
+        request_started = time.monotonic()
 
         try:
             async with self._client.stream("POST", url, headers=headers, json=payload) as response:
@@ -272,8 +274,16 @@ class OpenAIChatAdapter(ProviderAdapter):
                 retryable=True,
             ) from None
         except httpx.HTTPError as exc:
+            elapsed = time.monotonic() - request_started
+            kind = type(exc).__name__
+            detail = str(exc).strip() or "transport did not provide a detail"
+            host = httpx.URL(self.config.base_url).host
             raise ProviderError(
-                _redact(f"Provider request failed: {exc}", secrets),
+                _redact(
+                    f"Provider transport failed ({kind}) after {elapsed:.1f}s "
+                    f"for {request.model} at {host}: {detail}",
+                    secrets,
+                ),
                 code="provider_transport",
                 retryable=True,
             ) from None

@@ -156,7 +156,13 @@ class RoleRouter:
             if require_private and not _is_private(ref):
                 continue
             adapter = self.registry.adapter(ref.provider)
-            max_attempts = max(1, adapter.config.max_retries + 1)  # type: ignore[attr-defined]
+            adapter_config = getattr(adapter, "config", None)
+            max_attempts = max(1, int(getattr(adapter_config, "max_retries", 2)) + 1)
+            reconnect = bool(getattr(adapter_config, "reconnect", True))
+            reconnect_limit = int(getattr(adapter_config, "reconnect_max_attempts", 0) or 0)
+            reconnect_delay_cap = float(
+                getattr(adapter_config, "reconnect_max_delay_s", 30.0) or 30.0
+            )
             timeout_attempts = 0
             attempt = 0
             privacy_blocked = False
@@ -186,21 +192,41 @@ class RoleRouter:
                     last_error = exc
                     if not exc.retryable:
                         break
-                    # Non-timeout failures after partial output stay terminal:
-                    # replaying them could duplicate already-visible content.
-                    # A timeout is recoverable because the partial preview can
-                    # be reset before the next physical attempt.
-                    if started and exc.code != "provider_timeout":
-                        break
-                    if exc.code == "provider_timeout":
-                        timeout_attempts += 1
-                        if timeout_attempts >= MAX_TIMEOUT_ATTEMPTS:
+                    # A dropped transport is different from a bad response: the
+                    # request is stateless until a tool call executes, so the
+                    # same logical request can be replayed. Reset any partial
+                    # preview first and keep waiting for the provider to return.
+                    reconnectable = (
+                        exc.code in {"provider_transport", "provider_timeout"} and reconnect
+                    )
+                    if reconnectable:
+                        if reconnect_limit > 0 and attempt >= reconnect_limit - 1:
                             break
-                    elif attempt >= max_attempts - 1:
-                        break
-                    delay = bounded_retry_delay(exc.retry_after_s)
-                    if delay is None:
-                        delay = min(8.0, (0.4 * (2 ** min(attempt, 5))) + random.uniform(0.0, 0.25))
+                    else:
+                        # Non-timeout failures after partial output stay
+                        # terminal when reconnect is disabled: replaying them
+                        # could duplicate already-visible content. A timeout is
+                        # recoverable because the partial preview is reset.
+                        if started and exc.code != "provider_timeout":
+                            break
+                        if exc.code == "provider_timeout":
+                            timeout_attempts += 1
+                            if timeout_attempts >= MAX_TIMEOUT_ATTEMPTS:
+                                break
+                        elif attempt >= max_attempts - 1:
+                            break
+                    if reconnectable:
+                        delay = min(
+                            reconnect_delay_cap,
+                            (1.0 * (2 ** min(attempt, 5))) + random.uniform(0.0, 0.25),
+                        )
+                    else:
+                        delay = bounded_retry_delay(exc.retry_after_s)
+                        if delay is None:
+                            delay = min(
+                                8.0,
+                                (0.4 * (2 ** min(attempt, 5))) + random.uniform(0.0, 0.25),
+                            )
                     if started:
                         # Partial text/reasoning is not persisted yet. Clear the
                         # streamed preview before retrying so output is not duplicated.
@@ -210,6 +236,12 @@ class RoleRouter:
                     # look like a frozen run. Emit directly (not through
                     # ``wrapped``) so a retry notice never marks partial output
                     # as already delivered.
+                    if reconnectable:
+                        notice_max = reconnect_limit
+                    elif exc.code == "provider_timeout":
+                        notice_max = max(max_attempts, MAX_TIMEOUT_ATTEMPTS)
+                    else:
+                        notice_max = max_attempts
                     await emit(
                         ProviderEvent(
                             type="retry",
@@ -218,9 +250,7 @@ class RoleRouter:
                                 provider=ref.provider,
                                 model=ref.model,
                                 attempt=attempt + 1,
-                                max_attempts=max(max_attempts, MAX_TIMEOUT_ATTEMPTS)
-                                if exc.code == "provider_timeout"
-                                else max_attempts,
+                                max_attempts=notice_max,
                                 delay_s=delay,
                                 code=exc.code or "provider_error",
                                 message=str(exc),

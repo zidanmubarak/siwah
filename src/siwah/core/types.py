@@ -123,6 +123,7 @@ class RetryNotice(BaseModel):
     provider: str
     model: str
     attempt: int
+    # 0 means the reconnect loop is unbounded.
     max_attempts: int
     delay_s: float
     code: str

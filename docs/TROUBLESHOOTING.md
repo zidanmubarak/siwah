@@ -82,6 +82,25 @@ A 429 usually means a rate limit or a plan window, not a broken config.
 - Do not retry a paid request in a loop. Check `siwah trace <session-id>` and the
   provider console.
 
+### Stream disconnects during a run
+
+A slow or reset streaming connection to the provider is treated as a transport
+failure, not a failed run. Siwah resets any partial preview and retries the same
+request with backoff. It keeps waiting while the provider is unreachable, so a
+temporary network or gateway drop does not end the session.
+
+- `reconnect = true` is the default. Set it to `false` to fail immediately.
+- `reconnect_max_attempts = 0` waits until the provider returns. Set a positive
+  number to bound the number of attempts.
+- `reconnect_max_delay_s = 30` caps the backoff.
+- Press Esc to cancel a run that is waiting to reconnect.
+- The error text now includes the exception type, model, host, and elapsed time,
+  for example `ReadError` or `RemoteProtocolError`.
+
+If the provider consistently drops the stream, check the network/proxy, lower
+the effort, compact a very large context, or switch models. A local timeout
+increase does not help when the gateway is closing the connection.
+
 ### Model not found or 400 “model unavailable”
 
 The model ID must be one the endpoint actually reports. Run:

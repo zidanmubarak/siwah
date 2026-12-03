@@ -48,8 +48,9 @@ export function ActivityBar(props: {
     const retry = store.providerRetry()
     if (retry) {
       const delay = (retry.delayMs / 1000).toFixed(1)
-      if (dimensions().width < 80) return `retry ${retry.attempt}/${retry.max} · ${delay}s`
-      return `retrying in ${delay}s · attempt ${retry.attempt}/${retry.max} · ${retry.code.replace(/_/g, " ")}`
+      const count = retry.max > 0 ? `${retry.attempt}/${retry.max}` : `${retry.attempt}`
+      if (dimensions().width < 80) return `retry ${count} · ${delay}s`
+      return `retrying in ${delay}s · attempt ${count} · ${retry.code.replace(/_/g, " ")}`
     }
     const phase = store.runPhase()
     if (phase) return `${phase.label} - ${Math.max(0, Math.floor((now() - phase.since) / 1000))}s`

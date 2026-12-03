@@ -3,6 +3,13 @@
 All notable public changes are recorded here. The format follows Keep a
 Changelog, and the project uses semantic versioning.
 
+## [Unreleased]
+
+### Added
+
+- Reconnect and retry provider transport failures during a run instead of ending the session. Partial previews are reset before each retry, the backoff is configurable, and transport errors now include the exception type, model, host, and elapsed time.
+- Add `reconnect`, `reconnect_max_attempts`, and `reconnect_max_delay_s` provider settings; `reconnect_max_attempts = 0` waits until the provider returns.
+
 ## [1.4.3] — 2026-12-03
 
 ### Changed
