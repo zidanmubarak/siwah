@@ -166,8 +166,9 @@ in `SHA256SUMS` matches the hash on PyPI.
 
 Never commit a PyPI token, and never put one in a command captured in logs.
 `pyproject.toml` and the tag are the source of truth; do not rebuild or replace an
-artifact after publication. The manual `.github/workflows/publish.yml` dispatch
-is only a fallback for an already-built, unpublished version.
+artifact after publication. The manual `.github/workflows/publish.yml` dispatch is
+only a fallback for an already-published GitHub Release whose wheel is missing
+from PyPI; it downloads that release wheel instead of rebuilding it.
 
 ## Post-release
 
