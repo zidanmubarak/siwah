@@ -25,7 +25,7 @@ function installWarningLog(): void {
 installWarningLog()
 
 if (process.argv.includes("--version")) {
-  console.log("siwah-tui 1.4.1")
+  console.log("siwah-tui 1.4.2")
   process.exit(0)
 }
 

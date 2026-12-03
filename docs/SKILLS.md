@@ -134,7 +134,7 @@ Example:
       },
       "license": "MIT",
       "installed_at": "2026-12-03T10:00:00+00:00",
-      "tool_version": "1.4.1"
+      "tool_version": "1.4.2"
     }
   }
 }
