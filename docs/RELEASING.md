@@ -135,62 +135,39 @@ binary, `SHA256SUMS`, `install.ps1`, `install.sh`, and a short README.
 
 ## GitHub Release
 
-Each release page contains only that version's changelog section. `CHANGELOG.md`
-keeps the full project history; the release workflow extracts the matching
-section with:
+Pushing a `vX.Y.Z` tag runs `.github/workflows/release.yml`. The workflow:
 
-```bash
-python scripts/release_notes.py v1.4.1 > release-notes.md
-```
+1. builds the wheel once in the `pypi` job and uploads it as an artifact;
+2. publishes that exact wheel to PyPI;
+3. builds the TUI binary on Linux, Windows, and macOS;
+4. creates the GitHub Release with the same wheel artifact, the platform
+   binaries, the bootstrap scripts, and `SHA256SUMS`.
 
-Then create the release with that file, not the whole changelog:
+The GitHub Release body contains only that version's changelog section.
+`CHANGELOG.md` keeps the full project history; the workflow extracts the matching
+section with `scripts/release_notes.py`. A release fails if the version has no
+matching `## [x.y.z]` section, so add the changelog entry before tagging.
 
-```bash
-gh release create v1.4.1 \
-  --title "siwah 1.4.1" \
-  --notes-file release-notes.md \
-  dist/siwah-1.4.1-py3-none-any.whl \
-  dist/siwah-tui-windows-amd64.exe \
-  dist/siwah-tui-linux-x86_64 \
-  dist/siwah-tui-darwin-arm64 \
-  dist/SHA256SUMS
-```
-
-Adjust the binary names to the artifacts you actually built. Attach checksums and
-keep the release notes honest about known limitations. A release fails if the
-version has no matching `## [x.y.z]` section, so add the changelog entry before
-tagging.
+Never rebuild the wheel for the Release page. The wheel attached to GitHub must
+be byte-for-byte the artifact uploaded to PyPI.
 
 ## PyPI publication
 
-1. Confirm the version is still unclaimed and the wheel hash matches the tested
-   artifact.
-2. Publish the wheel to PyPI. Do not rebuild it:
+The tag workflow publishes to PyPI automatically. It uses the repository secret
+`PYPI_API_TOKEN` as the `__token__` password and uploads the wheel built by the
+`pypi` job. The GitHub Release job downloads the same artifact, so the wheel hash
+in `SHA256SUMS` matches the hash on PyPI.
 
-   ```bash
-   uvx twine upload dist/siwah-X.Y.Z-py3-none-any.whl
-   ```
-
-   Use `TWINE_USERNAME=__token__` and a PyPI token in `TWINE_PASSWORD` from a
-   secret manager. Never commit a token or put one in a command captured in logs.
+1. Confirm the version is still unclaimed before tagging.
+2. Push the tag and let `release.yml` build once and publish.
 3. Verify `pip`/`uv` install in a clean environment. The first interactive
    launch downloads the matching TUI binary and verifies its checksum.
-4. Confirm the GitHub Release and the source bootstrap point at the same version.
+4. Compare the PyPI hash with the GitHub Release asset and `SHA256SUMS`.
 
-Recommended authentication: **PyPI trusted publishing**. Configure the PyPI
-project with the GitHub owner, repository, workflow filename, and a protected
-environment such as `pypi`. Then use `pypa/gh-action-pypi-publish` with
-`id-token: write`; no long-lived PyPI token is stored.
-
-The repository includes `.github/workflows/publish.yml`, a manual
-`workflow_dispatch` job for PyPI. Configure a matching GitHub `pypi`
-environment and a trusted publisher before using it. A maintainer may also
-upload explicitly with `twine` and a short-lived API token from a secret
-manager. In either case:
-
-- never commit a PyPI token;
-- never reuse a version that is already published;
-- never replace an artifact after publication.
+Never commit a PyPI token, and never put one in a command captured in logs.
+`pyproject.toml` and the tag are the source of truth; do not rebuild or replace an
+artifact after publication. The manual `.github/workflows/publish.yml` dispatch
+is only a fallback for an already-built, unpublished version.
 
 ## Post-release
 
@@ -214,6 +191,8 @@ manager. In either case:
 - [ ] Changelog is updated and `scripts/release_notes.py vX.Y.Z` returns only
       that version's section.
 - [ ] Tag `vX.Y.Z` is created and pushed.
+- [ ] Tag workflow published one wheel to PyPI and attached the same hash to the
+      GitHub Release.
 - [ ] Artifacts and checksums are attached to the GitHub Release.
-- [ ] PyPI wheel is published and verified.
+- [ ] PyPI wheel is installed and verified in a clean environment.
 - [ ] Update feed and install paths are checked.

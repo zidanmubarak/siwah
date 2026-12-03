@@ -3,6 +3,12 @@
 All notable public changes are recorded here. The format follows Keep a
 Changelog, and the project uses semantic versioning.
 
+## [Unreleased]
+
+### Changed
+
+- Tag releases now build one wheel, publish it to PyPI, and reuse the same artifact for the GitHub Release.
+
 ## [1.4.1] — 2026-12-03
 
 ### Added

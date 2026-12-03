@@ -9,6 +9,32 @@ permissions:
   contents: write
 
 jobs:
+  pypi:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Build the published wheel
+        run: uv build --wheel --out-dir dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pypi-wheel
+          path: dist/*.whl
+          if-no-files-found: error
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          password: ${{ secrets.PYPI_API_TOKEN }}
+          packages-dir: dist/
+
   build:
     strategy:
       fail-fast: false
@@ -32,8 +58,15 @@ jobs:
       - name: Install TUI dependencies
         run: bun install --frozen-lockfile
 
-      - name: Build wheel and TUI binary
+      - name: Build TUI binary
         run: uv run python scripts/build-release.py
+
+      - name: Keep only platform artifacts
+        shell: bash
+        run: |
+          # The wheel is built once in the pypi job and reused by the release
+          # job, so every GitHub and PyPI download has the same hash.
+          rm -f dist/*.whl dist/SHA256SUMS
 
       - name: Include bootstrap installers
         shell: bash
@@ -48,7 +81,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: build
+    needs: [build, pypi]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     steps:
@@ -62,8 +95,7 @@ jobs:
       - name: Write checksums
         run: |
           cd dist
-          # Each matrix job uploads its own SHA256SUMS; remove the merged copy
-          # first so the glob cannot hash the file it is about to replace.
+          # The wheel comes from the pypi job; never rebuild it here.
           rm -f SHA256SUMS
           sha256sum * > SHA256SUMS
 
