@@ -8,6 +8,11 @@ agent process.
 Hooks are the exception to "no code": a hook is a command that runs when its
 event fires. Install plugins only from sources you trust.
 
+Plugins are global. For a third-party skill that belongs to one repository, use
+`siwah skills add owner/repo --skill NAME` instead: it installs into
+`<workspace>/.siwah/skills/` and records provenance in
+`<workspace>/.siwah/skills.lock.json`. See [Skills](SKILLS.md).
+
 ## Format
 
 ```text

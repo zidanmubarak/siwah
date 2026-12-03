@@ -166,7 +166,7 @@ unsupported file changes such as renames.
 | [`openapi`](#openapi) | Print the OpenAPI schema |
 | [`auth`](#auth) | Manage provider credentials |
 | [`models`](#models) | List and probe models |
-| [`skills`](#skills) | List, view, and curate harness skills |
+| [`skills`](#skills) | Install, update, verify, list, and view skills |
 | [`memory`](#memory) | Inspect memory, lessons, and the user profile |
 | [`mcp`](#mcp) | Manage MCP servers |
 | [`kernel`](#kernel) | Verify or regenerate the kernel manifest |
@@ -598,16 +598,81 @@ siwah models privacy MODEL_REF --training false|true|unknown [--retention-days N
 ## `skills`
 
 ```text
-siwah skills list
+siwah skills add SOURCE [--skill NAME ... | --all] [--ref REF] [--path SUBDIR]
+                         [--global] [--list] [--dry-run] [--yes] [--force]
+siwah skills list [--verbose] [--json]
+siwah skills info NAME [--global] [--json]
+siwah skills verify [NAME] [--global] [--json]
+siwah skills update [NAME | --all] [--check] [--force] [--global]
+siwah skills remove NAME [--yes] [--force] [--global]
 siwah skills view NAME
 siwah skills curator [--dry-run] [--stale-after-days N] [--archive-after-days N]
 ```
 
 Skills can include `scripts/`, `references/`, and `templates/` support files,
 loaded on demand with `skill_view name=... file_path=...`. `skill_manage` also
-supports `write_file`, `remove_file`, `list_files`, and `lint`.
+supports `write_file`, `remove_file`, `list_files`, and `lint`. The installer
+only copies files; it never runs a skill script.
 
-`list` prints the name, state, and description of global and project skills.
+### `skills add`
+
+Install one or more third-party skills from GitHub (`owner/repo`), a Git URL, or
+a local directory. The default target is `<workspace>/.siwah/skills/<name>/`;
+`--global` targets `~/.siwah/harness/skills/<name>/`.
+
+| Option | Meaning |
+|---|---|
+| `--skill NAME` | Install one folder by name. Repeat for several skills. |
+| `--all` | Install every discovered skill. Exclusive with `--skill`. |
+| `--ref REF` | Branch, tag, or commit. The resolved commit is recorded. |
+| `--path SUBDIR` | Limit discovery to a repository subdirectory. |
+| `--global` | Install into the user harness instead of the project. |
+| `--list` | Fetch and list candidates without installing. |
+| `--dry-run` | Fetch and validate without writing anything. |
+| `--yes` | Skip confirmation for automation. |
+| `--force` | Replace an existing skill, including an unmanaged directory. |
+
+If the source contains one skill and no selector is given, siwah asks for
+confirmation. If it contains several, pass `--skill` or `--all`; otherwise the
+command lists them and exits with code 2. A successful install writes the skill
+directory and `.siwah/skills.lock.json` (or the global lockfile).
+
+Git access uses the local `git` executable and your existing credential helper.
+Siwah does not call the GitHub API. Symlinks, submodules, path traversal, and
+secret-like file content are rejected. See [Skills](SKILLS.md) for the full
+security model.
+
+### `skills list`, `info`, and `verify`
+
+`list` prints the name, state, and description of project, plugin, and global
+skills. `--verbose` adds scope and lock status; `--json` emits the same data for
+CI. Under `SIWAH_SKILLS_POLICY=locked`, `list --verbose` marks unverified
+project skills as `unverified` instead of silently omitting them.
+
+`info NAME` prints the recorded source, commit, digest, license, install time,
+and verification result for a managed skill, or the path of an unmanaged skill.
+`verify [NAME]` compares the lockfile with the installed files and exits 1 for a
+modified, missing, or invalid result. `--json` is intended for CI.
+
+### `skills update` and `remove`
+
+`update NAME` re-fetches the recorded source and installs new content only when
+the directory still matches the lockfile. Local edits require `--force`.
+`--check` writes nothing and exits 1 when a commit or file digest changed.
+`--all` updates every managed skill.
+
+`remove NAME` deletes a managed directory and its lockfile entry. An unmanaged
+directory requires `--force`. Without `--yes`, an interactive terminal is asked
+for confirmation; a non-interactive run exits 2.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | Success, no change, or a declined confirmation. |
+| `1` | Skill not found, verification mismatch, or `update --check` found an update. |
+| `2` | Source, validation, Git, confirmation, or conflict error. |
+
 `view` prints the full Markdown body. `curator` archives stale agent-created
 skills by inactivity; archive is a state, not a delete, and pinned skills are
 exempt. The daemon also runs the deterministic curator at most once per day

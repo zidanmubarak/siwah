@@ -55,8 +55,35 @@ from ..harness.lessons import format_lessons, read_lessons, search_lessons
 from ..harness.memory import read_memory, redact_secrets
 from ..harness.memory_review import dedupe_memory, review_memory
 from ..harness.profile import read_profile, update_profile
+from ..harness.skill_sources import (
+    SkillCandidate,
+    SkillNotFoundError,
+    SkillSourceError,
+    candidate_stats,
+    discover_skills,
+    fetch_source,
+    install_skill,
+    parse_source,
+    remove_skill,
+    target_root,
+    update_skill,
+    validate_candidate,
+    verify_all,
+)
 from ..harness.skill_usage import curate, record_event, set_pinned, state_for
-from ..harness.skills import list_skills, read_skill
+from ..harness.skills import (
+    list_skills,
+    project_skills_dir,
+    read_skill,
+    skills_dir,
+)
+from ..harness.skills_lock import (
+    LockedSkill,
+    SkillLockError,
+    read_lock,
+    skill_dir,
+    verify_skill,
+)
 from ..kernel import repo_root
 from ..kernel.audit import audit_event, read_events
 from ..kernel.budget import BudgetGovernor
@@ -134,7 +161,9 @@ app = typer.Typer(
 )
 auth_app = typer.Typer(help="Manage provider credentials.", no_args_is_help=True)
 models_app = typer.Typer(help="List and probe models.", no_args_is_help=True)
-skills_app = typer.Typer(help="List and view harness skills.", no_args_is_help=True)
+skills_app = typer.Typer(
+    help="Install, update, verify, and view harness skills.", no_args_is_help=True
+)
 memory_app = typer.Typer(help="Inspect layered memory.", no_args_is_help=True)
 kernel_app = typer.Typer(help="Inspect and verify the protected kernel.", no_args_is_help=True)
 mcp_app = typer.Typer(help="Manage MCP servers and tools.", no_args_is_help=True)
@@ -1690,21 +1719,379 @@ def plugin_disable(name: str = typer.Argument(..., help="Plugin name.")) -> None
     typer.echo(f"Disabled plugin {info.name}")
 
 
+def _skills_scope(path: Path | None, workspace: Path) -> str:
+    if path is None:
+        return "unknown"
+    parent = path.parent.resolve()
+    project = workspace.resolve()
+    if parent.is_relative_to(project / ".siwah" / "skills"):
+        return "project"
+    if parent.is_relative_to(project / ".agents" / "skills") or parent.is_relative_to(
+        project / ".claude" / "skills"
+    ):
+        return "project"
+    if parent.is_relative_to(skills_dir().resolve()):
+        return "global"
+    return "plugin"
+
+
+def _managed_skill(name: str, workspace: Path) -> tuple[LockedSkill | None, Path | None]:
+    for root in (project_skills_dir(workspace), skills_dir()):
+        try:
+            entry = read_lock(root).skills.get(name)
+        except (OSError, SkillLockError):
+            continue
+        if entry is not None:
+            return entry, root
+    return None, None
+
+
 @skills_app.command("list")
-def skills_list() -> None:
+def skills_list(
+    verbose: bool = typer.Option(False, "--verbose", help="Show scope and provenance."),
+    json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON."),
+) -> None:
     """List skills in the editable harness."""
     ensure_harness()
-    skills = list_skills(Path.cwd())
+    workspace = Path.cwd()
+    skills = list_skills(workspace, include_unverified=True)
     if not skills:
-        typer.echo("No skills yet. The agent can create one with skill_manage.")
+        if json_output:
+            typer.echo("[]")
+        else:
+            typer.echo("No skills yet. The agent can create one with skill_manage.")
+        return
+    rows: list[dict[str, object]] = []
+    for skill in skills:
+        entry, root = _managed_skill(skill.name, workspace)
+        managed = entry is not None and root is not None
+        if managed and skill.path is not None and entry is not None and root is not None:
+            try:
+                managed = skill.path.parent.resolve() == skill_dir(root, entry.installed_path)
+            except (OSError, SkillLockError):
+                managed = False
+        rows.append(
+            {
+                "name": skill.name,
+                "description": skill.description,
+                "state": state_for(skill.name),
+                "scope": _skills_scope(skill.path, workspace),
+                "managed": managed,
+                "path": str(skill.path) if skill.path else None,
+                "commit": entry.source.commit if managed and entry is not None else None,
+            }
+        )
+    if json_output:
+        typer.echo(json.dumps(rows, indent=2))
         return
     table = Table(title="siwah skills")
     table.add_column("name")
     table.add_column("state")
+    if verbose:
+        table.add_column("scope")
+        table.add_column("provenance")
     table.add_column("description")
-    for skill in skills:
-        table.add_row(skill.name, state_for(skill.name), skill.description)
+    for row in rows:
+        cells = [str(row["name"]), str(row["state"])]
+        if verbose:
+            commit = row["commit"]
+            provenance = "locked" if row["managed"] else "unverified"
+            if commit:
+                provenance = f"locked @ {str(commit)[:12]}"
+            cells.extend([str(row["scope"]), provenance])
+        cells.append(str(row["description"]))
+        table.add_row(*cells)
     console.print(table)
+
+
+def _skills_target(global_: bool) -> Path:
+    return target_root(global_, Path.cwd())
+
+
+def _print_candidate(candidate: SkillCandidate, root: Path, commit: str | None) -> None:
+    count, total = candidate_stats(candidate)
+    typer.echo(f"  {candidate.name}: {count} files, {total} bytes, target {root / candidate.name}")
+    if commit:
+        typer.echo(f"    commit {commit}")
+
+
+@skills_app.command("add")
+def skills_add(
+    source: str = typer.Argument(..., help="owner/repo, Git URL, or local directory."),
+    skill: list[str] | None = typer.Option(
+        None, "--skill", help="Skill folder to install; repeatable."
+    ),
+    all_skills: bool = typer.Option(False, "--all", help="Install every skill in the source."),
+    ref: str | None = typer.Option(None, "--ref", help="Branch, tag, or commit to fetch."),
+    subdir: str | None = typer.Option(None, "--path", help="Limit discovery to a subdirectory."),
+    global_: bool = typer.Option(False, "--global", help="Install into the user harness."),
+    list_only: bool = typer.Option(False, "--list", help="List candidates without installing."),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Fetch and validate without writing."),
+    yes: bool = typer.Option(False, "--yes", help="Skip the confirmation prompt."),
+    force: bool = typer.Option(False, "--force", help="Replace an existing skill."),
+) -> None:
+    """Install skills from a Git repository or local directory."""
+    ensure_harness()
+    if skill and all_skills:
+        typer.echo("Use either --skill or --all, not both.", err=True)
+        raise typer.Exit(2)
+    try:
+        spec = parse_source(source, ref, subdir)
+        with fetch_source(spec) as fetched:
+            base = fetched.root / spec.subdir if spec.subdir else fetched.root
+            candidates = discover_skills(base)
+            if not candidates:
+                typer.echo(f"No SKILL.md found in {spec.display}.", err=True)
+                raise typer.Exit(2)
+            if list_only:
+                suffix = f" @ {fetched.commit[:12]}" if fetched.commit else ""
+                typer.echo(f"{spec.display}{suffix}")
+                for candidate in candidates:
+                    description = candidate.description or "(no description)"
+                    typer.echo(f"  {candidate.name}: {description}")
+                return
+            if skill:
+                by_name = {candidate.name: candidate for candidate in candidates}
+                missing = [item for item in skill if item not in by_name]
+                if missing:
+                    available = ", ".join(sorted(by_name))
+                    typer.echo(
+                        f"Skill not found: {', '.join(missing)}. Available: {available}",
+                        err=True,
+                    )
+                    raise typer.Exit(1)
+                selected = [by_name[item] for item in dict.fromkeys(skill)]
+            elif all_skills or len(candidates) == 1:
+                selected = candidates
+            else:
+                typer.echo("Multiple skills found; use --skill or --all:", err=True)
+                for candidate in candidates:
+                    typer.echo(f"  {candidate.name}: {candidate.description}", err=True)
+                raise typer.Exit(2)
+
+            for candidate in selected:
+                validate_candidate(candidate)
+            root = _skills_target(global_)
+            suffix = f" @ {fetched.commit}" if fetched.commit else ""
+            typer.echo(f"source: {spec.display}{suffix}")
+            for candidate in selected:
+                _print_candidate(candidate, root, fetched.commit)
+            if dry_run:
+                typer.echo("dry run: nothing was written")
+                return
+            if not yes:
+                if not sys.stdin.isatty():
+                    typer.echo("Confirmation required; rerun with --yes.", err=True)
+                    raise typer.Exit(2)
+                if not typer.confirm("Install these skills?"):
+                    typer.echo("cancelled")
+                    return
+            for candidate in selected:
+                locked = install_skill(
+                    candidate,
+                    skills_root=root,
+                    source=spec,
+                    commit=fetched.commit,
+                    force=force,
+                )
+                typer.echo(f"installed {locked.name} -> {root / locked.installed_path}")
+            typer.echo("New skills appear in the prompt on the next session.")
+    except SkillNotFoundError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
+    except SkillSourceError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(2) from exc
+
+
+@skills_app.command("info")
+def skills_info(
+    name: str = typer.Argument(..., help="Skill name."),
+    global_: bool = typer.Option(False, "--global", help="Inspect the global lockfile."),
+    json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON."),
+) -> None:
+    """Show provenance and verification status for one skill."""
+    ensure_harness()
+    root = _skills_target(global_)
+    try:
+        lock = read_lock(root)
+        entry = lock.skills.get(name)
+        if entry is None and not global_:
+            global_root = skills_dir()
+            global_lock = read_lock(global_root)
+            if name in global_lock.skills:
+                root = global_root
+                entry = global_lock.skills[name]
+    except (OSError, SkillLockError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(2) from exc
+    result = verify_skill(root, name) if entry is not None else None
+    if entry is None:
+        try:
+            skill = read_skill(name, Path.cwd())
+        except (FileNotFoundError, ValueError) as exc:
+            typer.echo(str(exc), err=True)
+            raise typer.Exit(1) from exc
+        payload: dict[str, object] = {
+            "name": skill.name,
+            "description": skill.description,
+            "path": str(skill.path),
+            "status": "unmanaged",
+        }
+    else:
+        payload = {
+            "name": entry.name,
+            "source": entry.source.to_dict(),
+            "installed_path": str(root / entry.installed_path),
+            "digest": entry.digest,
+            "files": len(entry.files),
+            "license": entry.license,
+            "installed_at": entry.installed_at,
+            "tool_version": entry.tool_version,
+            "status": result.status if result else "unknown",
+        }
+        if result and result.status != "ok":
+            payload["modified"] = list(result.modified)
+            payload["missing"] = list(result.missing)
+            payload["extra"] = list(result.extra)
+    if json_output:
+        typer.echo(json.dumps(payload, indent=2))
+        return
+    for key, value in payload.items():
+        if isinstance(value, dict):
+            for nested_key, nested in value.items():
+                typer.echo(f"{key}.{nested_key}: {nested}")
+        elif isinstance(value, list):
+            rendered = ", ".join(str(item) for item in value) or "-"
+            typer.echo(f"{key}: {rendered}")
+        else:
+            typer.echo(f"{key}: {value}")
+
+
+@skills_app.command("verify")
+def skills_verify(
+    name: str | None = typer.Argument(None, help="Verify one skill instead of all."),
+    global_: bool = typer.Option(False, "--global", help="Verify the global lockfile."),
+    json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON."),
+) -> None:
+    """Compare installed skills with the lockfile."""
+    ensure_harness()
+    root = _skills_target(global_)
+    try:
+        results = [verify_skill(root, name)] if name else verify_all(root)
+    except (OSError, SkillLockError, ValueError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(2) from exc
+    if not results:
+        if json_output:
+            typer.echo("[]")
+        else:
+            typer.echo(f"No managed skills in {root}.")
+        return
+    payload = [
+        {
+            "name": result.name,
+            "status": result.status,
+            "modified": list(result.modified),
+            "missing": list(result.missing),
+            "extra": list(result.extra),
+            "detail": result.detail,
+        }
+        for result in results
+    ]
+    if json_output:
+        typer.echo(json.dumps(payload, indent=2))
+    else:
+        for row in payload:
+            detail = f" ({row['detail']})" if row["detail"] else ""
+            typer.echo(f"{row['name']}: {row['status']}{detail}")
+            for key in ("modified", "missing", "extra"):
+                values = row[key]
+                if values:
+                    typer.echo(f"  {key}: {', '.join(values)}")
+    if any(result.status in {"modified", "missing", "invalid"} for result in results):
+        raise typer.Exit(1)
+
+
+@skills_app.command("update")
+def skills_update(
+    name: str | None = typer.Argument(None, help="Skill to update; omit with --all."),
+    all_skills: bool = typer.Option(False, "--all", help="Update every managed skill."),
+    check: bool = typer.Option(False, "--check", help="Report updates without writing."),
+    force: bool = typer.Option(False, "--force", help="Overwrite local edits."),
+    global_: bool = typer.Option(False, "--global", help="Update the global lockfile."),
+) -> None:
+    """Re-fetch managed skills from their recorded source."""
+    ensure_harness()
+    if name and all_skills:
+        typer.echo("Use either a skill name or --all, not both.", err=True)
+        raise typer.Exit(2)
+    root = _skills_target(global_)
+    try:
+        lock = read_lock(root)
+    except (OSError, SkillLockError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(2) from exc
+    names = sorted(lock.skills) if all_skills else [name] if name else []
+    if not names and all_skills:
+        typer.echo(f"No managed skills in {root}.")
+        return
+    if not names:
+        typer.echo("Specify a skill name or --all.", err=True)
+        raise typer.Exit(2)
+    missing = [item for item in names if item not in lock.skills]
+    if missing:
+        typer.echo(f"Skill is not managed: {', '.join(missing)}", err=True)
+        raise typer.Exit(1)
+    available = False
+    for item in names:
+        try:
+            result = update_skill(root, item, force=force, check=check)
+        except SkillNotFoundError as exc:
+            typer.echo(str(exc), err=True)
+            raise typer.Exit(1) from exc
+        except SkillSourceError as exc:
+            typer.echo(str(exc), err=True)
+            raise typer.Exit(2) from exc
+        if result.status == "current":
+            typer.echo(f"{item}: already up to date")
+        elif result.status == "available":
+            available = True
+            old = result.old_commit or result.old_digest[7:19]
+            new = result.new_commit or result.new_digest[7:19]
+            typer.echo(f"{item}: update available ({old} -> {new})")
+        else:
+            typer.echo(f"{item}: updated -> {result.new_commit or result.new_digest[7:19]}")
+    if check and available:
+        raise typer.Exit(1)
+
+
+@skills_app.command("remove")
+def skills_remove(
+    name: str = typer.Argument(..., help="Skill name."),
+    yes: bool = typer.Option(False, "--yes", help="Skip the confirmation prompt."),
+    force: bool = typer.Option(False, "--force", help="Delete an unmanaged skill."),
+    global_: bool = typer.Option(False, "--global", help="Remove from the global harness."),
+) -> None:
+    """Remove a managed skill and its lockfile entry."""
+    ensure_harness()
+    root = _skills_target(global_)
+    if not yes:
+        if not sys.stdin.isatty():
+            typer.echo("Confirmation required; rerun with --yes.", err=True)
+            raise typer.Exit(2)
+        if not typer.confirm(f"Remove {name} from {root}?"):
+            typer.echo("cancelled")
+            return
+    try:
+        target = remove_skill(root, name, force=force)
+    except SkillNotFoundError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
+    except SkillSourceError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(2) from exc
+    typer.echo(f"removed {target}")
 
 
 @skills_app.command("curator")

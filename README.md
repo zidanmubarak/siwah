@@ -18,7 +18,7 @@
   <a href="https://bun.sh/"><img src="https://img.shields.io/badge/bun-1.3.14%2B-black.svg" alt="Bun 1.3.14+"></a>
 </p>
 
-> **Status:** `1.4.0` is the current public release. The source bootstrap is the
+> **Status:** `1.4.1` is the current public release. The source bootstrap is the
 > primary install; the same release is published to PyPI and verified from a
 > clean environment.
 
@@ -53,6 +53,9 @@ telemetry, and no hardcoded model IDs, prices, or limits.
   manifest, supervisor rollback, and dirty-repository refusal.
 - **Extensibility:** editable prompts, guidance, skills, commands, subagents,
   profiles, hooks, and MCP; project overrides under `.siwah/`; background jobs.
+- **Third-party skills:** `siwah skills add owner/repo --skill NAME` installs
+  a project skill with a provenance lockfile; `SIWAH_SKILLS_POLICY=locked` is
+  an opt-in trust gate for unmanaged project skills.
 - **MCP auth:** stdio and streamable HTTP servers, generic OAuth 2.1 discovery,
   PKCE, dynamic client registration, device flow for headless sessions, refresh,
   and tokens stored outside `mcp.json`.
@@ -201,6 +204,19 @@ siwah plugin list
 
 They are declarative; hooks still execute commands, so install only trusted
 bundles. See [Plugins](docs/PLUGINS.md).
+
+Third-party skills install per project with a lockfile:
+
+```bash
+siwah skills add owner/repo --skill async-python-patterns --yes
+siwah skills verify
+siwah skills update async-python-patterns --check
+```
+
+The installer copies files only; it never runs skill scripts. The lockfile at
+`.siwah/skills.lock.json` records the resolved commit and per-file hashes. Set
+`SIWAH_SKILLS_POLICY=locked` to hide unmanaged project skills from the automatic
+index. See [Skills](docs/SKILLS.md).
 
 ## Permissions
 
@@ -354,13 +370,13 @@ wall time. See [Evolution](docs/EVOLUTION.md).
 - The path guard is an **application-level guard**. A deliberately malicious
   `bash` command can still write outside the workspace unless the opt-in sandbox
   is configured. The local sandbox fallback is not isolation.
-- The 1.4.0 provider adapter is OpenAI Chat Completions-compatible only.
+- The 1.4.1 provider adapter is OpenAI Chat Completions-compatible only.
 - Evolution's canary and automatic rollback path is not end-to-end; production
   session sampling is not connected. Level 2 recovery from a delayed daemon boot
   failure is not fully journaled.
 - ACP is minimal: text prompts only, no client permission dialogs, no
   `loadSession`, and no filesystem/terminal methods.
-- macOS Terminal and iTerm2 were not verified for 1.4.0. Windows Terminal, tmux,
+- macOS Terminal and iTerm2 were not verified for 1.4.1. Windows Terminal, tmux,
   SSH, and Windows/WSL environments were verified. See
   [Terminal support](docs/TERMINAL-SUPPORT.md).
 - The full heldout suite is not public; the public samples are for format
@@ -419,7 +435,7 @@ and [Releasing](docs/RELEASING.md).
 
 ## Status and roadmap
 
-`1.4.0` is the current public release. The source bootstrap is the supported
+`1.4.1` is the current public release. The source bootstrap is the supported
 install. Near-term work focuses on connecting production canary sampling and
 rollback, completing delayed-boot recovery for Level 2, broader provider
 families, stronger isolation, and macOS terminal verification. No dates are

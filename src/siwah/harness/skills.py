@@ -10,13 +10,16 @@ import os
 import re
 import shutil
 import tempfile
+import warnings
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 from ..paths import harness_dir
 from ..plugins import plugin_skill_roots
 from .memory import secret_marker
 from .skill_usage import archived_names
+from .skills_lock import SkillLockError, read_lock
 
 MAX_DESCRIPTION = 500
 MAX_SKILL_BODY = 64_000
@@ -130,6 +133,13 @@ class SkillSummary:
     name: str
     description: str
     disable_model_invocation: bool = False
+    path: Path | None = None
+
+
+@dataclass(frozen=True)
+class SkillRoot:
+    path: Path
+    scope: Literal["project", "global", "plugin"]
 
 
 @dataclass(frozen=True)
@@ -158,20 +168,24 @@ def project_skills_dir(workspace: Path) -> Path:
     return workspace.expanduser().resolve() / ".siwah" / "skills"
 
 
-def _skill_roots(workspace: Path | None = None) -> list[Path]:
-    roots: list[Path] = []
+def _scoped_skill_roots(workspace: Path | None = None) -> list[SkillRoot]:
+    roots: list[SkillRoot] = []
     if workspace is not None:
         project = workspace.expanduser().resolve()
         roots.extend(
             [
-                project_skills_dir(project),
-                project / ".agents" / "skills",
-                project / ".claude" / "skills",
+                SkillRoot(project_skills_dir(project), "project"),
+                SkillRoot(project / ".agents" / "skills", "project"),
+                SkillRoot(project / ".claude" / "skills", "project"),
             ]
         )
-    roots.extend(plugin_skill_roots())
-    roots.append(skills_dir())
+    roots.extend(SkillRoot(path, "plugin") for path in plugin_skill_roots())
+    roots.append(SkillRoot(skills_dir(), "global"))
     return roots
+
+
+def _skill_roots(workspace: Path | None = None) -> list[Path]:
+    return [root.path for root in _scoped_skill_roots(workspace)]
 
 
 def validate_name(name: str) -> str:
@@ -262,17 +276,65 @@ def _summary(path: Path, text: str) -> SkillSummary | None:
         name=name,
         description=description[:MAX_DESCRIPTION],
         disable_model_invocation=_frontmatter_bool(metadata.get("disable-model-invocation")),
+        path=path,
     )
 
 
+def skills_policy() -> str:
+    """Return ``all`` (1.x default) or ``locked`` (opt-in trust gate)."""
+
+    value = os.environ.get("SIWAH_SKILLS_POLICY", "all").strip().lower() or "all"
+    if value not in {"all", "locked"}:
+        warnings.warn(
+            f"Unknown SIWAH_SKILLS_POLICY={value!r}; using 'all'.",
+            RuntimeWarning,
+            stacklevel=2,
+        )
+        return "all"
+    return value
+
+
+def _locked_project_paths(skills_root: Path) -> set[str]:
+    try:
+        lock = read_lock(skills_root)
+    except (OSError, SkillLockError):
+        # Fail closed: an unreadable or corrupt lockfile must not advertise
+        # unverified skills.
+        return set()
+    paths = {entry.installed_path for entry in lock.skills.values()}
+    return paths
+
+
 def list_skills(
-    workspace: Path | None = None, *, include_archived: bool = False
+    workspace: Path | None = None,
+    *,
+    include_archived: bool = False,
+    include_unverified: bool = False,
 ) -> list[SkillSummary]:
     skills: list[SkillSummary] = []
     seen: set[str] = set()
     archived = set() if include_archived else archived_names()
-    for root in _skill_roots(workspace):
-        for path in _skill_files(root):
+    policy = skills_policy()
+    project_locked = (
+        _locked_project_paths(project_skills_dir(workspace))
+        if workspace is not None and policy == "locked" and not include_unverified
+        else None
+    )
+    managed_root = project_skills_dir(workspace) if workspace is not None else None
+    for root in _scoped_skill_roots(workspace):
+        if project_locked is not None and root.scope == "project" and root.path != managed_root:
+            # The installer only writes .siwah/skills. Other project roots have
+            # no lockfile of their own, so the locked policy does not trust them.
+            continue
+        locked = project_locked if root.scope == "project" else None
+        for path in _skill_files(root.path):
+            if locked is not None:
+                try:
+                    relative = path.parent.relative_to(root.path).as_posix()
+                except ValueError:
+                    continue
+                if relative not in locked:
+                    continue
             try:
                 summary = _summary(path, path.read_text(encoding="utf-8", errors="replace"))
             except OSError:

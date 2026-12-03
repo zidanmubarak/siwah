@@ -3,6 +3,14 @@
 All notable public changes are recorded here. The format follows Keep a
 Changelog, and the project uses semantic versioning.
 
+## [1.4.1] — 2026-12-03
+
+### Added
+
+- Add `siwah skills add`, `update`, `remove`, `verify`, and `info` for installing third-party skills from GitHub, a Git URL, or a local directory.
+- Record skill provenance in `.siwah/skills.lock.json` with the resolved commit, per-file SHA-256 hashes, license, and installer version.
+- Add the opt-in `SIWAH_SKILLS_POLICY=locked` trust gate; `all` remains the 1.x default.
+
 ## [1.4.0] — 2026-12-03
 
 ### Added

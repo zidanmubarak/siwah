@@ -20,6 +20,9 @@ TUI and run `/connect`, then `/models`.
 | `~/.siwah/harness/cron.json` | Local scheduled jobs and daily usage (gitignored) |
 | `~/.siwah/harness/hooks/*.json` | Hooks |
 | `~/.siwah/harness/skills/<name>/SKILL.md` | Global skills |
+| `~/.siwah/harness/skills.lock.json` | Global skill provenance lockfile |
+| `<repo>/.siwah/skills/<name>/SKILL.md` | Project skills |
+| `<repo>/.siwah/skills.lock.json` | Project skill provenance lockfile |
 | `~/.siwah/harness/subagents/*.md` | Global subagents |
 | `~/.siwah/harness/commands/*.md` | Global slash commands |
 | `~/.siwah/harness/prompts/system.md` | Base system prompt |
@@ -76,6 +79,27 @@ and slices such as `${@:2:3}`. Project skills are loaded recursively from
 and is not scanned further. `disable-model-invocation`, `license`,
 `compatibility`, and `allowed-tools` frontmatter are parsed; disabled skills
 stay readable with `/skill:NAME` but leave the model's skill index.
+
+`siwah skills add`, `update`, `remove`, and `verify` manage third-party skills
+with a lockfile next to the skills directory: `<repo>/.siwah/skills.lock.json`
+for project scope and `~/.siwah/harness/skills.lock.json` for `--global`. The
+lockfile records the resolved commit, per-file SHA-256 hashes, the license, and
+the installer version. It is provenance, not a security proof; commit the
+lockfile and the installed skill directory together so a checkout is
+reproducible. The transient `.skill-staging` directory is created next to the
+skills root and removed after each install.
+
+`SIWAH_SKILLS_POLICY` controls which project skills are advertised to the model:
+
+| Value | Behavior |
+|---|---|
+| `all` (default) | Every discovered project skill is visible, including unmanaged ones. This preserves 1.x behavior. |
+| `locked` | Only `.siwah/skills` entries with a matching lockfile entry are advertised. Unmanaged project skills, and project skills from `.agents/skills` or `.claude/skills`, are hidden from the automatic index; `skills list --verbose` still shows them as `unverified`. |
+
+An unknown value falls back to `all` with a warning. `read_skill()` and
+`/skill:NAME` still load an explicit skill under either policy, so the trust
+gate is an index filter rather than a hard sandbox. Global and plugin skills are
+not filtered by this policy.
 
 Custom TUI themes are JSON files in `~/.siwah/harness/themes/` or
 `<workspace>/.siwah/themes/`. A project theme wins over a user theme with the
@@ -651,6 +675,7 @@ footer. Set `"layout": "classic"` to return to the previous shell.
 | `SIWAH_WORKSPACE` | Workspace for sessions created by the TUI |
 | `SIWAH_THEME` | Built-in or custom theme name (`siwah-dark`, `obsidian-dark`, …) |
 | `SIWAH_TUI_LAYOUT` | `classic` or `next` document layout |
+| `SIWAH_SKILLS_POLICY` | `all` (default) or `locked` project-skill trust policy |
 | `SIWAH_TRUST_PROJECT_PROMPT` | Set to `1` to allow a project `.siwah/SYSTEM.md` to replace the base prompt |
 | `SIWAH_TUI_CONFIG` | Alternate `tui.json` path |
 | `SIWAH_TUI_BINARY` | Explicit compiled TUI binary |
