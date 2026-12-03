@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import tempfile
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -13,7 +14,7 @@ from pathlib import Path
 from ..config import PermissionsConfig
 from ..kernel.secrets import redact_secrets as redact_secrets
 from ..kernel.secrets import secret_marker
-from ..paths import siwah_home
+from ..paths import harness_dir, siwah_home
 from ..permissions.policy import PermissionPolicy
 
 MAX_USER_MEMORY = 64_000
@@ -100,22 +101,139 @@ def _section(title: str, value: str) -> str:
     return f"## {title}\n{value}" if value else ""
 
 
+_INSTRUCTION_NAMES = (
+    "AGENTS.override.md",
+    "AGENTS.md",
+    "AGENTS.MD",
+    "CLAUDE.md",
+    "CLAUDE.MD",
+)
+
+
+def _instruction_file(directory: Path) -> Path | None:
+    """Return the first instruction file in a directory, if any."""
+
+    for name in _INSTRUCTION_NAMES:
+        path = directory / name
+        try:
+            if path.is_file():
+                return path
+        except OSError:
+            continue
+    return None
+
+
+_IMPORT_TOKEN = re.compile(r"(?<!\S)@([^\s]+)")
+_IMPORT_TRAILING = ".,;:!?)]}\"'"
+
+
+def _expand_line_imports(
+    line: str,
+    base: Path,
+    workspace: Path,
+    policy: PermissionPolicy,
+    seen: set[Path],
+    depth: int,
+) -> str:
+    if depth > 5 or "@" not in line:
+        return line
+    parts = line.split("`")
+    for index in range(0, len(parts), 2):
+        part = parts[index]
+
+        def replace(match: re.Match[str]) -> str:
+            raw = match.group(1).rstrip(_IMPORT_TRAILING)
+            if not raw:
+                return match.group(0)
+            candidate = Path(raw).expanduser()
+            if not candidate.is_absolute():
+                candidate = base / candidate
+            try:
+                target = policy.resolve(candidate, write=False)
+            except (OSError, RuntimeError, ValueError):
+                return match.group(0)
+            if policy.is_secret(target) or target in seen or not target.is_file():
+                return match.group(0)
+            seen.add(target)
+            nested = _read(target, 8_000)
+            expanded = _expand_imports(nested, target, workspace, policy, seen, depth + 1)
+            return expanded.strip() or match.group(0)
+
+        parts[index] = _IMPORT_TOKEN.sub(replace, part)
+    return "`".join(parts)
+
+
+def _expand_imports(
+    text: str,
+    path: Path,
+    workspace: Path,
+    policy: PermissionPolicy,
+    seen: set[Path],
+    depth: int = 0,
+) -> str:
+    lines: list[str] = []
+    fenced = False
+    for line in text.splitlines():
+        if line.strip().startswith("```"):
+            fenced = not fenced
+            lines.append(line)
+            continue
+        lines.append(
+            line
+            if fenced
+            else _expand_line_imports(line, path.parent, workspace, policy, seen, depth)
+        )
+    return "\n".join(lines)
+
+
 def agents_context(workspace: Path) -> str:
-    """Read the AGENTS.md chain from the filesystem root down to the workspace."""
+    """Read the instruction-file chain from the root down to the workspace.
+
+    The nearest file in a directory wins: ``AGENTS.override.md`` replaces
+    ``AGENTS.md`` and the Claude names in the same directory. A user-level
+    ``~/.siwah/harness/AGENTS.md`` is included first, and
+    ``<workspace>/.siwah/AGENTS.md`` is included last so a project can keep
+    agent instructions inside its own config directory.
+    """
 
     root = workspace.expanduser().resolve()
     policy = PermissionPolicy(root, PermissionsConfig())
-    parts: list[str] = []
+    candidates: list[Path] = []
+    user_instructions = _instruction_file(harness_dir())
+    if user_instructions is not None:
+        candidates.append(user_instructions)
     for directory in reversed([root, *root.parents]):
-        path = directory / "AGENTS.md"
+        path = _instruction_file(directory)
+        if path is not None:
+            candidates.append(path)
+    project_instructions = root / ".siwah" / "AGENTS.md"
+    if project_instructions not in candidates:
+        candidates.append(project_instructions)
+
+    parts: list[str] = []
+    seen: set[str] = set()
+    for path in candidates:
         if policy.is_secret(path):
             continue
-        content = _read(path, 8_000).strip()
-        if content:
-            parts.append(f"## Instructions from {path}\n{content}")
+        content = _expand_imports(
+            _read(path, 8_000).strip(),
+            path,
+            root,
+            policy,
+            {path.resolve()},
+        )
+        if not content:
+            continue
+        # A project copy that is byte-identical to an ancestor file adds
+        # context without adding information.
+        normalized = " ".join(content.split())
+        if normalized in seen:
+            continue
+        seen.add(normalized)
+        parts.append(f"## Instructions from {path}\n{content}")
     text = "\n\n".join(parts)
     if len(text) > 16_000:
-        text = text[:16_000] + "\n... AGENTS.md context truncated"
+        text = text[:16_000] + "\n... instruction context truncated"
     return text
 
 

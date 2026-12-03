@@ -248,6 +248,69 @@ async def test_cancellation_emits_run_end(config, store: Store, sample_repo: Pat
 
 
 @pytest.mark.asyncio
+async def test_cancellation_while_waiting_for_permission_settles_the_tool_call(
+    config, store: Store, sample_repo: Path
+):
+    config = config.model_copy(update={"permissions": PermissionsConfig(mode="ask")})
+    adapter = ScriptedAdapter(
+        [
+            outcome(
+                tool_calls=[
+                    tool_call(
+                        "edit_file",
+                        {
+                            "path": "math_utils.py",
+                            "old_string": "return a - b",
+                            "new_string": "return a + b",
+                        },
+                    )
+                ]
+            )
+        ],
+        config.providers["mock"],
+    )
+    loop = make_loop(config, store, adapter)
+    session = store.create_session(cwd=str(sample_repo), model="mock/model-a")
+    events: list[tuple[str, dict]] = []
+    waiting = asyncio.Event()
+
+    async def never(_request: PermissionRequest, _request_id: str) -> Approval:
+        waiting.set()
+        await asyncio.sleep(30)
+        return Approval(decision="once")
+
+    async def emit(event_type: str, data: dict) -> None:
+        events.append((event_type, data))
+
+    task = asyncio.create_task(
+        loop.run(session, "edit the file", emit=emit, permission_resolver=never)
+    )
+    await asyncio.wait_for(waiting.wait(), timeout=2)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    messages = store.get_messages(session.id)
+    assert [message.role for message in messages] == ["user", "assistant", "tool"]
+    assistant_call = messages[1].tool_calls[0]
+    assert messages[2].tool_call_id == assistant_call.id
+    assert "cancelled before this tool result" in (messages[2].content or "")
+    calls = store.get_tool_calls(session.id)
+    assert calls[0]["id"] == assistant_call.id
+    assert calls[0]["status"] == "cancelled"
+    assert [event_type for event_type, _data in events][-1] == "run.end"
+    assert any(
+        event_type == "tool.end" and data.get("status") == "cancelled"
+        for event_type, data in events
+    )
+    assert any(
+        event_type == "permission.resolved" and data.get("decision") == "deny"
+        for event_type, data in events
+    )
+    assert (sample_repo / "math_utils.py").read_text() == "def add(a, b):\n    return a - b\n"
+
+
+@pytest.mark.asyncio
 async def test_max_steps(config, store: Store, sample_repo: Path):
     config = config.model_copy(update={"agent": config.agent.model_copy(update={"max_steps": 1})})
     adapter = ScriptedAdapter(

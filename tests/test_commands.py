@@ -76,3 +76,30 @@ async def test_commands_endpoint(config, store, sample_repo: Path, tmp_path: Pat
         assert payload["commands"][0]["body"] == "Ship $ARGUMENTS."
     finally:
         await runtime.close()
+
+
+def test_command_arguments_support_positionals_defaults_and_slices(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("SIWAH_HOME", str(tmp_path / "home"))
+    directory = tmp_path / "home" / "harness" / "commands"
+    directory.mkdir(parents=True)
+    (directory / "args.md").write_text(
+        "---\n"
+        "name: args\n"
+        "description: Argument fixture\n"
+        'argument-hint: "[first] [second]"\n'
+        "---\n"
+        "first=$1 second=${2:-fallback} all=$@ slice=${@:2:2} "
+        "default=${@:-none} raw=$ARGUMENTS home=$HOME\n",
+        encoding="utf-8",
+    )
+    command = find_command("args")
+    assert command is not None
+    assert command.argument_hint == "[first] [second]"
+    rendered = command.render('"one two" three four five')
+    assert "first=one two" in rendered
+    assert "second=three" in rendered
+    assert "all=one two three four five" in rendered
+    assert "slice=three four" in rendered
+    assert "default=one two three four five" in rendered
+    assert "raw=one two three four five" in rendered
+    assert "home=$HOME" in rendered

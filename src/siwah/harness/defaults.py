@@ -58,6 +58,8 @@ Rules:
 {{tool_guidance}}
 {{agents_md}}
 {{model_overlay}}
+{{rules}}
+{{append_system}}
 """
 )
 
@@ -224,13 +226,21 @@ change (except the repository kernel and evals, which live outside this folder).
 
 - `prompts/system.md` - base system prompt; supports `{{workspace}}`, `{{model}}`,
   `{{memory}}`, `{{profile}}`, `{{lessons}}`, `{{skills}}`, `{{tool_guidance}}`,
-  `{{agents_md}}`, and `{{model_overlay}}` placeholders.
+  `{{agents_md}}`, `{{model_overlay}}`, and `{{append_system}}` placeholders.
+- `SYSTEM.md` - optional user-level template that takes precedence over
+  `prompts/system.md`.
+- `APPEND_SYSTEM.md` - optional append-only instructions for every session.
+- `AGENTS.md` - optional user-level instructions loaded with workspace
+  `AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md`, and `.siwah/AGENTS.md`.
 - `tool_guidance/` - Markdown fragments appended to the system prompt.
 - `skills/<name>/SKILL.md` - agentskills.io-style skills (YAML frontmatter).
-- `commands/<name>.md` - custom slash commands; the body may use `$ARGUMENTS`.
+- `commands/<name>.md` - custom slash commands; use `$ARGUMENTS`, `$1`, `$@`,
+  `${2:-default}`, or `${@:2:3}` in the body.
 - `subagents/<name>.md` - custom subagents; invoked through the `task` tool.
-- `profiles/<provider>__<model>/` - capability profiles and optional
-  `system_append.md` overlay.
+- `profiles/<provider>__<model>/` - capability profiles, optional
+  `system_append.md` overlay, and optional `system.md` template replacement.
+- `themes/<name>.json` - optional TUI themes; project themes live in
+  `<workspace>/.siwah/themes/`.
 - `config.toml` - provider, role, permission, and server configuration.
 
 A project can keep its own entries in `<project>/.siwah/` with the same layout;

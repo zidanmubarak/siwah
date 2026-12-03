@@ -1,0 +1,179 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`next layout removes the top bar and role labels: next-conversation-100x32 1`] = `
+"                                                                                                    
+  Fix the cancellation path so a pending approval leaves no dangling tool call.                     
+                                                                                                    
+  The loop persists the assistant tool call before dispatch. Cancellation must settle every         
+  unrecorded call.                                                                                  
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+  ────────────────────────────────────────────────────────────────────────────────────────────────  
+                                                                                                    
+      Ask siwah to change something…                                                                
+                                                                                                    
+  mock/model-a · build · ask                                                                 ctx —  
+  0 tok · cost —                                                     siwah  ·  enter send · ctrl+p  
+"
+`;
+
+exports[`next layout keeps tool cards outside the assistant rule: next-tools-120x34 1`] = `
+"                                                                                                                        
+  Fix the cancellation path so a pending approval leaves no dangling tool call.                                         
+                                                                                                                        
+  I found the subtraction bug.                                                                                          
+                                                                                                                        
+  │ ▸ read_file  math_utils.py                                                                                    12ms  
+                                                                                                                        
+  │                                                                                                                     
+  │  math_utils.py                                                                                       +1 -1 split    
+  │   Before                                                   After                                                    
+  │ @@ -1 +1 @@                                                                                                         
+  │    1 - return a - b                                         1 + return a + b                                        
+  │                                                                                                                     
+  └───────────────────────────────────────────────────────────────────────────────────────────────────────────────────  
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────  
+                                                                                                                        
+      Ask siwah to change something…                                                                                    
+                                                                                                                        
+  mock/model-a · build · ask                                                                                     ctx —  
+  0 tok · cost —                                                                         siwah  ·  enter send · ctrl+p  
+"
+`;
+
+exports[`next layout renders a mermaid fence as diagram art: next-mermaid-100x32 1`] = `
+"                                                                                                    
+   mermaid                                                                                          
+   ┌─────────┐    ┌────────────┐                                                                    
+   │ request ├───▶│ permission │                                                                    
+   └─────────┘    └────────────┘                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+  ────────────────────────────────────────────────────────────────────────────────────────────────  
+                                                                                                    
+      Ask siwah to change something…                                                                
+                                                                                                    
+  mock/model-a · build · ask                                                                 ctx —  
+  0 tok · cost —                                                     siwah  ·  enter send · ctrl+p  
+"
+`;
+
+exports[`next layout places permission in the transcript and styles the help modal: next-inline-permission-100x30 1`] = `
+"                                                                                                    
+  Fix the cancellation path so a pending approval leaves no dangling tool call.                     
+                                                                                                    
+  The loop persists the assistant tool call before dispatch. Cancellation must settle every         
+  unrecorded call.                                                                                  
+                                                                                                    
+    ! permission required bash                                                     [v] view full    
+                                                                                                    
+     $ pytest -q                                                                                    
+                                                                                                    
+     [o] allow once   [s] allow session   [a] always allow   [d] deny + reason                      
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+  ────────────────────────────────────────────────────────────────────────────────────────────────  
+                                                                                                    
+      Ask siwah to change something…                                                                
+                                                                                                    
+  mock/model-a · build · ask                                                                 ctx —  
+  0 tok · cost —                                                     siwah  ·  enter send · ctrl+p  
+"
+`;
+
+exports[`next layout places permission in the transcript and styles the help modal: next-help-modal-100x30 1`] = `
+"                                                                                                    
+                                                                                                    
+                                                                                                    
+         ──────────────────────────────────────────────────────────────────────────────────         
+            help                                                                   esc ×            
+                                                                                                    
+            siwah TUI                                                                               
+                                                                                                    
+            Prompt                                                                                  
+              Enter          send                                                                   
+              Shift+Enter    newline (Ctrl+N is the portable fallback; Alt+Enter and \\              
+            +Enter also work)                                                                       
+              Esc            cancel generation / close dialog                                       
+              Esc Esc        rewind to the previous checkpoint                                      
+              Tab            build <-> plan mode                                                    
+              Ctrl+P         command palette                                                        
+              Ctrl+R         prompt history                                                         
+              Ctrl+C         copy selection; twice to exit                                          
+              ?              help (empty prompt)                                                    
+              /effort        choose reasoning effort for the current model                          
+              /init          agent reads the repo and updates AGENTS.md                             
+              /changes       review latest turn diffs (use workspace for Git changes)               
+              /review        review uncommitted changes, a commit, branch, or PR                    
+              /permissions   cycle ask -> auto-edit -> yolo (AUTO badge in yolo)                    
+              /reasoning     show or hide model reasoning                                           
+              /update        check GitHub and install a newer version                               
+         ──────────────────────────────────────────────────────────────────────────────────         
+                                                                                                    
+                                                                                                    
+                                                                                                    
+"
+`;

@@ -4,12 +4,14 @@ import { createEffect, createSignal, For, Show } from "solid-js"
 import type { PermissionChoice } from "../api/client"
 import { bindingMatches } from "../commands"
 import { clipCells, clipLines } from "../util"
-import { useDimensions, useStore, useTheme } from "./context"
+import { useDimensions, useLayout, useStore, useTheme } from "./context"
 
 export function PermissionDialog(props: { cancelKey: string }) {
   const store = useStore()
   const theme = useTheme()
   const dimensions = useDimensions()
+  const layout = useLayout()
+  const next = () => layout === "next"
   const permission = () => store.permission()
   const [denying, setDenying] = createSignal(false)
   const [reason, setReason] = createSignal("")
@@ -89,14 +91,18 @@ export function PermissionDialog(props: { cancelKey: string }) {
     <Show when={permission()}>
       {(request) => (
         <box
-          border={["left", "top", "bottom"]}
-          borderColor={theme.warning}
-          backgroundColor={theme.panel}
+          {...(next()
+            ? {}
+            : {
+                border: ["left", "top", "bottom"] as const,
+                borderColor: theme.warning,
+              })}
+          backgroundColor={next() ? theme.panelAlt : theme.panel}
           flexDirection="column"
           flexShrink={0}
-          marginX={2}
+          marginX={next() ? 0 : 2}
           marginBottom={1}
-          paddingX={1}
+          paddingX={next() ? 2 : 1}
         >
           <box flexDirection="row" gap={1} height={1}>
             <text fg={theme.warning} attributes={TextAttributes.BOLD}>

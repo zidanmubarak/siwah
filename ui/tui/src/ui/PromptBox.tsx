@@ -27,6 +27,7 @@ export type PromptHandle = {
 
 export function PromptBox(props: {
   embedded?: boolean
+  minimal?: boolean
   placeholder?: string
   mode: string
   stats: string
@@ -291,49 +292,51 @@ export function PromptBox(props: {
         paddingX={1}
         onMouseDown={() => handle.focus()}
       >
-        <box flexDirection="row" justifyContent="space-between" gap={1} height={1}>
-          <box flexDirection="row" gap={1} minWidth={0}>
-            <text fg={theme.accent} attributes={TextAttributes.BOLD} wrapMode="none">
-              {"›"}
-            </text>
-            <text
-              fg={props.mode === "plan" ? theme.warning : theme.text}
-              attributes={TextAttributes.BOLD}
-              wrapMode="none"
-            >
-              {props.mode}
-            </text>
-            <Show
-              when={permission() === "yolo"}
-              fallback={
-                <text
-                  fg={permission() === "auto-edit" ? theme.warning : theme.muted}
-                  wrapMode="none"
-                >
-                  {permission()}
-                </text>
-              }
-            >
+        <Show when={!props.minimal}>
+          <box flexDirection="row" justifyContent="space-between" gap={1} height={1}>
+            <box flexDirection="row" gap={1} minWidth={0}>
+              <text fg={theme.accent} attributes={TextAttributes.BOLD} wrapMode="none">
+                {"›"}
+              </text>
               <text
-                fg={theme.background}
-                bg={theme.warning}
+                fg={props.mode === "plan" ? theme.warning : theme.text}
                 attributes={TextAttributes.BOLD}
                 wrapMode="none"
               >
-                {" AUTO "}
+                {props.mode}
+              </text>
+              <Show
+                when={permission() === "yolo"}
+                fallback={
+                  <text
+                    fg={permission() === "auto-edit" ? theme.warning : theme.muted}
+                    wrapMode="none"
+                  >
+                    {permission()}
+                  </text>
+                }
+              >
+                <text
+                  fg={theme.background}
+                  bg={theme.warning}
+                  attributes={TextAttributes.BOLD}
+                  wrapMode="none"
+                >
+                  {" AUTO "}
+                </text>
+              </Show>
+            </box>
+            <Show when={dimensions().width >= 78}>
+              <text fg={props.statsColor ?? theme.dim} wrapMode="none" flexShrink={0}>
+                {props.stats}
               </text>
             </Show>
           </box>
-          <Show when={dimensions().width >= 78}>
-            <text fg={props.statsColor ?? theme.dim} wrapMode="none" flexShrink={0}>
+          <Show when={dimensions().width < 78}>
+            <text fg={props.statsColor ?? theme.dim} wrapMode="none">
               {props.stats}
             </text>
           </Show>
-        </box>
-        <Show when={dimensions().width < 78}>
-          <text fg={props.statsColor ?? theme.dim} wrapMode="none">
-            {props.stats}
-          </text>
         </Show>
         <box
           flexDirection="row"
@@ -375,7 +378,7 @@ export function PromptBox(props: {
           }}
           width="100%"
           height={height()}
-          marginTop={props.embedded ? 1 : 0}
+          marginTop={props.embedded && !props.minimal ? 1 : 0}
           minHeight={1}
           maxHeight={8}
           wrapMode="word"
@@ -403,7 +406,7 @@ export function PromptBox(props: {
             props.onChange(next)
           }}
         />
-        <Show when={props.embedded && dimensions().height >= 24}>
+        <Show when={!props.minimal && props.embedded && dimensions().height >= 24}>
           <text fg={theme.muted} height={1} wrapMode="none">
             {focused()
               ? `${sendHint()}${dimensions().width >= 78 ? " · Shift+Enter newline" : ""}`

@@ -7,7 +7,7 @@ import { DiffView } from "./DiffView"
 import { MarkdownText } from "./MarkdownText"
 import { MAX_TOOL_LINES, ToolCard } from "./ToolCard"
 
-export function MessageView(props: { message: UiMessage }) {
+export function MessageView(props: { message: UiMessage; document?: boolean }) {
   const store = useStore()
   const theme = useTheme()
   const dimensions = useDimensions()
@@ -93,11 +93,12 @@ export function MessageView(props: { message: UiMessage }) {
       <Show when={message().role === "user"}>
         <box
           flexDirection="row"
-          paddingX={1}
-          paddingY={dimensions().width < 78 ? 0 : 1}
-          backgroundColor={dimensions().width >= 78 ? theme.panelAlt : undefined}
-          border={["left"]}
-          borderColor={theme.user}
+          paddingX={props.document ? 0 : 1}
+          paddingY={props.document || dimensions().width < 78 ? 0 : 1}
+          backgroundColor={
+            props.document ? undefined : dimensions().width >= 78 ? theme.panelAlt : undefined
+          }
+          {...(props.document ? {} : { border: ["left"] as const, borderColor: theme.user })}
           gap={1}
           onMouseDown={(event) => {
             if (event.button === 0) userDown = { x: event.x, y: event.y }
@@ -112,7 +113,7 @@ export function MessageView(props: { message: UiMessage }) {
           <Show
             when={longUserMessage() && !expanded()}
             fallback={
-              <text fg={theme.text} wrapMode="word">
+              <text fg={props.document ? theme.muted : theme.text} wrapMode="word">
                 {message().content}
               </text>
             }
@@ -193,39 +194,47 @@ export function MessageView(props: { message: UiMessage }) {
       </Show>
 
       <Show when={message().role === "assistant"}>
-        <box flexDirection="column" paddingX={1} width="100%" minWidth={0} flexShrink={0}>
-          <Show when={store.showReasoning() && message().reasoning.length > 0}>
-            <box flexDirection="column">
-              <box
-                flexDirection="row"
-                gap={1}
-                onMouseDown={(event) => {
-                  if (event.button === 0) reasoningDown = { x: event.x, y: event.y }
-                }}
-                onMouseUp={(event) => {
-                  if (isClick(reasoningDown, event)) store.toggleReasoning(message().id)
-                  reasoningDown = null
-                }}
-              >
-                <text fg={theme.muted} wrapMode="none">
-                  {message().reasoningOpen ? "▾" : "▸"}
-                </text>
-                <text fg={theme.muted} wrapMode="none">
-                  {message().streaming ? "thinking…" : "reasoning"}
-                </text>
-              </box>
-              <Show when={message().reasoningOpen}>
-                <box paddingLeft={2}>
-                  <text fg={theme.muted} wrapMode="word">
-                    {message().reasoning}
+        <box
+          flexDirection="column"
+          paddingX={props.document ? 0 : 1}
+          width="100%"
+          minWidth={0}
+          flexShrink={0}
+        >
+          <box flexDirection="column" width="100%">
+            <Show when={store.showReasoning() && message().reasoning.length > 0}>
+              <box flexDirection="column">
+                <box
+                  flexDirection="row"
+                  gap={1}
+                  onMouseDown={(event) => {
+                    if (event.button === 0) reasoningDown = { x: event.x, y: event.y }
+                  }}
+                  onMouseUp={(event) => {
+                    if (isClick(reasoningDown, event)) store.toggleReasoning(message().id)
+                    reasoningDown = null
+                  }}
+                >
+                  <text fg={theme.muted} wrapMode="none">
+                    {message().reasoningOpen ? "▾" : "▸"}
+                  </text>
+                  <text fg={theme.muted} wrapMode="none">
+                    {message().streaming ? "thinking…" : "reasoning"}
                   </text>
                 </box>
-              </Show>
-            </box>
-          </Show>
+                <Show when={message().reasoningOpen}>
+                  <box paddingLeft={2}>
+                    <text fg={theme.muted} wrapMode="word">
+                      {message().reasoning}
+                    </text>
+                  </box>
+                </Show>
+              </box>
+            </Show>
 
-          <box flexDirection="column" width="100%" minWidth={0}>
-            <MarkdownText content={message().content} streaming={message().streaming} />
+            <box flexDirection="column" width="100%" minWidth={0}>
+              <MarkdownText content={message().content} streaming={message().streaming} />
+            </box>
           </box>
 
           <Show when={message().toolCalls.length > 0}>

@@ -5,7 +5,10 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from ..config import PermissionsConfig
 from ..mcp.client import mcp_context
+from ..paths import harness_dir
+from ..permissions.policy import PermissionPolicy
 from ..providers.profiles import profile_path
 from .bootstrap import ensure_harness
 from .defaults import DEFAULT_SYSTEM_PROMPT
@@ -16,6 +19,7 @@ from .skills import skill_index_text
 
 MAX_TOOL_GUIDANCE = 8_000
 MAX_MODEL_OVERLAY = 4_000
+MAX_APPEND_PROMPT = 8_000
 
 
 def _read(path: Path, limit: int) -> str:
@@ -81,6 +85,101 @@ def _fill_all(template: str, values: dict[str, str]) -> str:
     return prompt
 
 
+def _safe_read(path: Path, workspace: Path, limit: int) -> str:
+    """Refuse prompt files that resolve into private runtime or credential paths."""
+
+    try:
+        policy = PermissionPolicy(workspace, PermissionsConfig())
+        if policy.is_secret(path):
+            return ""
+        policy.resolve(path, write=False)
+    except (OSError, RuntimeError, ValueError):
+        return ""
+    return _read(path, limit)
+
+
+def _append_source(path: Path, heading: str, limit: int, workspace: Path) -> str:
+    value = _safe_read(path, workspace, limit).strip()
+    if not value:
+        return ""
+    return f"## {heading}\n{value}"
+
+
+def sticky_rules_text(workspace: Path) -> str:
+    """Read always-apply user and project rules."""
+
+    parts = [
+        _append_source(
+            harness_dir() / "RULES.md",
+            "User rules",
+            MAX_APPEND_PROMPT,
+            workspace,
+        ),
+        _append_source(
+            workspace.expanduser().resolve() / ".siwah" / "RULES.md",
+            "Project rules",
+            MAX_APPEND_PROMPT,
+            workspace,
+        ),
+    ]
+    return "\n\n".join(part for part in parts if part)
+
+
+def append_system_text(workspace: Path) -> str:
+    """Read user and project append-only system instructions."""
+
+    parts = [
+        _append_source(
+            harness_dir() / "APPEND_SYSTEM.md",
+            "User system instructions",
+            MAX_APPEND_PROMPT,
+            workspace,
+        ),
+        _append_source(
+            workspace.expanduser().resolve() / ".siwah" / "APPEND_SYSTEM.md",
+            "Project system instructions",
+            MAX_APPEND_PROMPT,
+            workspace,
+        ),
+    ]
+    return "\n\n".join(part for part in parts if part)
+
+
+def prompt_template(
+    workspace: Path,
+    *,
+    model_ref: str | None = None,
+    trust_project_prompt: bool = False,
+) -> str:
+    """Choose the system prompt template.
+
+    A trusted project ``.siwah/SYSTEM.md`` wins, then
+    ``profiles/<provider>__<model>/system.md``, then the user
+    ``harness/SYSTEM.md``, then the legacy ``prompts/system.md``.
+    """
+
+    root = ensure_harness()
+    if trust_project_prompt:
+        project = workspace.expanduser().resolve() / ".siwah" / "SYSTEM.md"
+        value = _safe_read(project, workspace, 32_000).strip()
+        if value:
+            return value
+    if model_ref and "/" in model_ref:
+        provider, _, model = model_ref.partition("/")
+        try:
+            model_path = profile_path(provider, model).parent / "system.md"
+        except (OSError, ValueError):
+            model_path = None
+        if model_path is not None:
+            value = _safe_read(model_path, workspace, 32_000).strip()
+            if value:
+                return value
+    value = _safe_read(root / "SYSTEM.md", workspace, 32_000).strip()
+    if value:
+        return value
+    return _safe_read(root / "prompts" / "system.md", workspace, 32_000) or DEFAULT_SYSTEM_PROMPT
+
+
 PLAN_MODE_PROMPT = """## Plan mode
 
 You are in read-only plan mode. Do not modify files, run shell commands, or
@@ -98,16 +197,25 @@ def build_system_prompt(
     *,
     mode: str = "build",
     edit_format: str | None = None,
+    trust_project_prompt: bool = False,
 ) -> str:
     """Build a deterministic prompt from harness data and current memory.
 
-    Editing `~/.siwah/harness/prompts/system.md` changes behavior without a code
-    change. Placeholders position generated sections; sections without a
-    placeholder are appended so memory and skills are not silently lost.
+    Editing `~/.siwah/harness/prompts/system.md` or `harness/SYSTEM.md` changes
+    behavior without a code change. Placeholders position generated sections;
+    sections without a placeholder are appended so memory, skills, and append
+    instructions are not silently lost.
+
+    ``workspace/.siwah/SYSTEM.md`` is privileged and only read when
+    ``trust_project_prompt`` is true. ``workspace/.siwah/APPEND_SYSTEM.md`` is
+    append-only and is always read.
     """
 
-    root = ensure_harness()
-    template = _read(root / "prompts" / "system.md", 32_000) or DEFAULT_SYSTEM_PROMPT
+    template = prompt_template(
+        workspace,
+        model_ref=model_ref,
+        trust_project_prompt=trust_project_prompt,
+    )
     prompt = _fill_all(
         template,
         {
@@ -121,6 +229,8 @@ def build_system_prompt(
             "agents_md": agents_context(workspace),
             "mcp": mcp_context(),
             "model_overlay": model_overlay_text(model_ref),
+            "append_system": append_system_text(workspace),
+            "rules": sticky_rules_text(workspace),
         },
     )
     if mode == "plan":

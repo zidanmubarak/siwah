@@ -3,10 +3,24 @@
  * a text label and a symbol. NO_COLOR selects the mono theme.
  */
 
-export type ThemeName = "siwah-dark" | "siwah-light" | "tokyo-night" | "solarized" | "mono"
+import { existsSync, readdirSync, readFileSync } from "node:fs"
+import { homedir } from "node:os"
+import { basename, join } from "node:path"
+
+export type BuiltinThemeName =
+  | "siwah-dark"
+  | "siwah-light"
+  | "obsidian-dark"
+  | "ivory-light"
+  | "classic-navy"
+  | "terminal-native"
+  | "tokyo-night"
+  | "solarized"
+  | "mono"
+export type ThemeName = string
 
 export type Theme = {
-  name: ThemeName
+  name: string
   dark: boolean
   background: string
   panel: string
@@ -38,7 +52,7 @@ export function overlayBackground(
   return color === "transparent" ? (theme.dark ? "#000000" : "#ffffff") : color
 }
 
-const themes: Record<ThemeName, Theme> = {
+const themes: Record<BuiltinThemeName, Theme> = {
   "siwah-dark": {
     name: "siwah-dark",
     dark: true,
@@ -131,6 +145,98 @@ const themes: Record<ThemeName, Theme> = {
     diffRemovedBg: "#4a1f20",
     selection: "#17505e",
   },
+  "obsidian-dark": {
+    name: "obsidian-dark",
+    dark: true,
+    background: "#141414",
+    panel: "#1D1D1D",
+    panelAlt: "#252525",
+    border: "#393939",
+    borderFocus: "#DABB79",
+    text: "#E5E5E5",
+    muted: "#999999",
+    dim: "#6E6E6E",
+    accent: "#DABB79",
+    accentAlt: "#8F7A4E",
+    success: "#8CB79B",
+    warning: "#E5AB65",
+    error: "#D98C88",
+    user: "#999999",
+    assistant: "#E5E5E5",
+    tool: "#999999",
+    diffAddedBg: "#1B2A23",
+    diffRemovedBg: "#2D1F20",
+    selection: "#2B2A25",
+  },
+  "ivory-light": {
+    name: "ivory-light",
+    dark: false,
+    background: "#F7F5EF",
+    panel: "#FFFFFF",
+    panelAlt: "#EFEBE0",
+    border: "#D7D0C0",
+    borderFocus: "#9A762F",
+    text: "#24211C",
+    muted: "#777066",
+    dim: "#A59C8E",
+    accent: "#9A762F",
+    accentAlt: "#C4A66A",
+    success: "#3F7A5A",
+    warning: "#A96A1F",
+    error: "#A34B47",
+    user: "#777066",
+    assistant: "#24211C",
+    tool: "#777066",
+    diffAddedBg: "#E1EFE5",
+    diffRemovedBg: "#F4E0DE",
+    selection: "#EAE1CF",
+  },
+  "classic-navy": {
+    name: "classic-navy",
+    dark: true,
+    background: "#111722",
+    panel: "#17202E",
+    panelAlt: "#1D293A",
+    border: "#334054",
+    borderFocus: "#DABB79",
+    text: "#DCE4EF",
+    muted: "#93A2B7",
+    dim: "#66758A",
+    accent: "#DABB79",
+    accentAlt: "#9C844F",
+    success: "#8CB79B",
+    warning: "#E5AB65",
+    error: "#D98C88",
+    user: "#93A2B7",
+    assistant: "#DCE4EF",
+    tool: "#93A2B7",
+    diffAddedBg: "#172D27",
+    diffRemovedBg: "#2E1C22",
+    selection: "#25344A",
+  },
+  "terminal-native": {
+    name: "terminal-native",
+    dark: true,
+    background: "transparent",
+    panel: "transparent",
+    panelAlt: "transparent",
+    border: "#666666",
+    borderFocus: "#ffffaf",
+    text: "#ffffff",
+    muted: "#bbbbbb",
+    dim: "#888888",
+    accent: "#ffffaf",
+    accentAlt: "#d7d7a0",
+    success: "#87d787",
+    warning: "#ffd787",
+    error: "#ff8787",
+    user: "#bbbbbb",
+    assistant: "#ffffff",
+    tool: "#bbbbbb",
+    diffAddedBg: "#005f5f",
+    diffRemovedBg: "#5f0000",
+    selection: "#444444",
+  },
   mono: {
     name: "mono",
     dark: true,
@@ -156,7 +262,7 @@ const themes: Record<ThemeName, Theme> = {
   },
 }
 
-export const themeNames = Object.keys(themes) as ThemeName[]
+const themeNames = Object.keys(themes) as BuiltinThemeName[]
 
 const ansi16 = [
   "#000000",
@@ -244,11 +350,117 @@ export function degradeTheme(theme: Theme, depth: "truecolor" | "256" | "16"): T
   return result as Theme
 }
 
-export function resolveTheme(name?: string, noColor = process.env.NO_COLOR !== undefined): Theme {
+type ThemeColorKey = Exclude<keyof Theme, "name" | "dark">
+
+const themeColorKeys: ThemeColorKey[] = [
+  "background",
+  "panel",
+  "panelAlt",
+  "border",
+  "borderFocus",
+  "text",
+  "muted",
+  "dim",
+  "accent",
+  "accentAlt",
+  "success",
+  "warning",
+  "error",
+  "user",
+  "assistant",
+  "tool",
+  "diffAddedBg",
+  "diffRemovedBg",
+  "selection",
+]
+
+function themeDirectories(home: string, workspace: string): string[] {
+  return [join(home, "harness", "themes"), join(workspace, ".siwah", "themes")]
+}
+
+function readCustomTheme(path: string): Theme | null {
+  try {
+    const raw = JSON.parse(readFileSync(path, "utf8")) as {
+      name?: unknown
+      dark?: unknown
+      colors?: unknown
+    }
+    const name =
+      typeof raw.name === "string" && raw.name.trim()
+        ? raw.name.trim()
+        : basename(path).replace(/\.json$/i, "")
+    if (!name || name.includes("/")) return null
+    if (!raw.colors || typeof raw.colors !== "object" || Array.isArray(raw.colors)) return null
+    const dark = typeof raw.dark === "boolean" ? raw.dark : true
+    const base = dark ? themes["siwah-dark"] : themes["siwah-light"]
+    const colors = raw.colors as Record<string, unknown>
+    const resolved: Theme = { ...base, name, dark }
+    let changed = false
+    for (const key of themeColorKeys) {
+      const value = colors[key]
+      if (typeof value !== "string") continue
+      if (value !== "transparent" && !/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(value)) continue
+      resolved[key] = value
+      changed = true
+    }
+    return changed ? resolved : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Load user and project theme files. A project theme wins over a user theme
+ * with the same name; built-in themes are used only when no custom theme
+ * matches.
+ */
+export function customThemes(
+  home = process.env.SIWAH_HOME ?? join(homedir(), ".siwah"),
+  workspace = process.env.SIWAH_WORKSPACE ?? process.cwd(),
+): Map<string, Theme> {
+  const result = new Map<string, Theme>()
+  for (const directory of themeDirectories(home, workspace)) {
+    if (!existsSync(directory)) continue
+    let entries: string[] = []
+    try {
+      entries = readdirSync(directory).filter((name) => name.toLowerCase().endsWith(".json"))
+    } catch {
+      continue
+    }
+    for (const entry of entries.sort()) {
+      const theme = readCustomTheme(join(directory, entry))
+      if (theme) result.set(theme.name, theme)
+    }
+  }
+  return result
+}
+
+export function availableThemes(
+  home = process.env.SIWAH_HOME ?? join(homedir(), ".siwah"),
+  workspace = process.env.SIWAH_WORKSPACE ?? process.cwd(),
+): ThemeName[] {
+  const custom = customThemes(home, workspace)
+  return [...themeNames.filter((name) => !custom.has(name)), ...custom.keys()]
+}
+
+export function availableThemesFor(workspace: string): ThemeName[] {
+  return availableThemes(process.env.SIWAH_HOME ?? join(homedir(), ".siwah"), workspace)
+}
+
+export function resolveTheme(
+  name?: string,
+  noColor = process.env.NO_COLOR !== undefined,
+  workspace = process.env.SIWAH_WORKSPACE ?? process.cwd(),
+): Theme {
   if (noColor) return themes.mono
+  if (name) {
+    const home = process.env.SIWAH_HOME ?? join(homedir(), ".siwah")
+    const custom = customThemes(home, workspace).get(name)
+    if (custom) return degradeTheme(custom, colorDepth())
+  }
   const base =
-    name && name in themes
-      ? themes[name as ThemeName]
+    name && themeNames.includes(name as BuiltinThemeName)
+      ? themes[name as BuiltinThemeName]
       : process.env.SIWAH_THEME === "light"
         ? themes["siwah-light"]
         : themes["siwah-dark"]
@@ -256,11 +468,11 @@ export function resolveTheme(name?: string, noColor = process.env.NO_COLOR !== u
 }
 
 /** Un-degraded palette for tests and palette inspection. */
-export function baseTheme(name: ThemeName): Theme {
+export function baseTheme(name: BuiltinThemeName): Theme {
   return themes[name]
 }
 
-export function colorDepth(): "truecolor" | "256" | "16" {
+function colorDepth(): "truecolor" | "256" | "16" {
   if (process.env.NO_COLOR !== undefined) return "16"
   const colorterm = (process.env.COLORTERM ?? "").toLowerCase()
   if (colorterm === "truecolor" || colorterm === "24bit") return "truecolor"

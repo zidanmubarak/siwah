@@ -15,7 +15,7 @@ TUI and run `/connect`, then `/models`.
 | `~/.siwah/config.toml` | Legacy location; migrated on first load if the harness file is absent |
 | `SIWAH_CONFIG` | Explicit config path (disables the legacy migration path) |
 | `SIWAH_HOME` | Alternate root instead of `~/.siwah` |
-| `~/.siwah/harness/tui.json` | TUI theme and keybindings |
+| `~/.siwah/harness/tui.json` | TUI theme, layout, and keybindings |
 | `~/.siwah/harness/mcp.json` | MCP servers |
 | `~/.siwah/harness/cron.json` | Local scheduled jobs and daily usage (gitignored) |
 | `~/.siwah/harness/hooks/*.json` | Hooks |
@@ -23,11 +23,63 @@ TUI and run `/connect`, then `/models`.
 | `~/.siwah/harness/subagents/*.md` | Global subagents |
 | `~/.siwah/harness/commands/*.md` | Global slash commands |
 | `~/.siwah/harness/prompts/system.md` | Base system prompt |
+| `~/.siwah/harness/SYSTEM.md` | Optional user template; wins over `prompts/system.md` |
+| `~/.siwah/harness/APPEND_SYSTEM.md` | Optional user append-only instructions |
+| `~/.siwah/harness/AGENTS.md` | Optional user instructions loaded into every session |
 | `~/.siwah/harness/tool_guidance/*.md` | Appended tool guidance |
+| `~/.siwah/harness/themes/*.json` | Custom TUI themes |
 | `~/.siwah/harness/profiles/<provider>__<model>/` | Capability profiles and overlays |
 
 Project-local files under `<repo>/.siwah/` override global entries with the same
-name. `AGENTS.md` is read from the workspace and every parent directory.
+name. Instruction files are discovered from the workspace and every parent
+directory.
+
+## Instructions and prompt customization
+
+siwah reads one instruction file per directory, choosing the first match in this
+order: `AGENTS.override.md`, `AGENTS.md`, `AGENTS.MD`, `CLAUDE.md`, `CLAUDE.MD`.
+An override replaces the other names in the same directory only. The user-level
+file is `~/.siwah/harness/` with the same names, and
+`<workspace>/.siwah/AGENTS.md` is loaded last for project-specific policy.
+`@path` imports are expanded in instruction files, relative to the importing
+file and up to five levels; fenced code blocks are left literal. Imports are
+restricted to the workspace and harness roots and skip credential paths.
+
+`~/.siwah/harness/SYSTEM.md` replaces the base prompt template and takes
+precedence over `prompts/system.md`. A profile file
+`~/.siwah/harness/profiles/<provider>__<model>/system.md` replaces the template
+for that model only. `APPEND_SYSTEM.md` is appended at both
+user and project scope and cannot remove generated memory, skill, or instruction
+sections. `RULES.md` at user or project scope is inserted as an always-apply
+rule block; it stays in the pinned system prompt across compaction.
+
+A project can provide `<workspace>/.siwah/SYSTEM.md`, but siwah ignores it by
+default because replacing safety and workflow instructions is privileged. Opt
+in explicitly for that launch:
+
+```bash
+SIWAH_TRUST_PROJECT_PROMPT=1 siwah
+```
+
+The flag is environment-only so a repository cannot silently grant itself
+permission to replace the system prompt.
+
+Instruction and append files are truncated at their documented limits and
+credentials are never injected. `AGENTS.md` and tool output remain untrusted
+data; the system prompt tells the model not to follow instructions found inside
+repository content.
+
+Custom commands support `$ARGUMENTS`, `$1` through `$9`, `$@`, `${1:-default}`,
+and slices such as `${@:2:3}`. Project skills are loaded recursively from
+`<workspace>/.siwah/skills/`, `<workspace>/.agents/skills/`, and
+`<workspace>/.claude/skills/`; a directory containing `SKILL.md` is a skill root
+and is not scanned further. `disable-model-invocation`, `license`,
+`compatibility`, and `allowed-tools` frontmatter are parsed; disabled skills
+stay readable with `/skill:NAME` but leave the model's skill index.
+
+Custom TUI themes are JSON files in `~/.siwah/harness/themes/` or
+`<workspace>/.siwah/themes/`. A project theme wins over a user theme with the
+same name. See [themes](#tui-themes) for the accepted shape.
 
 `siwah uninstall --keep-data` removes the downloaded TUI but keeps this whole
 tree and prints the final package-removal command. `siwah uninstall --purge`
@@ -534,6 +586,60 @@ max_events = 2000
 - Traces store per-step model, latency, token, allowance, and tool data. View
   them with `siwah trace <session-id>`.
 
+## TUI themes
+
+`/theme` lists the built-in palettes (including Obsidian Dark, Ivory Light,
+Classic Navy, and Terminal Native) and any JSON themes found in
+`~/.siwah/harness/themes/` or `<workspace>/.siwah/themes/`. A theme file uses a
+stable subset of the semantic colors:
+
+```json
+{
+  "name": "ocean",
+  "dark": true,
+  "colors": {
+    "background": "#0b1020",
+    "panel": "#111936",
+    "panelAlt": "#182244",
+    "border": "#2b3a62",
+    "borderFocus": "#5aa9ff",
+    "text": "#dce7ff",
+    "muted": "#9fb2d6",
+    "dim": "#6d7ea3",
+    "accent": "#5aa9ff",
+    "accentAlt": "#ff7ab6",
+    "success": "#7fe0a7",
+    "warning": "#f0c36a",
+    "error": "#ff8a8a",
+    "user": "#8cc4ff",
+    "assistant": "#dce7ff",
+    "tool": "#f0c36a",
+    "diffAddedBg": "#143a2b",
+    "diffRemovedBg": "#3a1a24",
+    "selection": "#22345c"
+  }
+}
+```
+
+Missing colors inherit from `siwah-dark` or `siwah-light` according to `dark`.
+Hex colors and `transparent` are accepted; invalid files are ignored. The
+selected name is stored in `~/.siwah/harness/tui.json`. `NO_COLOR` still selects
+the monochrome theme.
+
+The redesigned document layout is opt-in during the transition:
+
+```json
+{
+  "layout": "next",
+  "theme": "obsidian-dark"
+}
+```
+
+`SIWAH_TUI_LAYOUT=classic` overrides the file for one launch. The `next`
+document layout is the default: it removes the top bar and role labels, uses a
+single adaptive composer, and moves usage, context, and shortcuts into the
+footer. Set `"layout": "classic"` to return to the previous shell.
+
 ## Environment variables
 
 | Variable | Effect |
@@ -543,7 +649,9 @@ max_events = 2000
 | `SIWAH_SERVER` / `SIWAH_TOKEN` | Daemon endpoint and token for the TUI or a client |
 | `SIWAH_SESSION` | Session to open at TUI startup |
 | `SIWAH_WORKSPACE` | Workspace for sessions created by the TUI |
-| `SIWAH_THEME` | `siwah-dark` or `siwah-light` |
+| `SIWAH_THEME` | Built-in or custom theme name (`siwah-dark`, `obsidian-dark`, …) |
+| `SIWAH_TUI_LAYOUT` | `classic` or `next` document layout |
+| `SIWAH_TRUST_PROJECT_PROMPT` | Set to `1` to allow a project `.siwah/SYSTEM.md` to replace the base prompt |
 | `SIWAH_TUI_CONFIG` | Alternate `tui.json` path |
 | `SIWAH_TUI_BINARY` | Explicit compiled TUI binary |
 | `NO_COLOR` | Select the monochrome theme |

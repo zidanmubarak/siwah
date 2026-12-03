@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import json
 import math
+import os
 import re
 import time
 import uuid
@@ -75,6 +76,19 @@ _MEMORY_CUE = re.compile(
     r"suka|kebiasaan|convention)\b",
     re.IGNORECASE,
 )
+CANCELLED_TOOL_MESSAGE = (
+    "Run cancelled before this tool result was recorded. The workspace may already "
+    "contain a change; re-check it before retrying."
+)
+
+
+def _trust_project_prompt() -> bool:
+    return os.environ.get("SIWAH_TRUST_PROJECT_PROMPT", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+    }
+
 
 PLAN_TOOLS = {
     "read_file",
@@ -515,7 +529,11 @@ class AgentLoop:
             Message(
                 role="system",
                 content=self._pinned_system_prompt(
-                    session, workspace, model_ref, profile.edit_format if profile else None
+                    session,
+                    workspace,
+                    model_ref,
+                    profile.edit_format if profile else None,
+                    trust_project_prompt=_trust_project_prompt(),
                 ),
             )
         ]
@@ -556,6 +574,8 @@ class AgentLoop:
         context.tool_names = [spec.name for spec in tools]
         steps = 0
         final_text = ""
+        pending_calls: list[ToolCall] = []
+        pending_assistant_id: str | None = None
         limit = (
             max_steps
             if max_steps is not None
@@ -800,6 +820,11 @@ class AgentLoop:
                     provider_items=outcome.provider_items,
                 )
                 self.store.append_message(session.id, assistant_message, message_id=assistant_id)
+                # A cancellation between this append and the tool result append
+                # would leave a dangling tool_calls message that every
+                # OpenAI-compatible provider rejects on the next turn.
+                pending_calls = list(outcome.tool_calls)
+                pending_assistant_id = assistant_id
                 self.store.record_usage(
                     session_id=session.id,
                     step_id=step_id,
@@ -882,6 +907,8 @@ class AgentLoop:
                             context,
                             skipped=True,
                         )
+                    pending_calls = []
+                    pending_assistant_id = None
                     if notes:
                         await apply_steering(notes)
                     unproductive_steps = 0
@@ -1064,6 +1091,8 @@ class AgentLoop:
                     steering_waiting,
                     task_budget=task_budget,
                 )
+                pending_calls = []
+                pending_assistant_id = None
                 step_succeeded = any(result.ok for result in results)
                 step_changed_files = any(
                     (result.ok and call.name in FILE_CHANGE_TOOLS)
@@ -1177,6 +1206,9 @@ class AgentLoop:
                 error="max_steps",
             )
         except asyncio.CancelledError:
+            await self._settle_cancelled_calls(
+                session, context, messages, emit, pending_assistant_id, pending_calls
+            )
             self.store.update_session(session.id, status="idle")
             await self._sync_todos(session, context, emit)
             self.store.append_trajectory(session.id, {"type": "cancelled"})
@@ -1187,6 +1219,44 @@ class AgentLoop:
         except Exception as exc:  # keep the session consistent on unexpected errors
             return await self._finish_run_error(
                 session, context, steps, emit, exc, final_text, task_budget
+            )
+
+    async def _settle_cancelled_calls(
+        self,
+        session: Session,
+        context: ToolContext,
+        messages: list[Message],
+        emit: EventSink,
+        assistant_message_id: str | None,
+        calls: list[ToolCall],
+    ) -> None:
+        """Close the tool-call protocol for calls interrupted by cancellation.
+
+        Providers reject an assistant message whose tool calls have no matching
+        tool result. Persist a cancellation result for every call that did not
+        reach ``_record_tool_call`` so the session can be resumed safely.
+        """
+
+        if not calls:
+            return
+        recorded = {
+            message.tool_call_id
+            for message in messages
+            if message.role == "tool" and message.tool_call_id
+        }
+        for call in calls:
+            if call.id in recorded:
+                continue
+            await self._record_tool_call(
+                session,
+                call,
+                ToolResult.failure(CANCELLED_TOOL_MESSAGE),
+                0.0,
+                messages,
+                emit,
+                assistant_message_id or "",
+                context,
+                cancelled=True,
             )
 
     async def _finish_run_error(
@@ -1223,21 +1293,29 @@ class AgentLoop:
         workspace: Path,
         model_ref: str | None,
         edit_format: str | None,
+        *,
+        trust_project_prompt: bool = False,
     ) -> str:
         current = self.store.get_session(session.id)
         metadata = dict(current.metadata) if current else {}
         saved = metadata.get("pinned_system_prompts")
         prompts = dict(saved) if isinstance(saved, dict) else {}
-        key = json.dumps([model_ref, session.mode, edit_format])
+        key = json.dumps([model_ref, session.mode, edit_format, trust_project_prompt])
         if isinstance(prompts.get(key), str):
             return prompts[key]
         # Render both modes together so a later plan/build switch does not
         # accidentally activate a promoted prompt in an existing session.
         for mode in {"build", "plan", session.mode}:
-            mode_key = json.dumps([model_ref, mode, edit_format])
+            mode_key = json.dumps([model_ref, mode, edit_format, trust_project_prompt])
             if mode_key not in prompts:
                 prompts[mode_key] = redact_secrets(
-                    system_prompt(workspace, model_ref, mode=mode, edit_format=edit_format)
+                    system_prompt(
+                        workspace,
+                        model_ref,
+                        mode=mode,
+                        edit_format=edit_format,
+                        trust_project_prompt=trust_project_prompt,
+                    )
                 )
         metadata["pinned_system_prompts"] = prompts
         self.store.update_session(session.id, metadata=metadata)
@@ -1625,7 +1703,22 @@ class AgentLoop:
                 if permission_resolver is None:
                     approval = Approval(decision="deny", reason="No approver available")
                 else:
-                    approval = await timed("permission", permission_resolver(request, request_id))
+                    try:
+                        approval = await timed(
+                            "permission", permission_resolver(request, request_id)
+                        )
+                    except asyncio.CancelledError:
+                        # Close the prompt in the public stream before the loop
+                        # publishes run.end. The approval future is gone.
+                        await emit(
+                            "permission.resolved",
+                            {
+                                "request_id": request_id,
+                                "decision": "deny",
+                                "reason": "Run cancelled",
+                            },
+                        )
+                        raise
                 await emit(
                     "permission.resolved",
                     {
@@ -1791,8 +1884,11 @@ class AgentLoop:
         context: ToolContext,
         *,
         skipped: bool = False,
+        cancelled: bool = False,
     ) -> None:
-        status = "skipped" if skipped else "ok" if result.ok else "error"
+        status = (
+            "cancelled" if cancelled else "skipped" if skipped else "ok" if result.ok else "error"
+        )
         self.store.record_tool_call(
             session_id=session.id,
             tool_call_id=call.id,
@@ -1831,7 +1927,7 @@ class AgentLoop:
                 "status": status,
                 **(
                     {"arguments_summary": _arguments_summary(call.name, call.arguments)}
-                    if skipped
+                    if skipped or cancelled
                     else {}
                 ),
                 "duration_ms": duration_ms,

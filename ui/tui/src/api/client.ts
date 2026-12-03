@@ -17,35 +17,34 @@ export type ChatMessage = Schemas["MessageView"]
 export type Usage = Schemas["UsageResponse"]
 export type Meta = Schemas["MetaResponse"]
 export type ModelCatalog = Schemas["ModelCatalogResponse"]
-export type ModelSummary = Schemas["ModelSummary"]
 export type EventEnvelope = Schemas["EventEnvelope"]
 export type PermissionChoice = "once" | "session" | "always" | "deny"
 export type QuestionRequest = Schemas["QuestionRequest"]
 export type CreateSession = Schemas["CreateSessionRequest"]
 export type UpdateSession = Schemas["UpdateSessionRequest"]
-export type ShellResult = Schemas["ShellResponse"]
+type ShellResult = Schemas["ShellResponse"]
 export type AuthStatus = Schemas["AuthStatusResponse"]
 export type ChatGPTAccount = Schemas["ChatGPTAccount"]
-export type ForkResult = Schemas["ForkSessionResponse"]
+type ForkResult = Schemas["ForkSessionResponse"]
 export type SkillList = Schemas["SkillListResponse"]
 export type SkillContent = Schemas["SkillContentResponse"]
-export type LearningGraph = Schemas["LearningGraphResponse"]
+type LearningGraph = Schemas["LearningGraphResponse"]
 export type MemoryView = Schemas["MemoryResponse"]
-export type InitMemory = Schemas["InitMemoryResponse"]
-export type QuickNote = Schemas["QuickNoteResponse"]
+type InitMemory = Schemas["InitMemoryResponse"]
+type QuickNote = Schemas["QuickNoteResponse"]
 export type Checkpoint = Schemas["CheckpointSummary"]
-export type CheckpointList = Schemas["CheckpointListResponse"]
-export type RewindResult = Schemas["RewindResponse"]
-export type CompactResult = Schemas["CompactResponse"]
+type CheckpointList = Schemas["CheckpointListResponse"]
+type RewindResult = Schemas["RewindResponse"]
+type CompactResult = Schemas["CompactResponse"]
 export type PlanView = Schemas["PlanResponse"]
-export type ToolOutput = Schemas["ToolOutputResponse"]
+type ToolOutput = Schemas["ToolOutputResponse"]
 export type UpdateStatus = Schemas["UpdateStatusResponse"]
-export type UpdateApply = Schemas["UpdateApplyResponse"]
-export type EffortResponse = Schemas["EffortResponse"]
+type UpdateApply = Schemas["UpdateApplyResponse"]
+type EffortResponse = Schemas["EffortResponse"]
 export type McpServerStatus = Schemas["McpServerStatus"]
 export type McpStatus = Schemas["McpStatusResponse"]
 export type MessageAttachment = Schemas["MessageAttachment"]
-export type SessionExport = Schemas["SessionExportResponse"]
+type SessionExport = Schemas["SessionExportResponse"]
 export type ExportFormat = "markdown" | "json" | "patch" | "handoff"
 
 export type RuntimeConfig = {
@@ -66,7 +65,7 @@ export class ApiError extends Error {
   }
 }
 
-export class RuntimeMissingError extends Error {
+class RuntimeMissingError extends Error {
   constructor(readonly runtimeFile: string) {
     super(
       `siwah daemon is not running. Start it with \`siwah serve\`, or set SIWAH_SERVER/SIWAH_TOKEN.`,

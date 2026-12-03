@@ -780,3 +780,18 @@ test("opening a session restores tool activity and older replay cannot roll it b
   expect(tools()[0].backgroundJob?.status).toBe("completed")
   expect(tools()[0].backgroundJob?.lines).toBe(12)
 })
+
+test("/skill:NAME loads the skill body and sends the optional request", async () => {
+  const sent: string[] = []
+  const store = ready({
+    skill: async () => ({ name: "deploy", description: "Deploy safely", content: "Run tests." }),
+    sendMessage: async (_id: string, content: string) => {
+      sent.push(content)
+      return { status: "running", run_id: "run", event_id: 1, session_id: "a" }
+    },
+  })
+  expect(await store.runSkillCommand("deploy", "staging")).toBe(true)
+  expect(sent[0]).toContain("# deploy")
+  expect(sent[0]).toContain("Run tests.")
+  expect(sent[0]).toContain("Request: staging")
+})

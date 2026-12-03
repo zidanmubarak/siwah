@@ -435,3 +435,184 @@ async def test_recall_window_uses_project_and_compaction_boundary(tmp_path, monk
         assert "private" not in (await RecallTool().run(context, message_id=foreign)).output
     finally:
         store.close()
+
+
+def test_instruction_files_support_override_claude_user_and_project(tmp_path: Path, monkeypatch):
+    use_home(monkeypatch, tmp_path)
+    root = ensure_harness()
+    (root / "AGENTS.md").write_text("User-level guidance\n", encoding="utf-8")
+
+    repo = tmp_path / "repo"
+    nested = repo / "packages" / "api"
+    nested.mkdir(parents=True)
+    (repo / "AGENTS.md").write_text("Root guidance that is replaced\n", encoding="utf-8")
+    (repo / "AGENTS.override.md").write_text("Root override guidance\n", encoding="utf-8")
+    (nested / "CLAUDE.md").write_text("Claude package guidance\n", encoding="utf-8")
+    project = nested / ".siwah" / "AGENTS.md"
+    project.parent.mkdir(parents=True)
+    project.write_text("Project config guidance\n", encoding="utf-8")
+
+    from siwah.harness.memory import agents_context
+
+    context = agents_context(nested)
+    assert "User-level guidance" in context
+    assert "Root override guidance" in context
+    assert "Root guidance that is replaced" not in context
+    assert "Claude package guidance" in context
+    assert "Project config guidance" in context
+    assert context.index("User-level guidance") < context.index("Root override guidance")
+    assert context.index("Claude package guidance") < context.index("Project config guidance")
+
+
+def test_system_prompt_append_and_trusted_project_override(tmp_path: Path, monkeypatch):
+    use_home(monkeypatch, tmp_path)
+    root = ensure_harness()
+    (root / "APPEND_SYSTEM.md").write_text("USER APPEND RULE\n", encoding="utf-8")
+    (root / "SYSTEM.md").write_text("USER SYSTEM TEMPLATE\n{{append_system}}\n", encoding="utf-8")
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / "AGENTS.md").write_text("PROJECT AGENTS\n", encoding="utf-8")
+    (workspace / ".siwah").mkdir()
+    (workspace / ".siwah" / "APPEND_SYSTEM.md").write_text(
+        "PROJECT APPEND RULE\n", encoding="utf-8"
+    )
+    (workspace / ".siwah" / "SYSTEM.md").write_text(
+        "PROJECT SYSTEM TEMPLATE\n{{append_system}}\n", encoding="utf-8"
+    )
+
+    prompt = build_system_prompt(workspace)
+    assert "USER SYSTEM TEMPLATE" in prompt
+    assert "PROJECT SYSTEM TEMPLATE" not in prompt
+    assert "USER APPEND RULE" in prompt
+    assert "PROJECT APPEND RULE" in prompt
+    assert "PROJECT AGENTS" in prompt
+
+    trusted = build_system_prompt(workspace, trust_project_prompt=True)
+    assert "PROJECT SYSTEM TEMPLATE" in trusted
+    assert "USER SYSTEM TEMPLATE" not in trusted
+    assert "PROJECT APPEND RULE" in trusted
+
+
+def test_project_skill_compatibility_directories(tmp_path: Path, monkeypatch):
+    use_home(monkeypatch, tmp_path)
+    workspace = tmp_path / "workspace"
+    for root, name, body in (
+        (".agents/skills", "team-flow", "Team flow"),
+        (".claude/skills", "claude-flow", "Claude flow"),
+    ):
+        path = workspace / root / name / "SKILL.md"
+        path.parent.mkdir(parents=True)
+        path.write_text(
+            f"---\nname: {name}\ndescription: {body}\n---\n{body} body\n",
+            encoding="utf-8",
+        )
+    names = {skill.name for skill in list_skills(workspace)}
+    assert {"team-flow", "claude-flow"} <= names
+    assert read_skill("team-flow", workspace).content == "Team flow body"
+
+
+def test_instruction_files_expand_at_imports_and_skip_fences(tmp_path: Path, monkeypatch):
+    use_home(monkeypatch, tmp_path)
+    workspace = tmp_path / "workspace"
+    docs = workspace / "docs"
+    docs.mkdir(parents=True)
+    (docs / "architecture.md").write_text("ARCHITECTURE IMPORT\n", encoding="utf-8")
+    (workspace / "AGENTS.md").write_text(
+        "Use the rules.\n@docs/architecture.md\n```\n@docs/architecture.md\n```\n",
+        encoding="utf-8",
+    )
+    from siwah.harness.memory import agents_context
+
+    context = agents_context(workspace)
+    assert "ARCHITECTURE IMPORT" in context
+    # The fenced token is documentation, not an import.
+    assert context.count("ARCHITECTURE IMPORT") == 1
+    assert "@docs/architecture.md" in context
+
+
+def test_sticky_user_and_project_rules_are_loaded(tmp_path: Path, monkeypatch):
+    use_home(monkeypatch, tmp_path)
+    root = ensure_harness()
+    (root / "RULES.md").write_text("USER STICKY RULE\n", encoding="utf-8")
+    workspace = tmp_path / "workspace"
+    (workspace / ".siwah").mkdir(parents=True)
+    (workspace / ".siwah" / "RULES.md").write_text("PROJECT STICKY RULE\n", encoding="utf-8")
+
+    prompt = build_system_prompt(workspace)
+    assert "USER STICKY RULE" in prompt
+    assert "PROJECT STICKY RULE" in prompt
+
+
+def test_skills_are_discovered_recursively(tmp_path: Path, monkeypatch):
+    use_home(monkeypatch, tmp_path)
+    workspace = tmp_path / "workspace"
+    path = workspace / ".agents" / "skills" / "team" / "nested" / "deep" / "SKILL.md"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        "---\nname: deep\ndescription: Nested team skill\n---\nDeep body\n",
+        encoding="utf-8",
+    )
+    assert "deep" in {skill.name for skill in list_skills(workspace)}
+    assert read_skill("deep", workspace).content == "Deep body"
+
+
+def test_disabled_skills_stay_readable_but_leave_the_index(tmp_path: Path, monkeypatch):
+    use_home(monkeypatch, tmp_path)
+    workspace = tmp_path / "workspace"
+    path = workspace / ".siwah" / "skills" / "manual" / "SKILL.md"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        "---\n"
+        "name: manual\n"
+        "description: Only explicit invocation\n"
+        "disable-model-invocation: true\n"
+        "license: MIT\n"
+        "compatibility: Requires git\n"
+        "allowed-tools: read_file, grep\n"
+        "---\n"
+        "Manual body\n",
+        encoding="utf-8",
+    )
+    from siwah.harness.skills import skill_index_text
+
+    assert "manual:" not in skill_index_text(workspace)
+    skill = read_skill("manual", workspace)
+    assert skill.disable_model_invocation is True
+    assert skill.license == "MIT"
+    assert skill.compatibility == "Requires git"
+    assert skill.allowed_tools == "read_file, grep"
+
+
+def test_skill_discovery_honors_ignore_files(tmp_path: Path, monkeypatch):
+    use_home(monkeypatch, tmp_path)
+    workspace = tmp_path / "workspace"
+    root = workspace / ".siwah" / "skills"
+    for name in ("public", "draft"):
+        path = root / name / "SKILL.md"
+        path.parent.mkdir(parents=True)
+        path.write_text(
+            f"---\nname: {name}\ndescription: {name} skill\n---\n{name} body\n",
+            encoding="utf-8",
+        )
+    (root / ".gitignore").write_text("draft/\n", encoding="utf-8")
+    names = {skill.name for skill in list_skills(workspace)}
+    assert "public" in names
+    assert "draft" not in names
+
+    (root / ".gitignore").write_text("draft/\n!draft/\n", encoding="utf-8")
+    assert "draft" in {skill.name for skill in list_skills(workspace)}
+
+
+def test_model_profile_can_replace_the_prompt_template(tmp_path: Path, monkeypatch):
+    use_home(monkeypatch, tmp_path)
+    root = ensure_harness()
+    (root / "SYSTEM.md").write_text("USER TEMPLATE\n{{workspace}}\n", encoding="utf-8")
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    from siwah.providers.profiles import profile_path
+
+    model_path = profile_path("mock", "model-a").parent / "system.md"
+    model_path.parent.mkdir(parents=True, exist_ok=True)
+    model_path.write_text("MODEL TEMPLATE\n{{workspace}}\n", encoding="utf-8")
+    assert "MODEL TEMPLATE" in build_system_prompt(workspace, "mock/model-a")
+    assert "USER TEMPLATE" not in build_system_prompt(workspace, "mock/model-a")

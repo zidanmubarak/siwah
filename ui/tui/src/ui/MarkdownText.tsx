@@ -1,7 +1,8 @@
 import { TextAttributes } from "@opentui/core"
+import { render as renderMermaid, sourceBox } from "lovely-mermaid"
 import { createMemo, Index, Match, Show, Switch } from "solid-js"
 
-import { useDimensions, useStore, useTheme } from "./context"
+import { useDimensions, useLayout, useStore, useTheme } from "./context"
 
 /**
  * Small streaming markdown renderer.
@@ -13,36 +14,37 @@ import { useDimensions, useStore, useTheme } from "./context"
  * rules, and pipe tables) and remains differential because it is made of Text
  * renderables.
  */
-export function classifyMarkdown(content: string): { text: string; code: boolean }[] {
+type MarkdownRow = { text: string; code: boolean; lang?: string }
+
+export function classifyMarkdown(content: string): MarkdownRow[] {
   let fence: string | null = null
-  const rows: { text: string; code: boolean }[] = []
+  let language: string | undefined
+  const rows: MarkdownRow[] = []
   for (const line of content.split("\n")) {
-    const marker = /^\s*(```+|~~~+)/.exec(line)
+    const marker = /^\s*(```+|~~~+)\s*([^\s`]*)/.exec(line)
     if (marker) {
       const kind = marker[1]?.[0] ?? "`"
       if (fence === null) {
         fence = kind
+        language = marker[2]?.toLowerCase() === "mermaid" ? "mermaid" : undefined
         continue
       }
       if (fence === kind) {
         fence = null
+        language = undefined
         continue
       }
     }
-    rows.push({ text: line, code: fence !== null })
+    rows.push(
+      language === "mermaid"
+        ? { text: line, code: true, lang: language }
+        : { text: line, code: fence !== null },
+    )
   }
   return rows
 }
 
-export type InlineKind =
-  | "text"
-  | "code"
-  | "bold"
-  | "italic"
-  | "bolditalic"
-  | "strike"
-  | "link"
-  | "image"
+type InlineKind = "text" | "code" | "bold" | "italic" | "bolditalic" | "strike" | "link" | "image"
 
 export type InlineSegment = { text: string; kind: InlineKind; href?: string }
 
@@ -50,8 +52,9 @@ type Align = "left" | "center" | "right"
 type LineBlock = { kind: "line"; text: string; code: boolean }
 type HeadingBlock = { kind: "heading"; text: string; depth: number }
 type CodeBlock = { kind: "code"; lines: string[] }
+type MermaidBlock = { kind: "mermaid"; lines: string[] }
 type TableBlock = { kind: "table"; header: string[]; rows: string[][]; align: Align[] }
-export type MarkdownBlock = LineBlock | HeadingBlock | CodeBlock | TableBlock
+export type MarkdownBlock = LineBlock | HeadingBlock | CodeBlock | MermaidBlock | TableBlock
 
 const inlinePattern =
   /(!\[[^\]]*\]\([^)]+\)|`[^`]+`|\*\*\*[^*]+\*\*\*|\*\*[^*]+\*\*|__[^_]+__|~~[^~]+~~|\*[^*\n]+\*|_[^_\n]+_|\[[^\]]+\]\([^)]+\)|<https?:\/\/[^>]+>|https?:\/\/[^\s<>()]+)/g
@@ -126,7 +129,7 @@ function tableAlignments(separator: string, columns: number): Align[] {
   })
 }
 
-export function markdownBlocks(rows: { text: string; code: boolean }[]): MarkdownBlock[] {
+export function markdownBlocks(rows: MarkdownRow[]): MarkdownBlock[] {
   const blocks: MarkdownBlock[] = []
   let index = 0
   while (index < rows.length) {
@@ -138,7 +141,7 @@ export function markdownBlocks(rows: { text: string; code: boolean }[]): Markdow
         lines.push(rows[next].text)
         next += 1
       }
-      blocks.push({ kind: "code", lines })
+      blocks.push(row.lang === "mermaid" ? { kind: "mermaid", lines } : { kind: "code", lines })
       index = next
       continue
     }
@@ -361,18 +364,56 @@ function MarkdownTable(props: {
 
 function CodeBlockView(props: { lines: string[] }) {
   const theme = useTheme()
+  const layout = useLayout()
   return (
     <box
       flexDirection="column"
       width="100%"
       backgroundColor={theme.panel}
-      border={["left"]}
-      borderColor={theme.border}
+      {...(layout === "next" ? {} : { border: ["left"] as const, borderColor: theme.border })}
       paddingLeft={1}
     >
       <Index each={props.lines}>
         {(line) => (
           <text fg={theme.user} wrapMode="word">
+            {line() || " "}
+          </text>
+        )}
+      </Index>
+    </box>
+  )
+}
+
+function MermaidBlockView(props: { lines: string[]; width: number }) {
+  const theme = useTheme()
+  const layout = useLayout()
+  const source = () => props.lines.join("\n")
+  const art = createMemo(() => {
+    try {
+      return renderMermaid(source())
+    } catch {
+      return null
+    }
+  })
+  const fallback = createMemo(() => sourceBox(source(), Math.max(20, props.width)))
+  const visible = createMemo(() => {
+    const value = art()
+    return value && value.width <= props.width ? value.plain : fallback().plain
+  })
+  return (
+    <box
+      flexDirection="column"
+      width="100%"
+      backgroundColor={theme.panel}
+      {...(layout === "next" ? {} : { border: ["left"] as const, borderColor: theme.accentAlt })}
+      paddingLeft={1}
+    >
+      <text fg={theme.accent} wrapMode="none">
+        mermaid
+      </text>
+      <Index each={visible()}>
+        {(line) => (
+          <text fg={theme.muted} wrapMode="none">
             {line() || " "}
           </text>
         )}
@@ -452,6 +493,7 @@ function LineView(props: { text: string; code: boolean; width: number }) {
 function BlockView(props: { block: MarkdownBlock; width: number }) {
   const table = () => props.block as TableBlock
   const code = () => props.block as CodeBlock
+  const mermaid = () => props.block as MermaidBlock
   const heading = () => props.block as HeadingBlock
   const line = () => props.block as LineBlock
   return (
@@ -466,6 +508,9 @@ function BlockView(props: { block: MarkdownBlock; width: number }) {
       </Match>
       <Match when={props.block.kind === "code"}>
         <CodeBlockView lines={code().lines} />
+      </Match>
+      <Match when={props.block.kind === "mermaid"}>
+        <MermaidBlockView lines={mermaid()?.lines ?? []} width={props.width} />
       </Match>
       <Match when={props.block.kind === "heading"}>
         <HeadingView text={heading().text} />

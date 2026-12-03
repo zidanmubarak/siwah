@@ -18,7 +18,7 @@
   <a href="https://bun.sh/"><img src="https://img.shields.io/badge/bun-1.3.14%2B-black.svg" alt="Bun 1.3.14+"></a>
 </p>
 
-> **Status:** `1.3.4` is the current public release. The source bootstrap is the
+> **Status:** `1.4.0` is the current public release. The source bootstrap is the
 > primary install; the same release is published to PyPI and verified from a
 > clean environment.
 
@@ -34,16 +34,17 @@ gate patches to its own core code. The kernel, evaluation fixtures, and recovery
 paths are protected from the agent. It is local-first: no hosted service, no
 telemetry, and no hardcoded model IDs, prices, or limits.
 
-![Illustration of the siwah terminal with its Hornbill welcome, tool cards, and prompt](assets/terminal-preview.svg)
+![The siwah document layout with a flowing transcript, tool blocks, inline permission, adaptive composer, and two-line footer](assets/terminal-preview.svg)
 
 ## Features
 
 - **Workflow:** streaming agent loop, file/edit/search/shell/web tools, verifier
   with repair loop, checkpoints, undo/rewind/fork, plan mode, compaction,
   offload, queueing, memory, and recall.
-- **Terminal:** OpenTUI + Solid UI, Markdown, tool cards, diffs, task progress,
-  session tabs, inline permission previews, image paste, themes, `NO_COLOR`, and
-  persisted history. `--ui plain` is the no-Bun fallback.
+- **Terminal:** OpenTUI + Solid document layout, flowing Markdown transcript,
+  compact tool cards, semantic diffs, inline permission, adaptive composer,
+  two-line status footer, Mermaid art, session tree, image paste, custom themes,
+  `NO_COLOR`, and persisted history. `--ui plain` is the no-Bun fallback.
 - **Providers:** OpenAI Chat Completions-compatible endpoints, live model
   discovery, `/connect`, capability probes, role routing, fallback, effort, and
   per-step allowance accounting.
@@ -59,6 +60,23 @@ telemetry, and no hardcoded model IDs, prices, or limits.
   servers; no Python code is imported. Install with `siwah plugin install`.
 - **Evaluation:** golden, heldout, and traps; mock and live modes; T0–T3 tiers;
   evolution Levels 0–2 with budget, canary, tags, rollback, and audit.
+
+## Terminal UI
+
+The default TUI is a single-column document layout. The top bar and per-message
+role labels are gone; the transcript flows directly, tools keep a compact
+left rule and expandable output, and permission requests appear inline.
+
+- The composer starts as one line and grows with wrapped input, capped and
+  scrollable for long prompts.
+- Usage, context, model, mode, permission, repository, and shortcuts live in a
+  separate two-line footer.
+- `Ctrl+P` opens the command palette; `/tree` groups sessions by project.
+- `/theme` switches between Obsidian Dark (default), Ivory Light, Classic Navy,
+  Terminal Native, and custom JSON themes.
+- `SIWAH_TUI_LAYOUT=classic` or `"layout": "classic"` in
+  `~/.siwah/harness/tui.json` restores the previous shell.
+- Fenced `mermaid` blocks render as Unicode terminal art when they fit.
 
 ## Requirements
 
@@ -336,13 +354,13 @@ wall time. See [Evolution](docs/EVOLUTION.md).
 - The path guard is an **application-level guard**. A deliberately malicious
   `bash` command can still write outside the workspace unless the opt-in sandbox
   is configured. The local sandbox fallback is not isolation.
-- The 1.3.4 provider adapter is OpenAI Chat Completions-compatible only.
+- The 1.4.0 provider adapter is OpenAI Chat Completions-compatible only.
 - Evolution's canary and automatic rollback path is not end-to-end; production
   session sampling is not connected. Level 2 recovery from a delayed daemon boot
   failure is not fully journaled.
 - ACP is minimal: text prompts only, no client permission dialogs, no
   `loadSession`, and no filesystem/terminal methods.
-- macOS Terminal and iTerm2 were not verified for 1.3.4. Windows Terminal, tmux,
+- macOS Terminal and iTerm2 were not verified for 1.4.0. Windows Terminal, tmux,
   SSH, and Windows/WSL environments were verified. See
   [Terminal support](docs/TERMINAL-SUPPORT.md).
 - The full heldout suite is not public; the public samples are for format
@@ -401,7 +419,7 @@ and [Releasing](docs/RELEASING.md).
 
 ## Status and roadmap
 
-`1.3.4` is the current public release. The source bootstrap is the supported
+`1.4.0` is the current public release. The source bootstrap is the supported
 install. Near-term work focuses on connecting production canary sampling and
 rollback, completing delayed-boot recovery for Level 2, broader provider
 families, stronger isolation, and macOS terminal verification. No dates are
@@ -437,6 +455,8 @@ licenses. No source code is copied from them.
   harness components and the Propose–Probe–Compose evolution loop.
 
 The terminal interface is built with [OpenTUI](https://opentui.com/),
-[Solid](https://www.solidjs.com/), and [Bun](https://bun.sh/). The daemon uses
+[Solid](https://www.solidjs.com/), and [Bun](https://bun.sh/). Mermaid fences
+are rendered with [lovely-mermaid](https://github.com/xl0/lovely-mermaid)
+(Apache-2.0). The daemon uses
 [FastAPI](https://fastapi.tiangolo.com/), [Pydantic](https://docs.pydantic.dev/),
 and [uvicorn](https://www.uvicorn.org/).

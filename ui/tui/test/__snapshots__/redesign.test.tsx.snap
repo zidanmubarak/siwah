@@ -68,9 +68,9 @@ exports[`toast redesigned surface snapshot: toast-workbench 1`] = `
 "   Redesign   ×                                                         ＋ new  
   ────────────────────────────────────────────────────────────────────────────  
                                                                                 
-                          │ ✓ SUCCESS                                       ×   
-                          │ Tests passed. The workspace is ready.               
-                          └───────────────────────────────────────────────────  
+                          │  Tests passed. The workspace is ready.         ×    
+                                                                                
+                                                                                
                                                                                 
                                                                                 
                     ▄███▄▄▄                                                     

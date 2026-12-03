@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import fnmatch
 import hashlib
 import json
 import os
@@ -22,12 +23,113 @@ MAX_SKILL_BODY = 64_000
 MAX_SKILL_FILE = 64_000
 MAX_LINT_DESCRIPTION = 80
 SKILL_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+_SKIP_SKILL_DIRS = {
+    ".git",
+    ".hg",
+    ".svn",
+    ".venv",
+    "venv",
+    "node_modules",
+    "dist",
+    "build",
+    "__pycache__",
+    ".pytest_cache",
+    ".ruff_cache",
+    "target",
+}
+
+
+_IGNORE_FILES = (".gitignore", ".ignore", ".fdignore")
+_IgnoreRule = tuple[Path, str]
+
+
+def _load_ignore_rules(directory: Path, inherited: list[_IgnoreRule]) -> list[_IgnoreRule]:
+    rules = list(inherited)
+    for name in _IGNORE_FILES:
+        path = directory / name
+        try:
+            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            value = line.strip()
+            if not value or value.startswith("#"):
+                continue
+            if value.startswith("\\#"):
+                value = value[1:]
+            rules.append((directory, value))
+    return rules
+
+
+def _ignored(path: Path, *, directory: bool, rules: list[_IgnoreRule]) -> bool:
+    for base, pattern in reversed(rules):
+        try:
+            relative_to_base = path.relative_to(base).as_posix()
+        except ValueError:
+            continue
+        negated = pattern.startswith("!")
+        value = pattern[1:] if negated else pattern
+        if not value:
+            continue
+        if value.startswith("/"):
+            value = value[1:]
+        target = relative_to_base
+        name = path.name
+        matched = False
+        if value.endswith("/"):
+            if directory:
+                value = value.rstrip("/")
+                matched = fnmatch.fnmatchcase(name, value) or fnmatch.fnmatchcase(target, value)
+        elif "/" in value:
+            matched = fnmatch.fnmatchcase(target, value)
+            if not matched and value.endswith("/**"):
+                matched = fnmatch.fnmatchcase(target, value[:-3]) or target.startswith(
+                    value[:-3] + "/"
+                )
+        else:
+            matched = fnmatch.fnmatchcase(name, value) or fnmatch.fnmatchcase(target, value)
+        if matched:
+            return not negated
+    return False
+
+
+def _skill_files(root: Path) -> list[Path]:
+    """Find SKILL.md files recursively; a skill root is not traversed further."""
+
+    if not root.is_dir():
+        return []
+    found: list[Path] = []
+
+    def walk(directory: Path, inherited: list[_IgnoreRule]) -> None:
+        rules = _load_ignore_rules(directory, inherited)
+        try:
+            skill = directory / "SKILL.md"
+            if (
+                skill.is_file()
+                and not skill.is_symlink()
+                and not _ignored(skill, directory=False, rules=rules)
+            ):
+                found.append(skill)
+                return
+            children = sorted(directory.iterdir(), key=lambda item: item.name.lower())
+        except OSError:
+            return
+        for child in children:
+            if child.is_symlink() or child.name in _SKIP_SKILL_DIRS or not child.is_dir():
+                continue
+            if _ignored(child, directory=True, rules=rules):
+                continue
+            walk(child, rules)
+
+    walk(root, [])
+    return found
 
 
 @dataclass(frozen=True)
 class SkillSummary:
     name: str
     description: str
+    disable_model_invocation: bool = False
 
 
 @dataclass(frozen=True)
@@ -36,6 +138,14 @@ class Skill:
     description: str
     content: str
     path: Path
+    disable_model_invocation: bool = False
+    license: str = ""
+    compatibility: str = ""
+    allowed_tools: str = ""
+
+
+def _frontmatter_bool(value: str | None) -> bool:
+    return (value or "").strip().lower() in {"1", "true", "yes", "on"}
 
 
 def skills_dir() -> Path:
@@ -51,7 +161,14 @@ def project_skills_dir(workspace: Path) -> Path:
 def _skill_roots(workspace: Path | None = None) -> list[Path]:
     roots: list[Path] = []
     if workspace is not None:
-        roots.append(project_skills_dir(workspace))
+        project = workspace.expanduser().resolve()
+        roots.extend(
+            [
+                project_skills_dir(project),
+                project / ".agents" / "skills",
+                project / ".claude" / "skills",
+            ]
+        )
     roots.extend(plugin_skill_roots())
     roots.append(skills_dir())
     return roots
@@ -66,10 +183,9 @@ def validate_name(name: str) -> str:
 
 def skill_path(name: str, workspace: Path | None = None) -> Path:
     clean = validate_name(name)
-    if workspace is not None:
-        for root in _skill_roots(workspace):
-            path = root / clean / "SKILL.md"
-            if path.is_file():
+    for root in _skill_roots(workspace):
+        for path in _skill_files(root):
+            if path.parent.name == clean:
                 return path
     return skills_dir() / clean / "SKILL.md"
 
@@ -142,7 +258,11 @@ def _summary(path: Path, text: str) -> SkillSummary | None:
     description = metadata.get("description", "").strip()
     if not description:
         description = next((line.strip() for line in body.splitlines() if line.strip()), "")
-    return SkillSummary(name=name, description=description[:MAX_DESCRIPTION])
+    return SkillSummary(
+        name=name,
+        description=description[:MAX_DESCRIPTION],
+        disable_model_invocation=_frontmatter_bool(metadata.get("disable-model-invocation")),
+    )
 
 
 def list_skills(
@@ -152,12 +272,7 @@ def list_skills(
     seen: set[str] = set()
     archived = set() if include_archived else archived_names()
     for root in _skill_roots(workspace):
-        if not root.is_dir():
-            continue
-        for directory in sorted(root.iterdir(), key=lambda item: item.name.lower()):
-            path = directory / "SKILL.md"
-            if not directory.is_dir() or not path.is_file():
-                continue
+        for path in _skill_files(root):
             try:
                 summary = _summary(path, path.read_text(encoding="utf-8", errors="replace"))
             except OSError:
@@ -170,16 +285,23 @@ def list_skills(
 
 def read_skill(name: str, workspace: Path | None = None) -> Skill:
     clean = validate_name(name)
-    for root in _skill_roots(workspace):
-        path = root / clean / "SKILL.md"
-        if not path.is_file():
-            continue
+    path = skill_path(clean, workspace)
+    if path.is_file():
         text = path.read_text(encoding="utf-8", errors="replace")
         metadata, body = _parse_frontmatter(text)
         description = metadata.get("description", "").strip()
         if not description:
             description = next((line.strip() for line in body.splitlines() if line.strip()), "")
-        return Skill(name=clean, description=description, content=body, path=path)
+        return Skill(
+            name=clean,
+            description=description,
+            content=body,
+            path=path,
+            disable_model_invocation=_frontmatter_bool(metadata.get("disable-model-invocation")),
+            license=metadata.get("license", "").strip(),
+            compatibility=metadata.get("compatibility", "").strip(),
+            allowed_tools=metadata.get("allowed-tools", "").strip(),
+        )
     raise FileNotFoundError(f"Skill not found: {name}")
 
 
@@ -383,7 +505,7 @@ MAX_INDEX_DESCRIPTION = 120
 
 
 def skill_index_text(workspace: Path | None = None) -> str:
-    skills = list_skills(workspace)
+    skills = [skill for skill in list_skills(workspace) if not skill.disable_model_invocation]
     if not skills:
         return ""
     lines = [

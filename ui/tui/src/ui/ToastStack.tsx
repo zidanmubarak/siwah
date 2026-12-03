@@ -36,37 +36,29 @@ export function ToastStack(props: { bottom?: number } = {}) {
                   : toast.tone === "success"
                     ? theme.success
                     : theme.accent
-            const glyph =
-              toast.tone === "error"
-                ? "✗"
-                : toast.tone === "warning"
-                  ? "!"
-                  : toast.tone === "success"
-                    ? "✓"
-                    : "·"
             return (
               <box
                 id={`toast-${toast.id}`}
-                border={["left", "bottom"]}
+                border={["left"]}
                 borderColor={color()}
-                backgroundColor={overlayBackground(theme, "panelAlt")}
-                paddingX={1}
-                flexDirection="column"
+                backgroundColor={overlayBackground(theme, "panel")}
+                paddingX={2}
+                flexDirection="row"
+                gap={1}
+                minHeight={1}
               >
-                <box flexDirection="row" gap={1} justifyContent="space-between">
-                  <text fg={color()}>{`${glyph} ${toast.tone.toUpperCase()}`}</text>
-                  <text
-                    fg={theme.muted}
-                    onMouseDown={(event) => {
-                      event.stopPropagation()
-                      store.toasts((current) => current.filter((item) => item.id !== toast.id))
-                    }}
-                  >
-                    {"×"}
-                  </text>
-                </box>
-                <text fg={theme.text} wrapMode="word">
+                <text fg={theme.text} wrapMode="word" flexGrow={1} minWidth={0}>
                   {toast.text}
+                </text>
+                <text
+                  fg={theme.dim}
+                  wrapMode="none"
+                  onMouseDown={(event) => {
+                    event.stopPropagation()
+                    store.toasts((current) => current.filter((item) => item.id !== toast.id))
+                  }}
+                >
+                  {"×"}
                 </text>
               </box>
             )

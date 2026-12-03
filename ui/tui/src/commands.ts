@@ -12,6 +12,7 @@ export const commands: Command[] = [
     name: "/sessions",
     description: "Browse current-project sessions (Tab: all)",
   },
+  { name: "/tree", description: "Browse sessions grouped by project" },
   { name: "/new", description: "Start a new session" },
   { name: "/turns", description: "Jump to the start of a previous chat" },
   { name: "/find", description: "Find text, files, or tool output in this session" },
@@ -147,6 +148,7 @@ Prompt
 
 Prompt prefixes
   /              command palette
+  /skill:NAME    load a skill's instructions and optional request
   @              fuzzy file/directory completion
   !              run a shell command directly
   #              append a quick memory note
@@ -166,7 +168,11 @@ Panels
 
 Evolution
   /pause /resume  stop or resume automatic evolution
-  /rollback [tag] restore the harness to a previous tag`
+  /rollback [tag] restore the harness to a previous tag
+
+Layout
+  tui.json layout         next (default) or classic
+  SIWAH_TUI_LAYOUT=classic  use the classic layout for one launch`
 
 export type KeyAction =
   | "palette"
@@ -207,5 +213,83 @@ export function bindingMatches(
     Boolean(key.ctrl) === ctrl &&
     Boolean(key.shift) === shift &&
     Boolean(key.meta) === alt
+  )
+}
+
+function splitArguments(text: string): string[] {
+  const values: string[] = []
+  let current = ""
+  let quote: '"' | "'" | null = null
+  let escaped = false
+  for (const character of text) {
+    if (escaped) {
+      current += character
+      escaped = false
+      continue
+    }
+    if (character === "\\" && quote !== "'") {
+      escaped = true
+      continue
+    }
+    if (quote) {
+      if (character === quote) quote = null
+      else current += character
+      continue
+    }
+    if (character === '"' || character === "'") {
+      quote = character
+      continue
+    }
+    if (/\s/.test(character)) {
+      if (current) values.push(current)
+      current = ""
+      continue
+    }
+    current += character
+  }
+  if (current) values.push(current)
+  return values
+}
+
+const argumentToken =
+  /\$\{@(?::-([^}]*)|:(\d+)(?::(\d+))?)\}|\$\{(\d+)(?::-([^}]*))?\}|\$(ARGUMENTS|@)|\$([1-9])/g
+
+/** Expand command arguments with the same rules as the Python command loader. */
+export function renderCommandBody(body: string, argumentsText: string): string {
+  const args = splitArguments(argumentsText)
+  if (!argumentToken.test(body)) {
+    return argumentsText ? `${body.trimEnd()}\n\n${argumentsText}` : body
+  }
+  argumentToken.lastIndex = 0
+  return body.replace(
+    argumentToken,
+    (
+      match,
+      allDefault?: string,
+      start?: string,
+      length?: string,
+      index?: string,
+      indexDefault?: string,
+      keyword?: string,
+      single?: string,
+    ) => {
+      if (allDefault !== undefined) return args.length > 0 ? args.join(" ") : allDefault
+      if (start !== undefined) {
+        const first = Math.max(1, Number(start))
+        let selected = args.slice(first - 1)
+        if (length !== undefined) selected = selected.slice(0, Math.max(0, Number(length)))
+        return selected.join(" ")
+      }
+      if (index !== undefined) {
+        const position = Number(index)
+        return position <= args.length ? (args[position - 1] ?? "") : (indexDefault ?? "")
+      }
+      if (keyword !== undefined) return args.join(" ")
+      if (single !== undefined) {
+        const position = Number(single)
+        return position <= args.length ? (args[position - 1] ?? "") : ""
+      }
+      return match
+    },
   )
 }

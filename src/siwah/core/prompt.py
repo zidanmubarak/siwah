@@ -17,5 +17,12 @@ def system_prompt(
     *,
     mode: str = "build",
     edit_format: str | None = None,
+    trust_project_prompt: bool = False,
 ) -> str:
-    return build_system_prompt(workspace, model_ref, mode=mode, edit_format=edit_format)
+    return build_system_prompt(
+        workspace,
+        model_ref,
+        mode=mode,
+        edit_format=edit_format,
+        trust_project_prompt=trust_project_prompt,
+    )

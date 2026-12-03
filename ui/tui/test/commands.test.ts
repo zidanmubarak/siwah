@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 
-import { filterCommands, fuzzyMatch } from "../src/commands"
+import { filterCommands, fuzzyMatch, renderCommandBody } from "../src/commands"
 import { maskedSecret, pickChatModel, windowStart } from "../src/util"
 
 test("slash filtering keeps matching commands while typing", () => {
@@ -11,6 +11,7 @@ test("slash filtering keeps matching commands while typing", () => {
   expect(filterCommands("/theme").map((command) => command.name)).toContain("/theme")
   for (const name of [
     "/effort",
+    "/tree",
     "/permissions",
     "/reasoning",
     "/pause",
@@ -56,4 +57,17 @@ test("auto-selection skips non-chat models", () => {
     ]),
   ).toBe("mock/chat-tools")
   expect(pickChatModel("mock", [])).toBeNull()
+})
+
+test("custom command arguments support positionals, defaults, and slices", () => {
+  const body =
+    "first=$1 second=$" + "{2:-fallback} all=$@ slice=${@:2:2} default=${@:-none} raw=$ARGUMENTS"
+  const rendered = renderCommandBody(body, '"one two" three four five')
+  expect(rendered).toContain("first=one two")
+  expect(rendered).toContain("second=three")
+  expect(rendered).toContain("all=one two three four five")
+  expect(rendered).toContain("slice=three four")
+  expect(rendered).toContain("default=one two three four five")
+  expect(rendered).toContain("raw=one two three four five")
+  expect(renderCommandBody("plain body", "extra")).toBe("plain body\n\nextra")
 })

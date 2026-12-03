@@ -95,7 +95,8 @@ source checkout's `evals/` tree.
 ### Harness and private memory
 
 `~/.siwah/harness/` is the editable, git-versioned behavior layer: prompts,
-tool guidance, skills, subagents, commands, hooks, profiles, and config. Private
+append instructions, tool guidance, skills, subagents, commands, hooks, themes,
+profiles, and config. Private
 user memory and learned lessons stay outside it under `~/.siwah/memory/`
 (`user.md`, `quick.md`, `lessons.md`); project memory stays in
 `<repo>/.siwah/project.md` and `<repo>/.siwah/lessons.md`. Harness rollback never
@@ -111,7 +112,10 @@ siwah
 ```
 
 The launcher starts the supervisor and daemon if they are not running, waits for
-a healthy endpoint, then opens the TUI. On first use siwah creates:
+a healthy endpoint, then opens the TUI. The document layout is the default; set
+`SIWAH_TUI_LAYOUT=classic` for one launch or `"layout": "classic"` in
+`~/.siwah/harness/tui.json` to use the previous shell. On first use siwah
+creates:
 
 - `~/.siwah/harness/config.toml` with provider templates;
 - `~/.siwah/harness/` as a git-backed editable harness;
@@ -215,8 +219,11 @@ Exit codes are documented in the [CLI reference](CLI.md). In short: `0` success,
 
 ## Set up a project
 
-siwah reads `AGENTS.md` from the workspace and every parent directory. To create
-or refresh project instructions and project memory, run:
+siwah reads one instruction file per directory from the workspace and every
+parent directory, in this order: `AGENTS.override.md`, `AGENTS.md`,
+`CLAUDE.md`. It also reads `~/.siwah/harness/AGENTS.md` and
+`<repo>/.siwah/AGENTS.md`. To create or refresh project instructions and project
+memory, run:
 
 ```text
 /init
@@ -229,9 +236,13 @@ same name:
 ```text
 my-project/
 ├─ .siwah/
+│  ├─ AGENTS.md
+│  ├─ RULES.md
+│  ├─ APPEND_SYSTEM.md
 │  ├─ skills/<name>/SKILL.md
 │  ├─ subagents/<name>.md
 │  ├─ commands/<name>.md
+│  ├─ themes/<name>.json
 │  ├─ project.md
 │  └─ plan.md
 ├─ AGENTS.md
@@ -248,7 +259,7 @@ harness under `~/.siwah/harness/` for reusable defaults.
 | `~/.siwah/harness/config.toml` | Providers, roles, permissions, budgets, and runtime settings |
 | `~/.siwah/src/` | Editable checkout from the bootstrap installer; absent for `uv tool install` |
 | `~/.siwah/auth.json` | Provider credentials (mode 600) |
-| `~/.siwah/harness/` | Editable prompts, guidance, skills, commands, subagents, profiles, hooks |
+| `~/.siwah/harness/` | Editable prompts, instructions, guidance, skills, commands, subagents, profiles, hooks, themes |
 | `~/.siwah/state.db` | Sessions, messages, tool calls, and traces |
 | `~/.siwah/checkpoints/<session-id>/` | Shadow-git snapshots |
 | `~/.siwah/tool_outputs/<session>/` | Offloaded large tool output |

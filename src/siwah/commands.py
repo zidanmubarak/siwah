@@ -4,11 +4,61 @@ from __future__ import annotations
 
 import contextlib
 import json
+import re
+import shlex
 from dataclasses import dataclass
 from pathlib import Path
 
 from .paths import harness_dir
 from .plugins import plugin_command_roots
+
+_ARGUMENT = re.compile(
+    r"\$\{@(?::-([^}]*)|:(\d+)(?::(\d+))?)\}"
+    r"|\$\{(\d+)(?::-([^}]*))?\}"
+    r"|\$(ARGUMENTS|@)"
+    r"|\$([1-9])"
+)
+
+
+def _split_arguments(text: str) -> list[str]:
+    try:
+        return shlex.split(text, posix=True)
+    except ValueError:
+        return text.split()
+
+
+def _expand_arguments(body: str, arguments: str) -> str:
+    args = _split_arguments(arguments)
+
+    def replace(match: re.Match[str]) -> str:
+        all_default = match.group(1)
+        start = match.group(2)
+        length = match.group(3)
+        index = match.group(4)
+        index_default = match.group(5)
+        keyword = match.group(6)
+        single = match.group(7)
+        if all_default is not None:
+            return " ".join(args) if args else all_default
+        if start is not None:
+            first = max(1, int(start))
+            selected = args[first - 1 :]
+            if length is not None:
+                selected = selected[: max(0, int(length))]
+            return " ".join(selected)
+        if index is not None:
+            position = int(index)
+            if position <= len(args):
+                return args[position - 1]
+            return index_default or ""
+        if keyword is not None:
+            return " ".join(args)
+        if single is not None:
+            position = int(single)
+            return args[position - 1] if position <= len(args) else ""
+        return match.group(0)
+
+    return _ARGUMENT.sub(replace, body)
 
 
 @dataclass(frozen=True)
@@ -17,10 +67,11 @@ class CommandSpec:
     description: str
     body: str
     path: Path
+    argument_hint: str = ""
 
     def render(self, arguments: str) -> str:
-        if "$ARGUMENTS" in self.body:
-            return self.body.replace("$ARGUMENTS", arguments)
+        if _ARGUMENT.search(self.body):
+            return _expand_arguments(self.body, arguments)
         if arguments:
             return self.body.rstrip() + "\n\n" + arguments
         return self.body
@@ -78,7 +129,13 @@ def list_commands(root: Path | str | None = None) -> list[CommandSpec]:
         if not description:
             description = next((line.strip() for line in body.splitlines() if line.strip()), name)
         commands.append(
-            CommandSpec(name=name, description=description[:500], body=body.strip(), path=path)
+            CommandSpec(
+                name=name,
+                description=description[:500],
+                body=body.strip(),
+                path=path,
+                argument_hint=metadata.get("argument-hint", "").strip(),
+            )
         )
     return commands
 

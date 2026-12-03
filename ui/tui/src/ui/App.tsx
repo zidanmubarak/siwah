@@ -2,7 +2,7 @@ import { type BoxRenderable, MacOSScrollAccel, type ScrollBoxRenderable } from "
 import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/solid"
 import { createEffect, createMemo, createSignal, Index, onCleanup, onMount, Show } from "solid-js"
 import { bindingMatches, filterCommands, filterFiles } from "../commands"
-import { loadTuiConfig } from "../config"
+import { loadTuiConfig, type TuiLayout } from "../config"
 import { initPrompt, learnPrompt, reviewPrompt } from "../prompts"
 import type { PromptImage, TuiStore } from "../state"
 import type { Theme } from "../theme"
@@ -10,6 +10,7 @@ import { copyText, isQuickNote } from "../util"
 import { ActivityBar } from "./ActivityBar"
 import {
   DimensionsContext,
+  LayoutContext,
   StoreContext,
   setActiveStore,
   setActiveTheme,
@@ -21,6 +22,7 @@ import {
 import { DialogHost } from "./Dialogs"
 import { InlineHost } from "./InlineHost"
 import { MessageView } from "./MessageView"
+import { NextFooter } from "./NextFooter"
 import { PermissionDialog } from "./PermissionDialog"
 import type { PromptHandle } from "./PromptBox"
 import { PromptBox } from "./PromptBox"
@@ -38,7 +40,7 @@ class TranscriptScrollAcceleration extends MacOSScrollAccel {
   }
 }
 
-export function App(props: { store: TuiStore; initialize?: boolean }) {
+export function App(props: { store: TuiStore; initialize?: boolean; layout?: TuiLayout }) {
   const renderer = useRenderer()
   const dimensions = useTerminalDimensions()
   renderer.setMaxListeners(100)
@@ -56,19 +58,22 @@ export function App(props: { store: TuiStore; initialize?: boolean }) {
     <StoreContext.Provider value={props.store}>
       <ThemeContext.Provider value={theme}>
         <DimensionsContext.Provider value={dimensions}>
-          <Shell />
+          <LayoutContext.Provider value={props.layout ?? "classic"}>
+            <Shell layout={props.layout ?? "classic"} />
+          </LayoutContext.Provider>
         </DimensionsContext.Provider>
       </ThemeContext.Provider>
     </StoreContext.Provider>
   )
 }
 
-function Shell() {
+function Shell(props: { layout: TuiLayout }) {
   const store = useStore()
   const renderer = useRenderer()
   const theme = useTheme()
   const keybinds = loadTuiConfig().keybinds
   const dimensions = useDimensions()
+  const next = () => props.layout === "next"
   const promptText = () => store.promptText()
   const [inlineSelected, setInlineSelected] = createSignal(0)
   const [promptFocused, setPromptFocused] = createSignal(false)
@@ -262,6 +267,10 @@ function Shell() {
         await store.reloadSessions()
         store.openDialog({ type: "sessions" })
         return
+      case "/tree":
+        await store.reloadSessions()
+        store.openDialog({ type: "tree" })
+        return
       case "/new":
         await store.createSession()
         store.notify("New session", "success")
@@ -294,7 +303,7 @@ function Shell() {
         toggleToolDetails()
         return
       case "/todos":
-        if (dimensions().width < 100) store.openDialog({ type: "todos" })
+        if (next() || dimensions().width < 100) store.openDialog({ type: "todos" })
         else store.toggleTodos()
         return
       case "/quit":
@@ -438,6 +447,10 @@ function Shell() {
         })
       }
       default:
+        if (name.toLowerCase().startsWith("/skill:")) {
+          const skillName = name.slice("/skill:".length)
+          return store.runSkillCommand(skillName, raw.trim().slice(name.length).trim())
+        }
         return store.runCustomCommand(name, raw.trim().slice(name.length).trim())
     }
   }
@@ -609,10 +622,44 @@ function Shell() {
 
   const messages = () => store.messages()
   const showTodoPanel = () =>
-    dimensions().width >= 100 && store.todos().length > 0 && !store.todosHidden()
+    !next() && dimensions().width >= 100 && store.todos().length > 0 && !store.todosHidden()
   const small = () => dimensions().width < 60
   const [footerHeight, setFooterHeight] = createSignal(8)
   let footer: BoxRenderable | undefined
+  const composer = (minimal: boolean) => (
+    <PromptBox
+      embedded
+      minimal={minimal}
+      mode={store.currentMode()}
+      stats={`${store.contextSummary()} · ${store.usageSummary()}`}
+      statsColor={store.contextTone()}
+      onHeightChange={(height) => store.promptHeight(height)}
+      onFocusChange={setPromptFocused}
+      placeholder={
+        store.runtimeError()
+          ? "Daemon unavailable — start `siwah serve`"
+          : "Ask siwah to change something…"
+      }
+      onChange={(value) => {
+        store.promptText(value)
+        setInlineSelected(0)
+      }}
+      onSubmit={submit}
+      onReady={(handle) => {
+        promptHandle = handle
+        handle.focus()
+      }}
+    />
+  )
+  const activity = () => (
+    <ActivityBar
+      away={messages().length > 0 && awayFromLatest()}
+      jumpKey={keybinds.jumpLatest}
+      cancelKey={keybinds.cancel}
+      exitKey={keybinds.exit}
+      onJump={scrollToLatest}
+    />
+  )
   const activityVisible = () =>
     store.running() ||
     store.queuedPrompts().length > 0 ||
@@ -627,7 +674,7 @@ function Shell() {
           Terminal narrower than 60 columns; some controls are clipped.
         </text>
       </Show>
-      <TopBar />
+      {next() ? null : <TopBar />}
       <box flexDirection="row" flexGrow={1} minHeight={0} width="100%">
         <box
           flexDirection="column"
@@ -657,7 +704,12 @@ function Shell() {
               scrollbarOptions={{ visible: false }}
               verticalScrollbarOptions={{ visible: false }}
             >
-              <Index each={messages()}>{(message) => <MessageView message={message()} />}</Index>
+              <Index each={messages()}>
+                {(message) => <MessageView message={message()} document={next()} />}
+              </Index>
+              {next() && store.permission() ? (
+                <PermissionDialog cancelKey={keybinds.cancel} />
+              ) : null}
               <RunNotice />
             </scrollbox>
           </Show>
@@ -677,7 +729,7 @@ function Shell() {
         />
       </Show>
 
-      <PermissionDialog cancelKey={keybinds.cancel} />
+      {next() ? null : <PermissionDialog cancelKey={keybinds.cancel} />}
       <QuestionPanel cancelKey={keybinds.cancel} />
       <box
         id="composer-dock"
@@ -691,53 +743,49 @@ function Shell() {
         width="100%"
         flexShrink={0}
       >
-        <box width="100%" flexShrink={0} paddingX={2}>
-          <box
-            id="composer-panel"
-            flexDirection="column"
-            width="100%"
-            flexShrink={0}
-            border
-            borderStyle="rounded"
-            borderColor={promptFocused() ? theme.borderFocus : theme.border}
-            backgroundColor={theme.panel}
-          >
-            <PromptBox
-              embedded
-              mode={store.currentMode()}
-              stats={`${store.contextSummary()} · ${store.usageSummary()}`}
-              statsColor={store.contextTone()}
-              onHeightChange={(height) => store.promptHeight(height)}
-              onFocusChange={setPromptFocused}
-              placeholder={
-                store.runtimeError()
-                  ? "Daemon unavailable — start `siwah serve`"
-                  : "Ask siwah to change something…"
-              }
-              onChange={(value) => {
-                store.promptText(value)
-                setInlineSelected(0)
-              }}
-              onSubmit={submit}
-              onReady={(handle) => {
-                promptHandle = handle
-                handle.focus()
-              }}
-            />
-            <StatusBar embedded />
-          </box>
-        </box>
-        <box id="activity-slot" width="100%" height={1} flexShrink={0}>
-          <Show when={activityVisible()}>
-            <ActivityBar
-              away={messages().length > 0 && awayFromLatest()}
-              jumpKey={keybinds.jumpLatest}
-              cancelKey={keybinds.cancel}
-              exitKey={keybinds.exit}
-              onJump={scrollToLatest}
-            />
-          </Show>
-        </box>
+        {next() ? (
+          <>
+            {activityVisible() && !store.permission() ? activity() : null}
+            <box width="100%" flexShrink={0} paddingX={2}>
+              <box
+                id="composer-panel"
+                flexDirection="column"
+                width="100%"
+                flexShrink={0}
+                border={["top"]}
+                borderColor={promptFocused() ? theme.borderFocus : theme.border}
+                backgroundColor={theme.panel}
+                paddingX={3}
+                paddingTop={1}
+                paddingBottom={1}
+              >
+                {composer(true)}
+              </box>
+            </box>
+            <NextFooter />
+          </>
+        ) : (
+          <>
+            <box width="100%" flexShrink={0} paddingX={2}>
+              <box
+                id="composer-panel"
+                flexDirection="column"
+                width="100%"
+                flexShrink={0}
+                border
+                borderStyle="rounded"
+                borderColor={promptFocused() ? theme.borderFocus : theme.border}
+                backgroundColor={theme.panel}
+              >
+                {composer(false)}
+                <StatusBar embedded />
+              </box>
+            </box>
+            <box id="activity-slot" width="100%" height={1} flexShrink={0}>
+              {activityVisible() ? activity() : null}
+            </box>
+          </>
+        )}
       </box>
       <DialogHost
         onCommand={(name) => void executeCommand(name)}

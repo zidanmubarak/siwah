@@ -30,6 +30,7 @@ _DIRECTORIES = (
     "commands",
     "hooks",
     "profiles",
+    "themes",
 )
 
 

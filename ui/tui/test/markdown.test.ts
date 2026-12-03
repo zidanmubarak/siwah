@@ -95,3 +95,11 @@ test("inline markdown keeps surrounding text", () => {
   ])
   expect(parseInline("plain text")).toEqual([{ text: "plain text", kind: "text" }])
 })
+
+test("mermaid fences become a mermaid block", () => {
+  const blocks = markdownBlocks(classifyMarkdown("```mermaid\nflowchart LR\nA --> B\n```\n"))
+  expect(blocks[0]).toEqual({
+    kind: "mermaid",
+    lines: ["flowchart LR", "A --> B"],
+  })
+})

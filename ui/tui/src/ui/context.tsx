@@ -1,12 +1,14 @@
 import { useTerminalDimensions } from "@opentui/solid"
 import { createContext, useContext } from "solid-js"
 
+import type { TuiLayout } from "../config"
 import type { TuiStore } from "../state"
 import type { Theme } from "../theme"
 
 export const StoreContext = createContext<TuiStore>()
 export const ThemeContext = createContext<Theme>()
 export const DimensionsContext = createContext<ReturnType<typeof useTerminalDimensions>>()
+export const LayoutContext = createContext<TuiLayout>()
 
 /** Share App's resize subscription; isolated components can own their own. */
 export function useDimensions(): ReturnType<typeof useTerminalDimensions> {
@@ -26,6 +28,10 @@ export function setActiveStore(store: TuiStore): void {
 
 export function setActiveTheme(theme: Theme): void {
   fallbackTheme = theme
+}
+
+export function useLayout(): TuiLayout {
+  return useContext(LayoutContext) ?? "classic"
 }
 
 export function useStore(): TuiStore {

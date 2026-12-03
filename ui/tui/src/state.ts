@@ -5,7 +5,6 @@
  */
 
 import { createSignal } from "solid-js"
-
 import {
   ApiError,
   type AuthStatus,
@@ -22,7 +21,6 @@ import {
   type PermissionChoice,
   type PlanView,
   type QuestionRequest,
-  RuntimeMissingError,
   resolveRuntime,
   type Session,
   SiwahApi,
@@ -32,6 +30,7 @@ import {
   type UpdateStatus,
   type Usage,
 } from "./api/client"
+import { renderCommandBody } from "./commands"
 import { saveTheme } from "./config"
 import { resolveTheme, type Theme, type ThemeName } from "./theme"
 import {
@@ -44,7 +43,7 @@ import {
   savePromptHistory,
 } from "./util"
 
-export type ChildProgress = {
+type ChildProgress = {
   id: string
   seq: number
   name: string
@@ -52,7 +51,7 @@ export type ChildProgress = {
   activity: string
 }
 
-export type BackgroundJobProgress = {
+type BackgroundJobProgress = {
   id: string
   seq: number
   status: "running" | "completed" | "failed" | "killed"
@@ -129,6 +128,7 @@ export type DialogState =
   | { type: "update" }
   | { type: "models" }
   | { type: "sessions" }
+  | { type: "tree" }
   | { type: "help" }
   | { type: "cost" }
   | { type: "timing" }
@@ -1030,12 +1030,7 @@ export class TuiStore {
       this.notify(`Unknown command: /${target}`, "warning")
       return false
     }
-    const body = command.body.includes("$ARGUMENTS")
-      ? command.body.split("$ARGUMENTS").join(argumentsText)
-      : argumentsText
-        ? `${command.body}\n\n${argumentsText}`
-        : command.body
-    return this.sendPrompt(body)
+    return this.sendPrompt(renderCommandBody(command.body, argumentsText))
   }
 
   async reloadCheckpoints(): Promise<void> {
@@ -1967,7 +1962,7 @@ export class TuiStore {
   }
 
   setTheme(name: ThemeName): void {
-    this.theme(resolveTheme(name))
+    this.theme(resolveTheme(name, undefined, this.workspacePath()))
     try {
       saveTheme(name)
     } catch {
@@ -2076,6 +2071,17 @@ export class TuiStore {
       this.notify(errorSuggestion(error), "error")
       return null
     }
+  }
+
+  async runSkillCommand(name: string, argumentsText: string): Promise<boolean> {
+    const skill = await this.skill(name)
+    if (!skill) {
+      this.notify(`Unknown skill: ${name}`, "warning")
+      return false
+    }
+    const request = argumentsText.trim()
+    const body = `# ${skill.name}\n${skill.description}\n\n${skill.content}`
+    return this.sendPrompt(request ? `${body}\n\nRequest: ${request}` : body)
   }
 
   async memory(): Promise<MemoryView | null> {
@@ -2876,5 +2882,3 @@ function todosFromSession(session: Session): TodoItem[] {
     }
   })
 }
-
-export { RuntimeMissingError }

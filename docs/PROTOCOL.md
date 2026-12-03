@@ -1,6 +1,6 @@
 # Daemon protocol
 
-Status: **stable for siwah 1.3.4**. Protocol version: `0.1`.
+Status: **stable for siwah 1.4.0**. Protocol version: `0.1`.
 
 The protocol version is independent of the application version. Within protocol
 `0.1`, changes are additive: new optional fields and endpoints may appear, but
@@ -33,7 +33,7 @@ described here is an implementation detail.
 ```json
 {
   "name": "siwah",
-  "version": "1.3.4",
+  "version": "1.4.0",
   "protocol": "0.1",
   "daemon_started_at": "2026-11-19T00:00:00Z",
   "default_effort": null,
@@ -316,6 +316,12 @@ headers are never included in error details.
   active task was asked to cancel. The SSE `run.end` with
   `reason = "aborted"` confirms the stop after active tool or stream cleanup.
   Session-end hooks may still finish under the daemon's workspace guard.
+- Cancelling a pending approval emits `permission.resolved` with a `deny`
+  decision and a cancellation reason before `run.end`.
+- If cancellation lands after an assistant message with tool calls is stored,
+  the loop persists one `cancelled` tool result for every call that did not
+  finish. A `cancelled` result means the workspace may already contain a
+  partial change; the next turn must re-check it before retrying.
 - Closing an SSE connection does not abort the run. The run continues and the
   client can resume from the last event ID.
 - Daemon shutdown aborts active runs, persists their state, and emits an audit

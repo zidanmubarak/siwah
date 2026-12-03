@@ -547,15 +547,15 @@ test("toast cards remain bounded above the composer and can be dismissed with th
   try {
     await setup.renderOnce()
     const rows = setup.captureCharFrame().split("\n")
-    expect(rows.join("\n")).toContain("SUCCESS")
     expect(rows.join("\n")).toContain("A useful notification")
+    expect(rows.join("\n")).not.toContain("SUCCESS")
     const panel = setup.renderer.root.findDescendantById("composer-panel")
     if (!panel) throw new Error("Composer panel is missing")
     expect(rows.slice(panel.y, panel.y + panel.height).join("\n")).toContain("Ask siwah")
     const toast = setup.renderer.root.findDescendantById(`toast-${store.toasts()[0]?.id}`)
     expect(toast).toBeDefined()
     if (toast) expect(toast.y + toast.height).toBeLessThanOrEqual(panel.y)
-    const row = rows.findIndex((line) => line.includes("SUCCESS"))
+    const row = rows.findIndex((line) => line.includes("A useful notification"))
     const column = rows[row]?.lastIndexOf("×") ?? -1
     expect(column).toBeGreaterThan(0)
     await setup.mockMouse.click(column, row)

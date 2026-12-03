@@ -20,7 +20,7 @@ import {
 } from "../api/client"
 import { commands, fuzzyMatch, helpText } from "../commands"
 import type { DialogState, Effort, UiMessage } from "../state"
-import { overlayBackground, resolveTheme, type ThemeName, themeNames } from "../theme"
+import { availableThemesFor, overlayBackground, resolveTheme, type ThemeName } from "../theme"
 import {
   clipCells,
   ellipsis,
@@ -483,6 +483,8 @@ export function DialogHost(
         return <ModelDialog onClose={close} />
       case "sessions":
         return <SessionDialog onClose={close} />
+      case "tree":
+        return <SessionTreeDialog onClose={close} />
       case "help":
         return (
           <>
@@ -791,8 +793,9 @@ function RestartDialog(props: { version?: string; onClose: () => void }) {
 
 function ThemeDialog(props: { onClose: () => void }) {
   const store = useStore()
+  const names = () => availableThemesFor(store.workspacePath())
   const items = () =>
-    themeNames.map((name) => ({
+    names().map((name) => ({
       label: name,
       detail: name === store.theme().name ? "current theme" : "select",
       value: name,
@@ -801,8 +804,8 @@ function ThemeDialog(props: { onClose: () => void }) {
     <ListDialog
       title="theme"
       items={items()}
-      initial={Math.max(0, themeNames.indexOf(store.theme().name))}
-      preview={(value) => <ThemePreview name={value} />}
+      initial={Math.max(0, names().indexOf(store.theme().name))}
+      preview={(value) => <ThemePreview name={value} workspace={store.workspacePath()} />}
       onSelect={(value) => {
         store.setTheme(value as ThemeName)
         store.notify(`Theme: ${value}`, "info")
@@ -813,8 +816,8 @@ function ThemeDialog(props: { onClose: () => void }) {
   )
 }
 
-function ThemePreview(props: { name: string }) {
-  const theme = createMemo(() => resolveTheme(props.name))
+function ThemePreview(props: { name: string; workspace: string }) {
+  const theme = createMemo(() => resolveTheme(props.name, undefined, props.workspace))
   return (
     <box backgroundColor={overlayBackground(theme(), "background")} paddingX={1}>
       <text fg={theme().text} wrapMode="none">
@@ -963,6 +966,65 @@ function SessionDialog(props: { onClose: () => void }) {
       items={items()}
       hint="Tab all/current"
       onSelect={(value) => {
+        props.onClose()
+        if (value === "__new__") void store.createSession()
+        else void store.openSession(value)
+      }}
+      onClose={props.onClose}
+    />
+  )
+}
+
+function SessionTreeDialog(props: { onClose: () => void }) {
+  const store = useStore()
+  const [showAll, setShowAll] = createSignal(false)
+  const groups = createMemo(() => {
+    const source = showAll() ? store.sessions() : store.projectSessions()
+    const grouped = new Map<string, Session[]>()
+    for (const session of source) {
+      const key = projectName(session.cwd)
+      grouped.set(key, [...(grouped.get(key) ?? []), session])
+    }
+    return [...grouped.entries()].sort(([left], [right]) => left.localeCompare(right))
+  })
+  const items = () => {
+    const active = store.session()?.id
+    return [
+      { label: "+ new session", detail: "start in the current project", value: "__new__" },
+      ...groups().flatMap(([project, sessions]) => [
+        {
+          label: `▸ ${project}`,
+          detail: `${sessions.length} session${sessions.length === 1 ? "" : "s"}`,
+          value: `__project__:${project}`,
+        },
+        ...sessions.map((session) => ({
+          label: `  ${session.id === active ? "●" : "○"} ${session.title ?? session.id}`,
+          detail: [
+            store.sessionRunning(session) ? "Running" : "",
+            relativeTime(session.updated_at),
+            session.model,
+          ]
+            .filter(Boolean)
+            .join(" · "),
+          value: session.id,
+        })),
+      ]),
+    ]
+  }
+  useKeyboard((key) => {
+    if (key.name === "tab") {
+      key.stopPropagation()
+      setShowAll((value) => !value)
+    }
+  })
+  return (
+    <ListDialog
+      title="session tree"
+      searchable
+      items={items()}
+      hint="Tab all/current"
+      onSelect={(value) => {
+        if (value.startsWith("__project__:")) return
         props.onClose()
         if (value === "__new__") void store.createSession()
         else void store.openSession(value)
