@@ -234,7 +234,7 @@ def test_write_lock_leaves_no_temp_files(tmp_path: Path) -> None:
         skills_root,
         new_lock(locked_skill(name="demo", source=source(), files=compute_tree(skill))),
     )
-    assert [path.name for path in tmp_path.iterdir()] == ["skills", LOCK_FILENAME]
+    assert {path.name for path in tmp_path.iterdir()} == {"skills", LOCK_FILENAME}
 
 
 def test_write_lock_replaces_existing_file(tmp_path: Path) -> None:
