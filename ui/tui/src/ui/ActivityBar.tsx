@@ -8,7 +8,6 @@ export function ActivityBar(props: {
   away: boolean
   jumpKey: string
   cancelKey: string
-  exitKey: string
   onJump: () => void
 }) {
   const store = useStore()
@@ -27,7 +26,7 @@ export function ActivityBar(props: {
   const shortcut = () => {
     if (props.away) return `↓ latest · ${props.jumpKey}`
     if (store.cancelling()) return ""
-    if (store.question() && !store.permission()) return `${props.exitKey} cancel run`
+    if (store.question() && !store.permission()) return `${props.cancelKey} dismiss`
     return store.running() ? `${props.cancelKey} cancel` : ""
   }
   const activityWidth = () => {

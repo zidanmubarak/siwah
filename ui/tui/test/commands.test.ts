@@ -1,6 +1,12 @@
 import { expect, test } from "bun:test"
 
-import { filterCommands, fuzzyMatch, renderCommandBody } from "../src/commands"
+import {
+  defaultKeybinds,
+  filterCommands,
+  fuzzyMatch,
+  helpText,
+  renderCommandBody,
+} from "../src/commands"
 import { maskedSecret, pickChatModel, windowStart } from "../src/util"
 
 test("slash filtering keeps matching commands while typing", () => {
@@ -22,6 +28,14 @@ test("slash filtering keeps matching commands while typing", () => {
   ]) {
     expect(filterCommands("").map((command) => command.name)).toContain(name)
   }
+})
+
+test("ctrl+c is copy-only and quit is a command", () => {
+  expect(defaultKeybinds.copy).toBe("ctrl+c")
+  expect("exit" in defaultKeybinds).toBe(false)
+  expect(helpText).toContain("Ctrl+C         copy selection")
+  expect(helpText).toContain("/quit          exit siwah")
+  expect(helpText).not.toContain("twice to exit")
 })
 
 test("fuzzy matching ignores the leading slash", () => {

@@ -85,7 +85,6 @@ function Shell(props: { layout: TuiLayout }) {
   }
   let promptHandle: PromptHandle | undefined
   let lastEscape = 0
-  let lastCtrlC = 0
 
   const mention = createMemo(() => {
     const text = promptText()
@@ -462,14 +461,14 @@ function Shell(props: { layout: TuiLayout }) {
     // request from text intended for a dialog (for example an API key).
     if (store.dialog()) return
     // The question owns ordinary keys. Its configured cancel binding dismisses
-    // the question; the configured exit binding still aborts the run.
+    // the question; Ctrl+C still falls through to copy.
     if (store.question() && !store.permission()) {
       if (bindingMatches(key, keybinds.cancel)) {
         key.stopPropagation()
         void store.answerQuestion(null)
         return
       }
-      if (!bindingMatches(key, keybinds.exit)) return
+      if (!bindingMatches(key, keybinds.copy)) return
     }
     if (store.running() && bindingMatches(key, keybinds.cancel)) {
       key.stopPropagation()
@@ -480,7 +479,7 @@ function Shell(props: { layout: TuiLayout }) {
       void store.abort()
       return
     }
-    if (store.permission() && !bindingMatches(key, keybinds.exit)) return
+    if (store.permission() && !bindingMatches(key, keybinds.copy)) return
 
     if (!inlineKind() && promptText() === "" && (key.name === "up" || key.name === "down")) {
       const value = key.name === "up" ? store.historyPrevious() : store.historyNext()
@@ -511,47 +510,29 @@ function Shell(props: { layout: TuiLayout }) {
       toggleToolDetails()
       return
     }
-    if (bindingMatches(key, keybinds.exit)) {
+    if (bindingMatches(key, keybinds.copy)) {
       key.stopPropagation()
       const selected = promptHandle?.selection() ?? ""
       const transcript =
         selected.length > 0 ? "" : (renderer.getSelection()?.getSelectedText() ?? "")
       const text = selected.length > 0 ? selected : transcript
-      if (text.length > 0) {
-        let copied = false
-        try {
-          if (renderer.isOsc52Supported()) copied = renderer.copyToClipboardOSC52(text)
-        } catch {
-          copied = false
-        }
-        if (!copied) copied = copyText(text)
-        if (copied) {
-          store.notify(`Copied ${text.length} characters`, "success")
-          if (selected.length > 0) promptHandle?.clearSelection()
-          else renderer.clearSelection()
-        } else {
-          store.notify("Copy failed; select the text and try again", "warning")
-        }
+      if (text.length === 0) {
+        store.notify("Nothing selected; use /quit to exit siwah", "info")
         return
       }
-      if (store.running()) {
-        void store.abort()
-        const now = Date.now()
-        if (now - lastCtrlC < 1200) {
-          renderer.destroy()
-          process.exit(0)
-        }
-        lastCtrlC = now
-        store.notify("Cancelling. Press Ctrl+C again to exit.", "warning")
-        return
+      let copied = false
+      try {
+        if (renderer.isOsc52Supported()) copied = renderer.copyToClipboardOSC52(text)
+      } catch {
+        copied = false
       }
-      const now = Date.now()
-      if (now - lastCtrlC < 1200) {
-        renderer.destroy()
-        process.exit(0)
+      if (!copied) copied = copyText(text)
+      if (copied) {
+        store.notify(`Copied ${text.length} characters`, "success")
+        if (selected.length > 0) promptHandle?.clearSelection()
+        else renderer.clearSelection()
       } else {
-        lastCtrlC = now
-        store.notify("Press Ctrl+C twice to exit", "warning")
+        store.notify("Copy failed; select the text and try again", "warning")
       }
       return
     }
@@ -656,7 +637,6 @@ function Shell(props: { layout: TuiLayout }) {
       away={messages().length > 0 && awayFromLatest()}
       jumpKey={keybinds.jumpLatest}
       cancelKey={keybinds.cancel}
-      exitKey={keybinds.exit}
       onJump={scrollToLatest}
     />
   )

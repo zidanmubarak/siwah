@@ -48,9 +48,9 @@ the agent can ask before making changes. It may ask several questions in order,
 or allow multiple selections when that fits the decision. Use the arrows and
 Enter to pick a suggested answer; for multi-select, Space toggles choices and
 Enter submits them. Tab opens the custom answer field when available. Esc
-dismisses the question, and Ctrl+C cancels the run. Siwah resumes the current
-task with your answer. Open a new session for the latest default prompt and
-guidance.
+dismisses the question. Press Esc again from the prompt to cancel the active
+run, and use `/quit` to exit siwah. Siwah resumes the current task with your
+answer. Open a new session for the latest default prompt and guidance.
 
 ### Learn from a session
 

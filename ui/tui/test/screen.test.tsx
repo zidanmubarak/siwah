@@ -663,6 +663,28 @@ test("ctrl+c copies a transcript selection", async () => {
   }
 })
 
+test("ctrl+c never cancels a running task without a selection", async () => {
+  const store = readyStore()
+  store.running(true)
+  let aborts = 0
+  store.abort = async () => {
+    aborts += 1
+  }
+  const setup = await testRender(() => <App store={store} initialize={false} />, {
+    width: 100,
+    height: 30,
+  })
+  try {
+    await setup.renderOnce()
+    setup.mockInput.pressKey("c", { ctrl: true })
+    await Bun.sleep(20)
+    expect(aborts).toBe(0)
+    expect(store.toasts().some((toast) => toast.text.includes("/quit"))).toBe(true)
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
 test("prompt text can be typed and deleted", async () => {
   const store = readyStore()
   store.messages([])

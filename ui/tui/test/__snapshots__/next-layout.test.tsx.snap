@@ -162,7 +162,7 @@ exports[`next layout places permission in the transcript and styles the help mod
               Tab            build <-> plan mode                                                    
               Ctrl+P         command palette                                                        
               Ctrl+R         prompt history                                                         
-              Ctrl+C         copy selection; twice to exit                                          
+              Ctrl+C         copy selection (/quit exits siwah)                                     
               ?              help (empty prompt)                                                    
               /effort        choose reasoning effort for the current model                          
               /init          agent reads the repo and updates AGENTS.md                             

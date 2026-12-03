@@ -194,7 +194,7 @@ test("background results render as notices and raise a completion toast", async 
   }
 })
 
-test("the exit binding still cancels a run waiting for an answer", async () => {
+test("ctrl+c does not cancel a run waiting for an answer", async () => {
   const store = ready()
   store.running(true)
   let aborts = 0
@@ -210,7 +210,8 @@ test("the exit binding still cancels a run waiting for an answer", async () => {
     await ui.renderOnce()
     ui.mockInput.pressKey("c", { ctrl: true })
     await Bun.sleep(20)
-    expect(aborts).toBe(1)
+    expect(aborts).toBe(0)
+    expect(store.toasts().some((toast) => toast.text.includes("/quit"))).toBe(true)
   } finally {
     await ui.dispose()
   }

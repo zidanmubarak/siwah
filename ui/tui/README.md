@@ -59,9 +59,9 @@ Environment:
   prompt and Ctrl+R opens the full history;
   `/` fuzzy command palette; `@` workspace file completion;
   `!` direct shell; `#` quick memory note; Tab build/plan; Ctrl+P command palette;
-  Ctrl+R history; Esc cancel; Ctrl+C copies a transcript or prompt selection,
-  then twice exits when nothing is selected. Click anywhere in a tool card to
-  expand or collapse it.
+  Ctrl+R history; Esc cancels the run; Ctrl+C copies a transcript or prompt
+  selection and never exits. Use `/quit` to exit siwah. Click anywhere in a tool
+  card to expand or collapse it.
 - Inline permission panel above the prompt with command/diff preview and
   once/session/always/deny choices; it does not cover the transcript.
 - Two-column model and session lists with ellipsis and no mid-word wrapping.
@@ -115,7 +115,7 @@ and the startup theme:
     "help": "?",
     "mode": "tab",
     "cancel": "escape",
-    "exit": "ctrl+c"
+    "copy": "ctrl+c"
   }
 }
 ```

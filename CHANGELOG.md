@@ -3,6 +3,12 @@
 All notable public changes are recorded here. The format follows Keep a
 Changelog, and the project uses semantic versioning.
 
+## [Unreleased]
+
+### Changed
+
+- Ctrl+C now only copies the current selection; Escape is the only run-cancel shortcut, and `/quit` is the only way to exit the TUI.
+
 ## [1.4.2] — 2026-12-03
 
 ### Changed

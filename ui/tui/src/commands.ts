@@ -136,7 +136,7 @@ Prompt
   Tab            build <-> plan mode
   Ctrl+P         command palette
   Ctrl+R         prompt history
-  Ctrl+C         copy selection; twice to exit
+  Ctrl+C         copy selection (/quit exits siwah)
   ?              help (empty prompt)
   /effort        choose reasoning effort for the current model
   /init          agent reads the repo and updates AGENTS.md
@@ -145,6 +145,7 @@ Prompt
   /permissions   cycle ask -> auto-edit -> yolo (AUTO badge in yolo)
   /reasoning     show or hide model reasoning
   /update        check GitHub and install a newer version
+  /quit          exit siwah
 
 Prompt prefixes
   /              command palette
@@ -180,7 +181,7 @@ export type KeyAction =
   | "help"
   | "mode"
   | "cancel"
-  | "exit"
+  | "copy"
   | "jumpLatest"
   | "pageUp"
   | "pageDown"
@@ -195,7 +196,7 @@ export const defaultKeybinds: Record<KeyAction, string> = {
   help: "?",
   mode: "tab",
   cancel: "escape",
-  exit: "ctrl+c",
+  copy: "ctrl+c",
   jumpLatest: "ctrl+end",
 }
 
