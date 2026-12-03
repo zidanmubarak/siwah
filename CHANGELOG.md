@@ -3,6 +3,28 @@
 All notable public changes are recorded here. The format follows Keep a
 Changelog, and the project uses semantic versioning.
 
+## [1.4.0] — 2026-12-03
+
+### Added
+
+- Load `AGENTS.override.md`, `CLAUDE.md`, user-level harness instructions, and project `.siwah/AGENTS.md` alongside the existing `AGENTS.md` chain.
+- Support user and project `APPEND_SYSTEM.md`, user `SYSTEM.md`, and opt-in project `.siwah/SYSTEM.md` prompt overrides.
+- Expand custom command arguments with `$1`–`$9`, `$@`, defaults, and slices.
+- Discover project skills from `.agents/skills` and `.claude/skills`, and load skills explicitly with `/skill:NAME`.
+- Support `@path` imports in instruction files and sticky user/project `RULES.md`.
+- Discover nested `SKILL.md` files recursively, honor local ignore files, and parse Agent Skills `disable-model-invocation`, `license`, `compatibility`, and `allowed-tools` frontmatter.
+- Allow a model profile `system.md` to replace the prompt template for that model.
+- Support custom TUI theme JSON files from the harness and project directories, plus Obsidian Dark, Ivory Light, Classic Navy, and Terminal Native palettes.
+- Add the document TUI as the default layout with no top bar, no role labels, a minimal adaptive composer, a quiet status footer, document-style dialogs, and inline permission blocks. `classic` remains available as a fallback.
+- Render fenced Mermaid diagrams as Unicode terminal art.
+- Add a project-grouped `/tree` session view and document-style dialogs in the default layout.
+- Move permission requests into the transcript in the document layout.
+
+### Fixed
+
+- Persist a cancelled tool result when a run stops while a tool is waiting for approval or execution, so the next provider request does not receive an assistant `tool_calls` message without matching tool results.
+- Emit `permission.resolved` with a denial reason when a pending approval is cancelled.
+
 ## [1.3.4] — 2026-11-30
 
 ### Changed

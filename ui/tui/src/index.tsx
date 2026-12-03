@@ -3,7 +3,7 @@ import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import { render } from "@opentui/solid"
 
-import { loadTuiConfig } from "./config"
+import { loadTuiConfig, resolveLayout } from "./config"
 import { TuiStore } from "./state"
 import { resolveTheme } from "./theme"
 import { App } from "./ui/App"
@@ -25,14 +25,18 @@ function installWarningLog(): void {
 installWarningLog()
 
 if (process.argv.includes("--version")) {
-  console.log("siwah-tui 1.3.4")
+  console.log("siwah-tui 1.4.0")
   process.exit(0)
 }
 
+const config = loadTuiConfig()
+const layout = resolveLayout(config)
 const store = new TuiStore()
-store.theme(resolveTheme(loadTuiConfig().theme))
+const themeName =
+  config.theme ?? (layout === "next" ? (process.env.SIWAH_THEME ?? "obsidian-dark") : undefined)
+store.theme(resolveTheme(themeName))
 
-await render(() => <App store={store} />, {
+await render(() => <App store={store} layout={layout} />, {
   exitOnCtrlC: false,
   targetFps: 60,
   backgroundColor: store.theme().background,
