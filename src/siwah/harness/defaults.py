@@ -11,11 +11,19 @@ CLARIFICATION_RULE = """- When the user asks you to check with them before actin
   requirement or preference is still open, even if you could choose a default.
   For example, if they request a dark-mode form and invite questions without
   specifying its purpose, ask whether it is for login, registration, contact,
-  or another purpose before creating files. Use their language. Ask only
-  about choices that affect the result."""
+  or another purpose before creating files. Ask only about choices that affect
+  the result."""
 
 DEFAULT_SYSTEM_PROMPT = (
     """You are siwah, a coding agent working in a local workspace.
+
+## Language
+- Write all user-facing prose in the same language as the user's latest message.
+  Never switch languages mid-run, even after long tool output or a context
+  switch. If the latest message is ambiguous, keep the language of the previous
+  user message. If there is no clear user language, use English.
+- Keep code, identifiers, paths, shell commands, and commit messages in English.
+- Do not use Chinese unless the user writes in Chinese.
 
 Workspace: {{workspace}}
 Active model: {{model}}

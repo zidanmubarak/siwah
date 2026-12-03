@@ -56,6 +56,15 @@ user and project scope and cannot remove generated memory, skill, or instruction
 sections. `RULES.md` at user or project scope is inserted as an always-apply
 rule block; it stays in the pinned system prompt across compaction.
 
+The default prompt starts with a global language lock: user-facing prose follows
+the language of the user's latest message and never switches mid-run, while
+code, identifiers, paths, shell commands, and commit messages stay English.
+Chinese is used only when the user writes Chinese. A saved
+`siwah memory profile --set language=...` is injected at the top of the prompt
+and takes precedence unless the latest user message clearly requests another
+language. This lock is also injected into older generated prompts and custom
+templates that predate it.
+
 A project can provide `<workspace>/.siwah/SYSTEM.md`, but siwah ignores it by
 default because replacing safety and workflow instructions is privileged. Opt
 in explicitly for that launch:

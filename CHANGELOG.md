@@ -3,6 +3,12 @@
 All notable public changes are recorded here. The format follows Keep a
 Changelog, and the project uses semantic versioning.
 
+## [Unreleased]
+
+### Fixed
+
+- Add a global language lock to the default and composed system prompt so long runs keep the user's language and do not drift into Chinese after tool output or context switches. Saved `profile.language` preferences are injected near the top of the prompt.
+
 ## [1.4.4] — 2026-12-03
 
 ### Added

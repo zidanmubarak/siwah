@@ -19,6 +19,7 @@ from siwah.harness.memory import (
     user_memory_path,
     write_memory,
 )
+from siwah.harness.profile import update_profile
 from siwah.harness.prompt import build_system_prompt
 from siwah.harness.skills import (
     create_skill,
@@ -92,6 +93,7 @@ def test_harness_bootstrap_externalizes_the_prompt(tmp_path: Path, monkeypatch):
     assert "Batch independent tool calls" in prompt
     assert "Keep reasoning concise" in prompt
     assert "MODEL OVERLAY RULE" in prompt
+    assert "Never switch languages mid-run" in prompt
 
 
 def test_agents_context_reads_parent_chain(tmp_path: Path):
@@ -303,8 +305,11 @@ async def test_agent_loop_uses_the_external_system_prompt(config, store: Store, 
     assert result.error is None
     system = adapter.requests[0].messages[0]
     assert system.role == "system"
-    assert (system.content or "").startswith("HARNESS PROMPT")
-    assert str(sample_repo.resolve()) in (system.content or "")
+    content = system.content or ""
+    assert content.startswith("## Language")
+    assert "HARNESS PROMPT" in content
+    assert content.index("## Language") < content.index("HARNESS PROMPT")
+    assert str(sample_repo.resolve()) in content
 
 
 @pytest.mark.asyncio
@@ -407,6 +412,21 @@ def test_default_prompt_teaches_clarification_before_edits(tmp_path: Path, monke
     assert "answer arrives through the question panel" in prompt
     assert "Set background=true only when you can" in prompt
     assert "Omit background when you" in prompt
+    assert "## Language" in prompt
+    assert "Never switch languages mid-run" in prompt
+    assert "Do not use Chinese unless the user writes in Chinese" in prompt
+    assert "Use their language" not in prompt
+
+
+def test_saved_language_preference_is_at_the_top_of_the_prompt(tmp_path, monkeypatch):
+    use_home(monkeypatch, tmp_path)
+    update_profile(
+        language="English. Always write user-facing prose in English; never switch to Chinese."
+    )
+    prompt = build_system_prompt(tmp_path)
+    assert prompt.startswith("## User language preference\n")
+    assert "English. Always write user-facing prose in English" in prompt
+    assert prompt.index("## User language preference") < prompt.index("You are siwah")
 
 
 async def test_recall_window_uses_project_and_compaction_boundary(tmp_path, monkeypatch):

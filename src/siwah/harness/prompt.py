@@ -14,12 +14,31 @@ from .bootstrap import ensure_harness
 from .defaults import DEFAULT_SYSTEM_PROMPT
 from .lessons import lessons_context
 from .memory import agents_context, memory_context
-from .profile import profile_context
+from .profile import profile_context, read_profile
 from .skills import skill_index_text
 
 MAX_TOOL_GUIDANCE = 8_000
 MAX_MODEL_OVERLAY = 4_000
 MAX_APPEND_PROMPT = 8_000
+
+LANGUAGE_LOCK = """## Language
+- Write all user-facing prose in the same language as the user's latest message.
+  Never switch languages mid-run, even after long tool output or a context
+  switch. If the latest message is ambiguous, keep the language of the previous
+  user message. If there is no clear user language, use English.
+- Keep code, identifiers, paths, shell commands, and commit messages in English.
+- Do not use Chinese unless the user writes in Chinese."""
+
+
+def language_preference_text() -> str:
+    """Render the saved profile language as a top-level instruction."""
+
+    language = read_profile().get("language")
+    if not isinstance(language, str) or not language.strip():
+        return ""
+    return f"""## User language preference
+{language.strip()}
+Follow this preference unless the latest user message clearly requests another language."""
 
 
 def _read(path: Path, limit: int) -> str:
@@ -233,6 +252,16 @@ def build_system_prompt(
             "rules": sticky_rules_text(workspace),
         },
     )
+    # Old generated prompts and custom templates may predate the language lock.
+    # Inject it at the top so a long run cannot drift into another language.
+    prefix: list[str] = []
+    preference = language_preference_text()
+    if preference:
+        prefix.append(preference)
+    if LANGUAGE_LOCK not in prompt:
+        prefix.append(LANGUAGE_LOCK)
+    if prefix:
+        prompt = "\n\n".join(prefix) + "\n\n" + prompt
     if mode == "plan":
         prompt = prompt.rstrip() + "\n\n" + PLAN_MODE_PROMPT
     if edit_format:
