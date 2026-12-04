@@ -21,7 +21,9 @@ import {
   type PermissionChoice,
   type PlanView,
   type QuestionRequest,
+  type RuntimeConfig,
   resolveRuntime,
+  resolveRuntimeFromFile,
   type Session,
   SiwahApi,
   type SkillContent,
@@ -575,11 +577,31 @@ export class TuiStore {
     }
   }
 
+  private async refreshRuntimeConfig(): Promise<RuntimeConfig | null> {
+    if (process.env.SIWAH_SERVER && process.env.SIWAH_LAUNCHER !== "1") return null
+    try {
+      const runtime = await resolveRuntimeFromFile()
+      const candidate = new SiwahApi(runtime)
+      await candidate.health()
+      this.connection("online")
+      this.runtimeError(null)
+      return runtime
+    } catch {
+      return null
+    }
+  }
+
   async initialize(): Promise<void> {
     try {
       const runtime = await resolveRuntime()
-      this.api = new SiwahApi(runtime)
-      const [meta] = await Promise.all([this.api.meta(), this.api.health()])
+      this.api = new SiwahApi(runtime, () => this.refreshRuntimeConfig())
+      let meta: Meta
+      try {
+        ;[meta] = await Promise.all([this.api.meta(), this.api.health()])
+      } catch (error) {
+        if (!(await this.api.refreshRuntime())) throw error
+        ;[meta] = await Promise.all([this.api.meta(), this.api.health()])
+      }
       if (meta.protocol !== SUPPORTED_PROTOCOL) {
         throw new Error(
           `Unsupported daemon protocol ${meta.protocol}; this TUI requires ${SUPPORTED_PROTOCOL}. Restart matching daemon and TUI versions.`,
@@ -2188,6 +2210,17 @@ export class TuiStore {
           const details = error.details as { last_seq?: unknown } | undefined
           const after = typeof details?.last_seq === "number" ? details.last_seq : 0
           await this.openSession(sessionId, { after })
+          return
+        }
+        const activeApi = this.api
+        if (
+          activeApi &&
+          typeof activeApi.refreshRuntime === "function" &&
+          (await activeApi.refreshRuntime())
+        ) {
+          // A new daemon may have written a new port/token. Rehydrate this
+          // session against the live runtime and let openSession own the stream.
+          await this.openSession(sessionId)
           return
         }
         this.connection("reconnecting")

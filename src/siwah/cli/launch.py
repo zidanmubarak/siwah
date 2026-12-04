@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import shutil
 import signal
@@ -11,6 +12,7 @@ import sys
 import time
 from pathlib import Path
 
+from ..kernel.paths import write_private
 from ..kernel.supervisor import (
     STATE_DATABASE_CORRUPT_EXIT,
     read_runtime,
@@ -64,6 +66,98 @@ def _find_bun() -> str | None:
     return None
 
 
+def _runtime_clients_dir() -> Path:
+    return siwah_home() / "runtime-clients"
+
+
+def _pid_alive(pid: int) -> bool:
+    if pid <= 0 or pid == os.getpid():
+        return True
+    if os.name == "nt":
+        try:
+            result = subprocess.run(
+                ["tasklist", "/FI", f"PID eq {pid}", "/NH"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return False
+        return result.returncode == 0 and str(pid) in result.stdout
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _active_leases(*, exclude_pid: int | None = None) -> list[Path]:
+    directory = _runtime_clients_dir()
+    if not directory.is_dir():
+        return []
+    active: list[Path] = []
+    for path in directory.glob("*.json"):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            path.unlink(missing_ok=True)
+            continue
+        pid = data.get("pid") if isinstance(data, dict) else None
+        if not isinstance(pid, int) or not _pid_alive(pid):
+            path.unlink(missing_ok=True)
+            continue
+        if exclude_pid is None or pid != exclude_pid:
+            active.append(path)
+    return active
+
+
+def _register_lease(server: str, *, owns_daemon: bool) -> Path:
+    _active_leases()
+    path = _runtime_clients_dir() / f"{os.getpid()}.json"
+    write_private(
+        path,
+        json.dumps(
+            {
+                "pid": os.getpid(),
+                "server": server,
+                "owns_daemon": owns_daemon,
+                "created": time.time(),
+            }
+        )
+        + chr(10),
+    )
+    return path
+
+
+def _release_lease(server: str) -> bool:
+    """Release this launcher's lease and return whether the daemon can stop."""
+
+    _active_leases()
+    path = _runtime_clients_dir() / f"{os.getpid()}.json"
+    owns = False
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        owns = bool(data.get("owns_daemon")) if isinstance(data, dict) else False
+    except (OSError, json.JSONDecodeError):
+        pass
+    path.unlink(missing_ok=True)
+    others = _active_leases(exclude_pid=os.getpid())
+    if owns and others:
+        # Transfer ownership to the remaining TUI so the last one cleans up.
+        try:
+            data = json.loads(others[0].read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                data["owns_daemon"] = True
+                write_private(others[0], json.dumps(data) + chr(10))
+        except (OSError, json.JSONDecodeError):
+            pass
+        return False
+    return owns and not others
+
+
 def _ensure_daemon() -> tuple[str, str, subprocess.Popen[str] | None]:
     endpoint = runtime_endpoint()
     if endpoint is not None and runtime_healthy(endpoint):
@@ -71,14 +165,27 @@ def _ensure_daemon() -> tuple[str, str, subprocess.Popen[str] | None]:
 
     daemon_log = siwah_home() / "logs" / "daemon.log"
     print("Starting siwah daemon…", flush=True)
-    process = subprocess.Popen(
-        [sys.executable, "-m", "siwah", "supervise"],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        env=os.environ.copy(),
-        text=True,
-    )
+    command = [sys.executable, "-m", "siwah", "supervise"]
+    if os.name == "nt":
+        process = subprocess.Popen(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env=os.environ.copy(),
+            text=True,
+            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
+        )
+    else:
+        process = subprocess.Popen(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env=os.environ.copy(),
+            text=True,
+            start_new_session=True,
+        )
     for _ in range(300):
         exit_code = process.poll()
         if exit_code == STATE_DATABASE_CORRUPT_EXIT:
@@ -163,6 +270,8 @@ def launch_tui(*, allow_all: bool = False) -> int:
     tui_dir = _repo_tui_dir()
     source = tui_dir / "src" / "index.tsx"
     daemon: subprocess.Popen[str] | None = None
+    server = ""
+    lease_active = False
     try:
         while True:
             _promote_tui_binary()
@@ -210,21 +319,35 @@ def launch_tui(*, allow_all: bool = False) -> int:
             except RuntimeError as exc:
                 print(f"Could not start the daemon: {exc}", file=sys.stderr)
                 return 1
+            _register_lease(server, owns_daemon=daemon is not None)
+            lease_active = True
             env = os.environ.copy()
             env["SIWAH_SERVER"] = server
             env["SIWAH_TOKEN"] = token
+            # Lets the TUI distinguish a launcher-owned endpoint from an
+            # explicit remote SIWAH_SERVER when refreshing runtime.json.
+            env["SIWAH_LAUNCHER"] = "1"
             env.setdefault("SIWAH_WORKSPACE", str(Path.cwd()))
             completed = subprocess.run(command, cwd=workdir, env=env)
             if completed.returncode != 75:
                 return completed.returncode
             print("Restarting siwah…", flush=True)
-            if daemon is not None:
-                _stop_process_tree(daemon)
-                daemon = None
-            _terminate_runtime_daemon()
+            stop_daemon = _release_lease(server)
+            lease_active = False
+            if stop_daemon:
+                if daemon is not None:
+                    _stop_process_tree(daemon)
+                _terminate_runtime_daemon()
+            daemon = None
     except KeyboardInterrupt:
         return 130
     finally:
-        if daemon is not None:
+        if lease_active:
+            stop_daemon = _release_lease(server)
+            if stop_daemon:
+                if daemon is not None:
+                    _stop_process_tree(daemon)
+                _terminate_runtime_daemon()
+        elif daemon is not None:
             _stop_process_tree(daemon)
             _terminate_runtime_daemon()

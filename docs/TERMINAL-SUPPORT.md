@@ -55,9 +55,9 @@ a capture is welcome.
   clipboard through OpenTUI on Windows, macOS, Linux, and WSL, and also accepts
   binary image paste from the terminal. `Ctrl+V`, `Cmd+V`, and `Ctrl+Shift+V`
   trigger the clipboard reader; pasting a local image path is converted to an
-  attachment. If a terminal intercepts the shortcut and never forwards it, paste
-  the image path as text instead. The selected model must also accept image
-  input; a text-only model cannot analyze the attachment.
+  attachment. If a terminal intercepts the shortcut and never forwards it, run
+  `/paste-image` or paste the image path as text instead. The selected model
+  must also accept image input; a text-only model cannot analyze the attachment.
 - **Shift+Enter:** some terminals do not report it distinctly. `Ctrl+N`,
   `Alt+Enter`, and `\` followed by Enter are documented fallbacks.
 

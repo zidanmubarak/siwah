@@ -75,6 +75,7 @@ export const commands: Command[] = [
   { name: "/learn", description: "Turn this session into a reusable skill or lesson" },
   { name: "/doctor", description: "Show daemon and provider status" },
   { name: "/help", description: "Show keybindings and commands" },
+  { name: "/paste-image", description: "Attach an image from the clipboard" },
   { name: "/quit", description: "Exit siwah" },
 ]
 

@@ -74,17 +74,8 @@ class RuntimeMissingError extends Error {
   }
 }
 
-export async function resolveRuntime(): Promise<RuntimeConfig> {
-  const explicitServer = process.env.SIWAH_SERVER
-  const explicitToken = process.env.SIWAH_TOKEN
+export async function resolveRuntimeFromFile(): Promise<RuntimeConfig> {
   const home = process.env.SIWAH_HOME ?? join(homedir(), ".siwah")
-  if (explicitServer && explicitToken) {
-    return {
-      baseUrl: explicitServer.replace(/\/+$/, ""),
-      token: explicitToken,
-      home,
-    }
-  }
   const runtimeFile = join(home, "runtime.json")
   let raw: string
   try {
@@ -106,6 +97,20 @@ export async function resolveRuntime(): Promise<RuntimeConfig> {
     token: parsed.token,
     home,
   }
+}
+
+export async function resolveRuntime(): Promise<RuntimeConfig> {
+  const explicitServer = process.env.SIWAH_SERVER
+  const explicitToken = process.env.SIWAH_TOKEN
+  if (explicitServer && explicitToken) {
+    const home = process.env.SIWAH_HOME ?? join(homedir(), ".siwah")
+    return {
+      baseUrl: explicitServer.replace(/\/+$/, ""),
+      token: explicitToken,
+      home,
+    }
+  }
+  return resolveRuntimeFromFile()
 }
 
 export type ParsedApiError = {
@@ -145,8 +150,32 @@ export function parseApiError(
   return { code, message, details }
 }
 
+function isTransportError(error: unknown): boolean {
+  if (error instanceof TypeError) return true
+  return error instanceof Error && /fetch failed|ECONNREFUSED|ECONNRESET/i.test(error.message)
+}
+
+function isConnectionRefused(error: unknown): boolean {
+  return error instanceof Error && /ECONNREFUSED/i.test(error.message)
+}
+
 export class SiwahApi {
-  constructor(readonly runtime: RuntimeConfig) {}
+  constructor(
+    public runtime: RuntimeConfig,
+    private readonly refreshRuntimeConfig?: () => Promise<RuntimeConfig | null>,
+  ) {}
+
+  async refreshRuntime(): Promise<boolean> {
+    if (!this.refreshRuntimeConfig) return false
+    try {
+      const runtime = await this.refreshRuntimeConfig()
+      if (!runtime) return false
+      this.runtime = runtime
+      return true
+    } catch {
+      return false
+    }
+  }
 
   private headers(extra?: HeadersInit): Headers {
     const headers = new Headers(extra)
@@ -157,6 +186,19 @@ export class SiwahApi {
   }
 
   private async request<T>(path: string, init?: RequestInit): Promise<T> {
+    try {
+      return await this.requestOnce<T>(path, init)
+    } catch (error) {
+      const method = (init?.method ?? "GET").toUpperCase()
+      const safeToRetry = method === "GET" || method === "HEAD" || isConnectionRefused(error)
+      if (!isTransportError(error) || !safeToRetry || !(await this.refreshRuntime())) {
+        throw error
+      }
+      return await this.requestOnce<T>(path, init)
+    }
+  }
+
+  private async requestOnce<T>(path: string, init?: RequestInit): Promise<T> {
     const response = await fetch(`${this.runtime.baseUrl}${path}`, {
       ...init,
       headers: this.headers(init?.headers),

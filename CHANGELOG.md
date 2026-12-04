@@ -3,6 +3,13 @@
 All notable public changes are recorded here. The format follows Keep a
 Changelog, and the project uses semantic versioning.
 
+## [Unreleased]
+
+### Fixed
+
+- The TUI now reloads `runtime.json`, health-checks the new endpoint, and reconnects when the daemon restarts on a different port. The launcher shares a daemon across TUI instances and stops it only after the last client exits.
+- Add `/paste-image` so terminals that intercept clipboard shortcuts can still attach an image from the host clipboard.
+
 ## [1.4.7] — 2026-12-03
 
 ### Fixed

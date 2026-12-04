@@ -24,6 +24,7 @@ test("slash filtering keeps matching commands while typing", () => {
     "/resume",
     "/update",
     "/rollback",
+    "/paste-image",
     "/quit",
   ]) {
     expect(filterCommands("").map((command) => command.name)).toContain(name)

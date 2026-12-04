@@ -27,6 +27,7 @@ export type PromptHandle = {
   value: () => string
   selection: () => string
   clearSelection: () => void
+  pasteImage: () => void
   submit: () => void
 }
 
@@ -185,13 +186,21 @@ export function PromptBox(props: {
     for (const attachment of attachments) addImage(attachment)
   })
 
+  const pasteClipboardImage = (notifyEmpty = false) => {
+    const owner = ownershipRevision
+    void readClipboardImage().then((image) => {
+      if (image && ownsInput() && owner === ownershipRevision) {
+        addImage(image)
+      } else if (notifyEmpty && ownsInput() && owner === ownershipRevision) {
+        store.notify("No image found in the clipboard", "info")
+      }
+    })
+  }
+
   useKeyboard((key) => {
     if (!ownsInput()) return
     if (key.name === "v" && (key.ctrl || (process.platform === "darwin" && key.meta))) {
-      const owner = ownershipRevision
-      void readClipboardImage().then((image) => {
-        if (image && ownsInput() && owner === ownershipRevision) addImage(image)
-      })
+      pasteClipboardImage()
     }
   })
 
@@ -228,6 +237,7 @@ export function PromptBox(props: {
     clearSelection: () => {
       area?.clearSelection()
     },
+    pasteImage: () => pasteClipboardImage(true),
     submit: () => void submit(),
   }
 

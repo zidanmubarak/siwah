@@ -44,6 +44,61 @@ test("JSON and SSE requests advertise the supported protocol and preserve Accept
   }
 })
 
+test("transport errors refresh the runtime and retry once", async () => {
+  const urls: string[] = []
+  let calls = 0
+  const fetchMock = mockFetch(async (input) => {
+    calls += 1
+    urls.push(new URL(String(input)).origin)
+    if (calls === 1) throw new TypeError("fetch failed")
+    return Response.json({ ok: true })
+  })
+  try {
+    const api = new SiwahApi(runtime, async () => ({
+      ...runtime,
+      baseUrl: "http://new-daemon.invalid",
+    }))
+    await api.meta()
+    expect(calls).toBe(2)
+    expect(urls).toEqual(["http://fixture.invalid", "http://new-daemon.invalid"])
+    expect(api.runtime.baseUrl).toBe("http://new-daemon.invalid")
+  } finally {
+    fetchMock.mockRestore()
+  }
+})
+
+test("ambiguous mutating transport errors are not replayed", async () => {
+  let calls = 0
+  let refreshed = 0
+  const fetchMock = mockFetch(async () => {
+    calls += 1
+    throw new TypeError("fetch failed")
+  })
+  try {
+    const api = new SiwahApi(runtime, async () => {
+      refreshed += 1
+      return { ...runtime, baseUrl: "http://new-daemon.invalid" }
+    })
+    await expect(api.applyUpdate()).rejects.toThrow("fetch failed")
+    expect(calls).toBe(1)
+    expect(refreshed).toBe(0)
+  } finally {
+    fetchMock.mockRestore()
+  }
+})
+
+test("transport errors without a refreshed runtime stay visible", async () => {
+  const fetchMock = mockFetch(async () => {
+    throw new TypeError("fetch failed")
+  })
+  try {
+    const api = new SiwahApi(runtime, async () => null)
+    await expect(api.meta()).rejects.toThrow("fetch failed")
+  } finally {
+    fetchMock.mockRestore()
+  }
+})
+
 test("SSE CRLF and UTF-8 boundaries survive every individual byte split", async () => {
   const bytes = new TextEncoder().encode(
     `: heartbeat\r\n\r\ndata: ${JSON.stringify(envelope(1))}\r\n\r\ndata: ${JSON.stringify(envelope(2))}\r\n\r\n`,

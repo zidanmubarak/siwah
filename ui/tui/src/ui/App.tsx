@@ -305,6 +305,9 @@ function Shell(props: { layout: TuiLayout }) {
         if (next() || dimensions().width < 100) store.openDialog({ type: "todos" })
         else store.toggleTodos()
         return
+      case "/paste-image":
+        promptHandle?.pasteImage()
+        return
       case "/quit":
         renderer.destroy()
         process.exit(0)

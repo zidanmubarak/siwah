@@ -148,9 +148,14 @@ directly.
 
 On a cold launch, `siwah` starts the local daemon through the supervisor and
 waits for its health check before opening the TUI. The launcher reuses a healthy
-daemon if one is already running. A daemon started by the TUI launcher stops
-when that launcher exits. To keep a daemon running for multiple TUI launches,
-run `siwah serve` in a separate terminal.
+daemon if one is already running. A daemon started by the TUI launcher is
+shared by other TUI instances and stops only after the last one exits. To keep a
+daemon running independently, run `siwah serve` in a separate terminal.
+
+If the daemon restarts on a new port, the TUI re-reads `runtime.json` on a
+connection failure, health-checks the new endpoint, and reloads the active
+session. File suggestions (`@`) and prompt submission then use the new daemon
+without restarting the TUI.
 
 ### “Could not start the daemon” or the port is busy
 
@@ -171,8 +176,10 @@ not recognize.
 
 ### The TUI cannot connect to an existing daemon
 
-Confirm that `runtime.json` has the host, port, and token of the daemon you
-expect. For a manually started daemon, pass the endpoint explicitly:
+The TUI refreshes `runtime.json` automatically when a request gets a transport
+error. If it still shows offline, confirm that `runtime.json` has the host,
+port, and token of the daemon you expect. For a manually started daemon, pass
+the endpoint explicitly:
 
 ```bash
 siwah serve

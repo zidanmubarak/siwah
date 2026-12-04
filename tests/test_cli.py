@@ -130,6 +130,24 @@ def test_launch_uses_staged_binary_on_first_launch(tmp_path: Path, monkeypatch):
     assert cli_launch.launch_tui() == 0
 
 
+def test_launcher_lease_transfers_daemon_ownership(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("SIWAH_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(cli_launch, "_pid_alive", lambda pid: pid in {101, 202})
+    monkeypatch.setattr(cli_launch.os, "getpid", lambda: 101)
+    cli_launch._register_lease("http://daemon-a", owns_daemon=True)
+    monkeypatch.setattr(cli_launch.os, "getpid", lambda: 202)
+    cli_launch._register_lease("http://daemon-a", owns_daemon=False)
+
+    monkeypatch.setattr(cli_launch.os, "getpid", lambda: 101)
+    assert cli_launch._release_lease("http://daemon-a") is False
+    other = tmp_path / "home" / "runtime-clients" / "202.json"
+    assert json.loads(other.read_text(encoding="utf-8"))["owns_daemon"] is True
+
+    monkeypatch.setattr(cli_launch.os, "getpid", lambda: 202)
+    assert cli_launch._release_lease("http://daemon-a") is True
+    assert list((tmp_path / "home" / "runtime-clients").glob("*.json")) == []
+
+
 def test_launch_without_tui_or_bun_prints_bootstrap_hint(tmp_path: Path, monkeypatch, capsys):
     monkeypatch.setenv("SIWAH_HOME", str(tmp_path))
     monkeypatch.delenv("SIWAH_TUI_BINARY", raising=False)
