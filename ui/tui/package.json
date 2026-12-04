@@ -2,7 +2,7 @@
   "name": "@siwah/tui",
   "private": true,
   "type": "module",
-  "version": "1.4.7",
+  "version": "1.4.8",
   "scripts": {
     "start": "bun --conditions=browser src/index.tsx",
     "build": "bun build.ts",

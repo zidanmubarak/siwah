@@ -3,7 +3,7 @@
 All notable public changes are recorded here. The format follows Keep a
 Changelog, and the project uses semantic versioning.
 
-## [Unreleased]
+## [1.4.8] — 2026-12-04
 
 ### Fixed
 
