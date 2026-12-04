@@ -6,7 +6,21 @@ import { testRender } from "@opentui/solid"
 import { TuiStore } from "../src/state"
 import { resolveTheme } from "../src/theme"
 import { setActiveStore, setActiveTheme } from "../src/ui/context"
-import { PromptBox } from "../src/ui/PromptBox"
+import { imageMimeFromBytes, PromptBox } from "../src/ui/PromptBox"
+
+test("image bytes are detected without a MIME hint", () => {
+  const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+  const jpeg = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0])
+  const gif = new TextEncoder().encode("GIF89a")
+  const webp = new TextEncoder().encode("RIFF0000WEBP")
+  const bmp = new TextEncoder().encode("BM")
+  expect(imageMimeFromBytes(png)).toBe("image/png")
+  expect(imageMimeFromBytes(jpeg)).toBe("image/jpeg")
+  expect(imageMimeFromBytes(gif)).toBe("image/gif")
+  expect(imageMimeFromBytes(webp)).toBe("image/webp")
+  expect(imageMimeFromBytes(bmp)).toBe("image/bmp")
+  expect(imageMimeFromBytes(new TextEncoder().encode("plain text"))).toBeNull()
+})
 
 test("pasted image path becomes an image token", async () => {
   const dir = mkdtempSync(join(tmpdir(), "siwah-img-"))

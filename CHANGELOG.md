@@ -3,6 +3,12 @@
 All notable public changes are recorded here. The format follows Keep a
 Changelog, and the project uses semantic versioning.
 
+## [Unreleased]
+
+### Fixed
+
+- Improve image paste across platforms: read the host clipboard through OpenTUI on Windows, macOS, Linux, and WSL, accept `Cmd+V` and `Ctrl+Shift+V`, detect image bytes without a MIME hint, and convert clipboard image paths into attachments.
+
 ## [1.4.6] — 2026-12-03
 
 ### Changed

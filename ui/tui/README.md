@@ -62,6 +62,9 @@ Environment:
   Ctrl+R history; Esc cancels the run; Ctrl+C copies a transcript or prompt
   selection and never exits. Use `/quit` to exit siwah. Click anywhere in a tool
   card to expand or collapse it.
+- Image paste: Ctrl+V, Cmd+V, or Ctrl+Shift+V reads the host clipboard when the
+  terminal forwards it; binary image paste and pasted image paths also work. If
+  the terminal intercepts the shortcut, paste the image path as text.
 - Inline permission panel above the prompt with command/diff preview and
   once/session/always/deny choices; it does not cover the transcript.
 - Two-column model and session lists with ellipsis and no mid-word wrapping.

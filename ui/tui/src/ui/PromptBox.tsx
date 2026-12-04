@@ -4,7 +4,12 @@ import { basename } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import type { TextareaRenderable } from "@opentui/core"
-import { RenderableEvents, TextAttributes } from "@opentui/core"
+import {
+  createHostClipboard,
+  type HostClipboardService,
+  RenderableEvents,
+  TextAttributes,
+} from "@opentui/core"
 import { useKeyboard, usePaste } from "@opentui/solid"
 import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from "solid-js"
 import type { MessageAttachment } from "../api/client"
@@ -130,7 +135,8 @@ export function PromptBox(props: {
 
   usePaste((event) => {
     if (!ownsInput()) return
-    const mime = event.metadata?.mimeType ?? ""
+    const detected = event.metadata?.kind === "binary" ? imageMimeFromBytes(event.bytes) : null
+    const mime = detected ?? event.metadata?.mimeType ?? ""
     if (event.metadata?.kind === "binary" && mime.startsWith("image/")) {
       event.preventDefault()
       event.stopPropagation()
@@ -181,7 +187,7 @@ export function PromptBox(props: {
 
   useKeyboard((key) => {
     if (!ownsInput()) return
-    if (key.name === "v" && key.ctrl && !key.shift && !key.meta) {
+    if (key.name === "v" && (key.ctrl || (process.platform === "darwin" && key.meta))) {
       const owner = ownershipRevision
       void readClipboardImage().then((image) => {
         if (image && ownsInput() && owner === ownershipRevision) addImage(image)
@@ -464,8 +470,106 @@ function imageFilePath(value: string): string | null {
   return existsSync(path) ? path : null
 }
 
-function readClipboardImage(): Promise<PromptImage | null> {
-  if (process.platform !== "win32") return Promise.resolve(null)
+const CLIPBOARD_TYPES = [
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/gif",
+  "image/bmp",
+  "text/uri-list",
+  "text/plain",
+] as const
+
+let hostClipboard: HostClipboardService | null | undefined
+
+function clipboardService(): HostClipboardService | null {
+  if (hostClipboard !== undefined) return hostClipboard
+  try {
+    hostClipboard = createHostClipboard({
+      timeoutMs: 2_500,
+      maxReadBytes: 16 * 1024 * 1024,
+    })
+  } catch {
+    hostClipboard = null
+  }
+  return hostClipboard
+}
+
+export function imageMimeFromBytes(bytes: Uint8Array): string | null {
+  const header = Buffer.from(bytes.subarray(0, 12))
+  if (
+    header.length >= 8 &&
+    header[0] === 0x89 &&
+    header[1] === 0x50 &&
+    header[2] === 0x4e &&
+    header[3] === 0x47
+  ) {
+    return "image/png"
+  }
+  if (header.length >= 2 && header[0] === 0xff && header[1] === 0xd8) return "image/jpeg"
+  if (header.length >= 4 && header.toString("ascii", 0, 4) === "GIF8") return "image/gif"
+  if (
+    header.length >= 12 &&
+    header.toString("ascii", 0, 4) === "RIFF" &&
+    header.toString("ascii", 8, 12) === "WEBP"
+  ) {
+    return "image/webp"
+  }
+  if (header.length >= 2 && header[0] === 0x42 && header[1] === 0x4d) return "image/bmp"
+  return null
+}
+
+function imageFromText(text: string): PromptImage | null {
+  for (const line of text.split(String.fromCharCode(10))) {
+    const path = imageFilePath(line)
+    if (!path) continue
+    try {
+      return {
+        id: `img_${Date.now()}`,
+        mime: imageMime(path),
+        data: readFileSync(path).toString("base64"),
+        name: basename(path),
+      }
+    } catch {
+      return null
+    }
+  }
+  return null
+}
+
+async function readNativeClipboardImage(): Promise<PromptImage | null> {
+  const clipboard = clipboardService()
+  if (!clipboard) return null
+  try {
+    const result = await clipboard.read({ preferredTypes: CLIPBOARD_TYPES })
+    if (result.status !== "read") return null
+    const mime = result.representation.mimeType.split(";", 1)[0]?.trim().toLowerCase() ?? ""
+    const bytes = Buffer.from(result.representation.bytes)
+    if (mime.startsWith("image/")) {
+      return {
+        id: `img_${Date.now()}`,
+        mime,
+        data: bytes.toString("base64"),
+        name: "pasted image",
+      }
+    }
+    return imageFromText(bytes.toString("utf8"))
+  } catch {
+    return null
+  }
+}
+
+async function readClipboardImage(): Promise<PromptImage | null> {
+  const native = await readNativeClipboardImage()
+  if (native) return native
+  if (process.platform === "win32") return readWindowsClipboardImage("powershell")
+  if (process.platform === "linux" && (process.env.WSL_DISTRO_NAME || process.env.WSL_INTEROP)) {
+    return readWindowsClipboardImage("powershell.exe")
+  }
+  return null
+}
+
+function readWindowsClipboardImage(command: string): Promise<PromptImage | null> {
   const script =
     "Add-Type -AssemblyName System.Windows.Forms; " +
     "Add-Type -AssemblyName System.Drawing; " +
@@ -482,7 +586,7 @@ function readClipboardImage(): Promise<PromptImage | null> {
     "if ($data) { @{ name = $name; mime = $mime; data = $data } | ConvertTo-Json -Compress }"
   return new Promise((resolve) => {
     execFile(
-      "powershell",
+      command,
       ["-NoProfile", "-STA", "-Command", script],
       { encoding: "utf8", timeout: 5000, maxBuffer: 16 * 1024 * 1024 },
       (error, stdout) => {

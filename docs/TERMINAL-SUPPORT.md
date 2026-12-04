@@ -51,8 +51,13 @@ a capture is welcome.
   welcome emblem. A font with reasonable Unicode coverage is recommended.
 - **Mouse:** clicking tool cards and panels depends on the terminal's mouse
   reporting. Keyboard alternatives exist for the important actions.
-- **Paste:** bracketed paste is supported. Image paste depends on the terminal's
-  clipboard behavior; pasting a local image path is converted to an attachment.
+- **Paste:** bracketed paste is supported. Image paste first reads the host
+  clipboard through OpenTUI on Windows, macOS, Linux, and WSL, and also accepts
+  binary image paste from the terminal. `Ctrl+V`, `Cmd+V`, and `Ctrl+Shift+V`
+  trigger the clipboard reader; pasting a local image path is converted to an
+  attachment. If a terminal intercepts the shortcut and never forwards it, paste
+  the image path as text instead. The selected model must also accept image
+  input; a text-only model cannot analyze the attachment.
 - **Shift+Enter:** some terminals do not report it distinctly. `Ctrl+N`,
   `Alt+Enter`, and `\` followed by Enter are documented fallbacks.
 
