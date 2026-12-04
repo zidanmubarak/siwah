@@ -24,7 +24,7 @@ class TaskTool(Tool):
         "this run is usable immediately. Read-only tasks can be batched with "
         "`tasks` and run in parallel. Set background=true for one task to return "
         "immediately; its result is delivered as a background message. Subagents "
-        "cannot launch further subagents."
+        "cannot launch further subagents. Set max_steps=0 for an unbounded task."
     )
     kind = "read"
     parameters = object_schema(
@@ -35,6 +35,11 @@ class TaskTool(Tool):
             "background": boolean_property(
                 "Run one subagent in the background and deliver its result later.", False
             ),
+            "max_steps": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Override this task's step budget; 0 means unlimited.",
+            },
             "tasks": {
                 "type": "array",
                 "description": "Parallel read-only tasks; do not combine with prompt.",
@@ -44,6 +49,7 @@ class TaskTool(Tool):
                         "subagent_type": {"type": "string"},
                         "prompt": {"type": "string"},
                         "description": {"type": "string"},
+                        "max_steps": {"type": "integer", "minimum": 0},
                     },
                     "required": ["subagent_type", "prompt"],
                 },
@@ -78,18 +84,17 @@ class TaskTool(Tool):
             if not allowed:
                 return ToolResult.failure(reason or "Task denied")
             try:
-                results = await manager.run_many(
-                    [
-                        (
-                            str(item["subagent_type"]),
-                            str(item["prompt"]),
-                            str(item.get("description", "")),
-                        )
-                        for item in tasks
-                        if isinstance(item, dict)
-                    ],
-                    **linkage,
-                )
+                batch = [
+                    (
+                        str(item["subagent_type"]),
+                        str(item["prompt"]),
+                        str(item.get("description", "")),
+                        _task_max_steps(item.get("max_steps")),
+                    )
+                    for item in tasks
+                    if isinstance(item, dict)
+                ]
+                results = await manager.run_many(batch, **linkage)
             except (KeyError, ValueError) as exc:
                 return ToolResult.failure(f"Invalid task batch: {exc}")
             output = "\n\n".join(f"[{result.name}] {result.text}" for result in results)
@@ -111,6 +116,10 @@ class TaskTool(Tool):
         name = str(arguments["subagent_type"])
         prompt = str(arguments["prompt"])
         description = str(arguments.get("description", ""))
+        try:
+            max_steps = _task_max_steps(arguments.get("max_steps"))
+        except ValueError as exc:
+            return ToolResult.failure(str(exc))
         reload_specs = getattr(manager, "reload_specs", None)
         if callable(reload_specs):
             reload_specs()
@@ -136,6 +145,7 @@ class TaskTool(Tool):
                 prompt,
                 description=description,
                 background=background,
+                max_steps=max_steps,
                 **options,
                 **linkage,
             )
@@ -159,6 +169,14 @@ class TaskTool(Tool):
                 "writable": not read_only,
             },
         )
+
+
+def _task_max_steps(value: Any) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError("max_steps must be a non-negative integer")
+    return value
 
 
 __all__ = ["TaskTool"]

@@ -3,6 +3,12 @@
 All notable public changes are recorded here. The format follows Keep a
 Changelog, and the project uses semantic versioning.
 
+## [Unreleased]
+
+### Changed
+
+- Raise the default subagent step budget from 8 to 24. The `task` tool now accepts a per-task `max_steps` override, with `0` meaning unlimited. Set `subagents.max_steps = 0` and `subagents.max_allowance = 0` to remove both caps.
+
 ## [1.4.5] — 2026-12-03
 
 ### Fixed

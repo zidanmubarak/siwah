@@ -235,13 +235,19 @@ class SubagentManager:
             self.specs.update(load_subagents(project_root, include_defaults=False))
 
     async def run_many(
-        self, tasks: list[tuple[str, str, str]], *, task_call_id: str | None = None
+        self,
+        tasks: list[tuple[str, str, str] | tuple[str, str, str, int | None]],
+        *,
+        task_call_id: str | None = None,
     ) -> list[SubagentResult]:
         self.reload_specs()
-        specs = [self.specs.get(name) for name, _prompt, _description in tasks]
+        normalized = [
+            (item[0], item[1], item[2], item[3] if len(item) > 3 else None) for item in tasks
+        ]
+        specs = [self.specs.get(name) for name, _prompt, _description, _steps in normalized]
         missing = [
             name
-            for name, spec in zip((item[0] for item in tasks), specs, strict=True)
+            for name, spec in zip((item[0] for item in normalized), specs, strict=True)
             if spec is None
         ]
         if missing:
@@ -252,9 +258,16 @@ class SubagentManager:
             await asyncio.gather(
                 *(
                     self.run(
-                        name, prompt, description=description, _spec=spec, task_call_id=task_call_id
+                        name,
+                        prompt,
+                        description=description,
+                        max_steps=max_steps,
+                        _spec=spec,
+                        task_call_id=task_call_id,
                     )
-                    for (name, prompt, description), spec in zip(tasks, specs, strict=True)
+                    for (name, prompt, description, max_steps), spec in zip(
+                        normalized, specs, strict=True
+                    )
                 )
             )
         )
@@ -267,6 +280,7 @@ class SubagentManager:
         description: str = "",
         task_call_id: str | None = None,
         background: bool = False,
+        max_steps: int | None = None,
         _spec: SubagentSpec | None = None,
     ) -> SubagentResult:
         if _spec is None:
@@ -276,6 +290,11 @@ class SubagentManager:
             raise ValueError(f"Unknown subagent: {name}")
         from .loop import AgentLoop
 
+        step_limit = self.config.subagents.max_steps if max_steps is None else max_steps
+        if step_limit < 0:
+            raise ValueError("max_steps must be a non-negative integer")
+        allowance_limit = self.config.subagents.max_allowance
+        allowance_cap = None if allowance_limit == 0 else allowance_limit
         available = {tool.name for tool in self.tools}
         allowed = spec.allowed_tools(available)
         tools = ToolRegistry([tool for tool in self.tools if tool.name in allowed])
@@ -353,8 +372,8 @@ class SubagentManager:
                         ask_user=self.ask_user,
                         model_override=model,
                         role=spec.role,
-                        max_steps=self.config.subagents.max_steps,
-                        max_allowance=self.config.subagents.max_allowance,
+                        max_steps=step_limit,
+                        max_allowance=allowance_cap,
                         task_budget=self.task_budget,
                     )
                 finally:

@@ -12,6 +12,7 @@ from siwah.config import (
     ModelRef,
     PermissionRule,
     PermissionsConfig,
+    SubagentConfig,
     load_config,
     update_agent_effort,
 )
@@ -21,6 +22,16 @@ from siwah.permissions.policy import (
     PermissionPolicy,
     PermissionRequest,
 )
+
+
+def test_subagent_step_budget_default_and_unlimited_sentinel():
+    assert SubagentConfig().max_steps == 24
+    assert SubagentConfig(max_steps=0).max_steps == 0
+    assert SubagentConfig(max_allowance=0).max_allowance == 0
+    with pytest.raises(ValueError):
+        SubagentConfig(max_steps=-1)
+    with pytest.raises(ValueError):
+        SubagentConfig(max_allowance=-1)
 
 
 def test_update_agent_effort_preserves_other_settings(tmp_path: Path):

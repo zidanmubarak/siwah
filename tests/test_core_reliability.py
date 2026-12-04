@@ -443,6 +443,46 @@ async def test_task_denial_never_launches_child(config, tmp_path, batch):
 
 
 @pytest.mark.asyncio
+async def test_task_tool_forwards_per_task_step_budget(config, tmp_path):
+    class Manager:
+        def __init__(self):
+            self.max_steps = None
+            self.batch = None
+
+        async def run(self, name, prompt, **kwargs):
+            self.max_steps = kwargs.get("max_steps")
+            return SubagentResult(name, "single result", "child", None)
+
+        async def run_many(self, tasks, **_kwargs):
+            self.batch = tasks
+            return [SubagentResult("explore", "batch result", "child", None)]
+
+    manager = Manager()
+    context = ToolContext(
+        workspace=tmp_path,
+        policy=PermissionPolicy(tmp_path, PermissionsConfig(mode="yolo")),
+        session_id="parent",
+        agent_config=config.agent,
+        subagent_manager=manager,
+    )
+
+    single = await TaskTool().run(context, subagent_type="explore", prompt="read", max_steps=0)
+    assert single.ok
+    assert manager.max_steps == 0
+
+    batch = await TaskTool().run(
+        context,
+        tasks=[{"subagent_type": "explore", "prompt": "read", "max_steps": 12}],
+    )
+    assert batch.ok
+    assert manager.batch == [("explore", "read", "", 12)]
+
+    invalid = await TaskTool().run(context, subagent_type="explore", prompt="read", max_steps=-1)
+    assert not invalid.ok
+    assert "max_steps" in (invalid.error or "")
+
+
+@pytest.mark.asyncio
 async def test_child_allowance_stops_before_tools_and_next_request(config, store, sample_repo):
     cfg = config.model_copy(
         update={"subagents": config.subagents.model_copy(update={"max_allowance": 0.1})}
@@ -476,6 +516,33 @@ async def test_child_allowance_stops_before_tools_and_next_request(config, store
     assert child_messages[-1].role == "tool"  # the skipped call still has a protocol reply
     calls = store.get_tool_calls(result.session_id)
     assert [call["status"] for call in calls] == ["skipped"]
+    await loop.close_jobs()
+
+
+@pytest.mark.asyncio
+async def test_child_zero_allowance_means_unlimited(config, store, sample_repo):
+    cfg = config.model_copy(
+        update={"subagents": config.subagents.model_copy(update={"max_allowance": 0})}
+    )
+    adapter = ScriptedAdapter(
+        [outcome(text="done", allowance=5.0)],
+        cfg.providers["mock"],
+    )
+    loop = make_loop(cfg, store, adapter)
+    session = store.create_session(cwd=str(sample_repo), model="mock/model-a")
+    manager = SubagentManager(
+        config=cfg,
+        store=store,
+        router=loop.router,
+        tools=loop.tools.tools(),
+        parent_session=session,
+        emit=_emit,
+    )
+    result = await manager.run("general", "finish")
+    assert result.error is None
+    assert result.text == "done"
+    assert result.usage is not None and result.usage.allowance == pytest.approx(5.0)
+    assert len(adapter.requests) == 1
     await loop.close_jobs()
 
 

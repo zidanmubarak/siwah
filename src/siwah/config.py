@@ -175,8 +175,8 @@ class SubagentConfig(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     enabled: bool = True
-    max_steps: int = 8
-    max_allowance: float = 0.2
+    max_steps: int = Field(default=24, ge=0)
+    max_allowance: float = Field(default=0.2, ge=0, allow_inf_nan=False)
     max_depth: int = 1
 
 
@@ -413,7 +413,7 @@ cooldown_minutes = 60
 
 [subagents]
 enabled = true
-max_steps = 8
+max_steps = 24
 max_allowance = 0.2
 max_depth = 1
 
