@@ -7,7 +7,7 @@ Keep the public branch at the last published release. Develop and commit
 unreleased work in the private checkout, and sync/push the public repository
 only as part of a versioned release.
 
-The 1.4.6 release uses this order:
+The 1.4.7 release uses this order:
 
 1. source bootstrap (primary install);
 2. PyPI publication for package installs.
@@ -96,10 +96,10 @@ does not contain the TUI binary; verify `--ui plain` works without it.
 
 ```bash
 git add -A
-git commit -m "release: siwah 1.4.6"
-git tag -a v1.4.6 -m "siwah 1.4.6"
+git commit -m "release: siwah 1.4.7"
+git tag -a v1.4.7 -m "siwah 1.4.7"
 git push origin main
-git push origin v1.4.6
+git push origin v1.4.7
 ```
 
 The update checker reads the highest release tag matching `vX.Y.Z` and falls
