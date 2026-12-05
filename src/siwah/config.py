@@ -345,6 +345,15 @@ base_url = "https://api.commandcode.ai/provider/v1"
 models_url = "https://api.commandcode.ai/provider/v1/models"
 auth = { scheme = "bearer", env = "COMMAND_CODE_API_KEY" }
 
+[providers.netra]
+api = "openai_chat"
+base_url = "https://api.netraruntime.com/v1"
+models_url = "https://api.netraruntime.com/v1/models"
+auth = { scheme = "bearer", env = "NETRA_API_KEY" }
+headers = { "User-Agent" = "siwah/{version}", "X-Netra-Agent" = "siwah" }
+stream_usage = true
+cost_field = "usage.cost"
+
 [roles]
 # main = "opencode-go/<model-id>"
 # plan = "opencode-go/<model-id>"

@@ -13,6 +13,7 @@ from siwah.config import (
     PermissionRule,
     PermissionsConfig,
     SubagentConfig,
+    add_default_providers,
     load_config,
     update_agent_effort,
 )
@@ -22,6 +23,21 @@ from siwah.permissions.policy import (
     PermissionPolicy,
     PermissionRequest,
 )
+
+
+def test_add_default_providers_appends_netra_without_rewriting(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("SIWAH_HOME", str(tmp_path / "home"))
+    monkeypatch.delenv("SIWAH_CONFIG", raising=False)
+    path = tmp_path / "home" / "harness" / "config.toml"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        '[providers.custom]\nbase_url = "https://custom.invalid/v1"\nauth = { scheme = "none" }\n',
+        encoding="utf-8",
+    )
+    config = add_default_providers()
+    assert "custom" in config.providers
+    assert "netra" in config.providers
+    assert config.providers["netra"].base_url == "https://api.netraruntime.com/v1"
 
 
 def test_subagent_step_budget_default_and_unlimited_sentinel():
@@ -238,7 +254,12 @@ def test_first_run_creates_default_provider_catalog(
         "openrouter",
         "deepseek",
         "commandcode",
+        "netra",
         "chatgpt",
     }
     assert config.roles.main is None
+    netra = config.providers["netra"]
+    assert netra.base_url == "https://api.netraruntime.com/v1"
+    assert netra.models_url == "https://api.netraruntime.com/v1/models"
+    assert netra.auth.env == "NETRA_API_KEY"
     assert (tmp_path / "home" / "harness" / "config.toml").exists()

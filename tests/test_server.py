@@ -463,6 +463,7 @@ async def test_provider_defaults_endpoint_creates_config(
             "openrouter",
             "deepseek",
             "commandcode",
+            "netra",
         }
         assert (tmp_path / "home" / "harness" / "config.toml").exists()
     finally:

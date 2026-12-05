@@ -150,6 +150,15 @@ auth = { scheme = "bearer", env = "OPENAI_API_KEY" }
 stream_usage = true
 cost_field = "usage.cost"
 
+[providers.netra]
+api = "openai_chat"
+base_url = "https://api.netraruntime.com/v1"
+models_url = "https://api.netraruntime.com/v1/models"
+auth = { scheme = "bearer", env = "NETRA_API_KEY" }
+headers = { "User-Agent" = "siwah/{version}", "X-Netra-Agent" = "siwah" }
+stream_usage = true
+cost_field = "usage.cost"
+
 [permissions]
 mode = "ask"
 ```
@@ -207,9 +216,11 @@ reconnect_max_delay_s = 30
 
 Select ChatGPT or OpenRouter in `/connect` to authorize Siwah through a
 browser. ChatGPT and OpenAI API are separate presets. Use `OPENAI_API_KEY`
-for the OpenAI API preset. DeepSeek and Command Code require API credentials
-issued by their respective provider accounts. The Command Code preset lists
-models that support Chat Completions.
+for the OpenAI API preset. Netra, DeepSeek, and Command Code require API
+credentials issued by their respective provider accounts. The Netra preset
+reads its model catalog live; the DeepSeek and Command Code presets list models
+that support Chat Completions. Netra's catalog currently exposes DeepSeek V4.1
+Flash and its opt-in uncensored variant, subject to account access.
 
 API keys are resolved in this order:
 

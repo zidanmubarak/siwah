@@ -290,6 +290,31 @@ def test_router_falls_back_on_retryable_error(tmp_path: Path):
     assert calls == ["model-a"]
 
 
+def test_model_info_reads_netra_catalog_shape():
+    info = _model_info(
+        {
+            "id": "deepseek/deepseek-v4.1-flash",
+            "name": "DeepSeek V4.1 Flash",
+            "context_length": 1_048_576,
+            "top_provider": {"max_completion_tokens": 131_072},
+            "supported_parameters": [
+                "max_tokens",
+                "reasoning",
+                "tools",
+                "tool_choice",
+            ],
+            "pricing": {"prompt": "0.000000300", "completion": "0.000001200"},
+        }
+    )
+
+    assert info.id == "deepseek/deepseek-v4.1-flash"
+    assert info.context_window == 1_048_576
+    assert info.max_output == 131_072
+    assert info.supports_tools is True
+    assert info.supports_reasoning is True
+    assert info.pricing["completion"] == "0.000001200"
+
+
 def test_model_info_reads_provider_effort_values():
     info = _model_info(
         {
