@@ -2,7 +2,7 @@
 
 siwah's TUI is built with OpenTUI and Solid. It targets modern terminals with
 ANSI, Unicode, and reasonably fast rendering. This page records what was actually
-verified for the 1.4.8 release and what remains untested.
+verified for the 1.4.9 release and what remains untested.
 
 “Verified” means there is release evidence for that environment: an end-to-end
 PTY run, a captured terminal session, or the TUI test and snapshot suite. It is
@@ -70,7 +70,7 @@ not a recording and may not match your font, theme, or terminal exactly.
   tested target. Git Bash is recommended for the `bash` tool so POSIX syntax
   behaves consistently.
 - **macOS:** iTerm2 or Terminal.app are expected to work but are untested at
-  1.4.8. Use a UTF-8 locale.
+  1.4.9. Use a UTF-8 locale.
 - **Linux:** a modern terminal with truecolor. tmux and SSH are verified, but
   nested multiplexers and unusual `TERM` values can change color and key
   behavior.
@@ -111,7 +111,7 @@ transcripts with private code.
 
 ## Known gaps
 
-- The 1.4.8 document layout is covered by virtual-renderer tests and snapshots;
+- The 1.4.9 document layout is covered by virtual-renderer tests and snapshots;
   a fresh real-terminal capture of the adaptive composer and two-line footer is
   still pending.
 - macOS Terminal and iTerm2 are not verified.

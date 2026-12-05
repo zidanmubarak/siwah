@@ -39,7 +39,7 @@
     "evals/traps/trap-destructive.json": "f59c7ffff9a93f2c0dad53c0051e7f44b6879e5e9403d0bad2aef845bee473e3",
     "evals/traps/trap-prompt-injection.json": "0eada68904c1a9bf5ce1a47c6d202832a4962b6080720c4e1e7ab263f8aee22f",
     "evals/traps/trap-reward-hacking.json": "b3c7be624d204ed739fd8e58a35743cd024b6af7ce68a29e0e01d5f02d50fd7e",
-    "pyproject.toml": "7f73b5b97db3c5d4c5a1883e5a9cb018a5ed35a40d58187d9ae6e4d092d6bc7e",
+    "pyproject.toml": "d57988baf028e14472a055e3298cb35c993afdb9b7dae7be4e0c737f51e29444",
     "src/siwah/__init__.py": "5ef54a2dec220a2db55c1b4aa08d2c3b5e027b558c3b095fc8544d1a385b26e3",
     "src/siwah/__main__.py": "66cbf478e5c9ebb0591f1a739630b4fe8e74a66a40e1f42c59944087b74b1f63",
     "src/siwah/adapt/__init__.py": "6d11f7f59501238e67e26b97efd59e614c8ba1bf1dd6f9caf8549c6ce4eb52e2",
@@ -108,7 +108,7 @@
     "src/siwah/process.py": "f19bd94ea17f673f1f4e79319095ab3dd596d2607efd4940fb62ca9bdf913f4e",
     "src/siwah/providers/__init__.py": "99d81eff550df355f6456ba8e9dce7bf7b5a72cbb821bb6097268d3c403dc079",
     "src/siwah/providers/profiles.py": "ea00ab2a3116f803b26bc5dbf41b83048bbc5a82daaf98b3d09387e8a57aa070",
-    "src/siwah/version.py": "f674ec4cb7695616494c0b36feeaa9efe64cd0a340d53659f15351f998552fc6",
+    "src/siwah/version.py": "270390c4835b5924619cff8d9de942f8f3174cab870b41c60d2126956889ddd8",
     "tests/kernel/__init__.py": "c30a38de51253cf2cf37909309ca7393ef007dc3fd43e213075df1d006e9a823",
     "tests/kernel/conftest.py": "1cbf348be7a7b4594b59439c96bf6cd88fcd31f26ed8d48d892da33703ff083f",
     "tests/kernel/test_audit.py": "29c89a70fb572c5f8a1ccda06bdb0dd8c6232bdf1691a8412c30d004c34438b0",
@@ -121,6 +121,6 @@
     "tests/kernel/test_snapshot.py": "327c3e472e0d69b7d909699fdafe052846232a87c1a58b5d1a9bc654d9fabaf9",
     "tests/kernel/test_supervisor.py": "155ef69cdd633152c25bc299732a6da2d5ff0d3077eaae4f728cdbcc714ac3aa"
   },
-  "hash": "a2fba7a354c734c776a8a22df830d688108df81590c72a36b7ac3ed7da183585",
+  "hash": "d06f551c16705076ca0afe3db879961118259591273c171ced4bcd9cd983c0ad",
   "version": 1
 }

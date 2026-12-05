@@ -3,6 +3,12 @@
 All notable public changes are recorded here. The format follows Keep a
 Changelog, and the project uses semantic versioning.
 
+## [1.4.9] — 2026-12-05
+
+### Added
+
+- Add the Netra provider preset with its Chat Completions and models endpoints, `NETRA_API_KEY` bearer auth, request label, reconnect policy, and live catalog discovery. The current catalog exposes DeepSeek V4.1 Flash and its opt-in uncensored variant.
+
 ## [1.4.8] — 2026-12-04
 
 ### Fixed
