@@ -67,6 +67,38 @@ def test_shell_policy_denies_literal_private_operands_even_in_yolo(tmp_path: Pat
     assert policy.check(PermissionRequest("bash", "bash", "", command="git status")) == "allow"
 
 
+def test_shell_policy_allows_env_templates_cwd_paths_and_heredocs(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    elsewhere = tmp_path / "elsewhere"
+    workspace.mkdir()
+    elsewhere.mkdir()
+    policy = PermissionPolicy(workspace, PermissionsConfig(mode="yolo"))
+
+    def allowed(command: str) -> bool:
+        return policy.check(PermissionRequest("bash", "bash", "", command=command)) == "allow"
+
+    assert allowed("cat .env.example")
+    assert allowed("cat .env.sample")
+    assert allowed("cat .env.template")
+    assert allowed("cat env.example")
+    assert not allowed(f"cd {elsewhere} && touch .env")
+    assert not allowed(f"cd {elsewhere} && cat .env")
+    assert allowed(f"cd {elsewhere} && cat .env.example")
+    assert allowed("""python - <<'PY'
+from pathlib import Path
+print('.env')
+PY""")
+    assert allowed("""cat > docs/guide.md <<'MD'
+Use .env.example, never .env.
+MD""")
+    assert not allowed("""echo "cat <<EOF"
+cat .env
+EOF""")
+    assert not allowed("cat .env")
+    assert not allowed("cat .env.local")
+    assert not allowed(f"cd {elsewhere} && cat .env.local")
+
+
 def test_credential_environment_filters_known_names_values_and_provider_alias(monkeypatch):
     monkeypatch.setenv("FIXTURE_APIKEY", "opaque-credential")
     monkeypatch.setenv("FIXTURE_ACCESS_KEY", "opaque-credential")

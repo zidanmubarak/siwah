@@ -255,6 +255,8 @@ async def test_timeout_still_terminates_and_drains(tmp_path: Path, monkeypatch, 
             context_for(tmp_path), command="sleep 30", timeout_s=0.01
         )
         assert "partial output" in result.output
+        assert result.error_kind == "timeout"
+        assert "Increase timeout_s" in result.output
     assert not result.ok
     assert "timed out" in result.output
     terminate.assert_awaited_once_with(process)

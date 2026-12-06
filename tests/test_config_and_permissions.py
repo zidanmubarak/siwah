@@ -6,6 +6,7 @@ import pytest
 
 from siwah.auth import AuthError, AuthStore
 from siwah.config import (
+    AgentConfig,
     AuthConfig,
     Config,
     ConfigError,
@@ -44,6 +45,7 @@ def test_subagent_step_budget_default_and_unlimited_sentinel():
     assert SubagentConfig().max_steps == 24
     assert SubagentConfig(max_steps=0).max_steps == 0
     assert SubagentConfig(max_allowance=0).max_allowance == 0
+    assert AgentConfig().bash_timeout_s == 300
     with pytest.raises(ValueError):
         SubagentConfig(max_steps=-1)
     with pytest.raises(ValueError):
@@ -222,6 +224,13 @@ def test_yolo_and_destructive_commands(tmp_path: Path):
     assert policy.check(destructive) == "allow"
     catastrophic = PermissionRequest(tool="bash", kind="bash", command="rm -rf /", preview="x")
     assert policy.check(catastrophic) == "deny"
+    nested = PermissionRequest(
+        tool="bash",
+        kind="bash",
+        command='bash --norc -c "rm -rf /"',
+        preview="x",
+    )
+    assert policy.check(nested) == "deny"
 
 
 def test_explicit_allow_rule_can_approve_destructive_command(tmp_path: Path):

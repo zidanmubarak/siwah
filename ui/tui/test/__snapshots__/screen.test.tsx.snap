@@ -40,9 +40,11 @@ exports[`transcript, tool card and diff snapshot: transcript-120x34 1`] = `
 "   fix parser   ×                                                                                               ＋ new  
   ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────  
                                                                                       │ TASKS               1/2 50% ×   
-  │                                                                                   │ ✓ read implementation           
-  │ Fix the failing test in math_utils.py                                             │ ◐ fix subtraction               
-  │                                                                                   │                                 
+  ╭───────────────────────────────────────────────────────────────────────────────╮   │ ✓ read implementation           
+  │                                                                               │   │ ◐ fix subtraction               
+  │  Fix the failing test in math_utils.py                                        │   │                                 
+  │                                                                               │   │                                 
+  ╰───────────────────────────────────────────────────────────────────────────────╯   │                                 
                                                                                       │                                 
    ▸ reasoning                                                                        │                                 
    Plan                                                                               │                                 
@@ -59,8 +61,6 @@ exports[`transcript, tool card and diff snapshot: transcript-120x34 1`] = `
    │        2 +     return a + b                                                      │                                 
    │                                                                                  │                                 
    └──────────────────────────────────────────────────────────────────────────────    │                                 
-                                                                                      │                                 
-                                                                                      │                                 
                                                                                       │                                 
                                                                                       │                                 
   ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮  
@@ -145,8 +145,8 @@ exports[`large tool output is bounded inline: tool-inline-100x30 1`] = `
 exports[`60-column layout stays usable: narrow-60x20 1`] = `
 "   fix parser   ×                                   ＋ new  
   ────────────────────────────────────────────────────────  
-                                                            
-  │ Fix the failing test in math_utils.py                   
+  │  Fix the failing test in math_utils.py               │  
+  ╰──────────────────────────────────────────────────────╯  
                                                             
    Plan                                                     
                                                             

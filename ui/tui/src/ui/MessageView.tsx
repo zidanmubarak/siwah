@@ -92,14 +92,13 @@ export function MessageView(props: { message: UiMessage; document?: boolean }) {
       </Show>
       <Show when={message().role === "user"}>
         <box
-          flexDirection="row"
-          paddingX={props.document ? 0 : 1}
+          flexDirection="column"
+          paddingX={2}
           paddingY={props.document || dimensions().width < 78 ? 0 : 1}
-          backgroundColor={
-            props.document ? undefined : dimensions().width >= 78 ? theme.panelAlt : undefined
-          }
-          {...(props.document ? {} : { border: ["left"] as const, borderColor: theme.user })}
-          gap={1}
+          backgroundColor={theme.panelAlt}
+          border={true}
+          borderStyle="rounded"
+          borderColor={theme.user}
           onMouseDown={(event) => {
             if (event.button === 0) userDown = { x: event.x, y: event.y }
           }}
@@ -113,7 +112,7 @@ export function MessageView(props: { message: UiMessage; document?: boolean }) {
           <Show
             when={longUserMessage() && !expanded()}
             fallback={
-              <text fg={props.document ? theme.muted : theme.text} wrapMode="word">
+              <text fg={theme.text} wrapMode="word">
                 {message().content}
               </text>
             }

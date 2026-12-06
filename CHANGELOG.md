@@ -3,6 +3,19 @@
 All notable public changes are recorded here. The format follows Keep a
 Changelog, and the project uses semantic versioning.
 
+## [Unreleased]
+
+### Changed
+
+- Expand the default system prompt with detailed working discipline: determine scope from the request, prefer the smallest correct change, treat verification as read-only, report out-of-scope bugs separately, avoid editing tests to make checks pass, use dedicated tools, preserve user work, and do not commit unless asked. Unedited default prompts upgrade on the next launch; customized prompts are preserved.
+- Render user prompts in the TUI as rounded, tinted cards in both the classic and next layouts, without role labels, so they are visually distinct from assistant prose and tool cards.
+
+### Fixed
+
+- Allow safe environment templates such as `.env.example` while keeping `.env` and `.env.local` protected. Shell policy now ignores heredoc bodies and resolves `cd` paths, avoiding false denials for `/tmp/.env` and documentation/test heredocs.
+- Detect long-running servers from the actual top-level command instead of scanning heredoc or test text. The bash tool now reports `policy`, `long_running`, `timeout`, and `exit_status` error kinds, appends command errors to the model-visible tool result, and defaults to a 300-second timeout with actionable retry guidance.
+- Add prompt rules that forbid `.env` access and retrying denied access or failed commands unchanged.
+
 ## [1.4.9] — 2026-12-05
 
 ### Added

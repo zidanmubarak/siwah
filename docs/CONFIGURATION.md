@@ -65,6 +65,11 @@ and takes precedence unless the latest user message clearly requests another
 language. This lock is also injected into older generated prompts and custom
 templates that predate it.
 
+The default prompt also defines working discipline for scope, verification,
+tool use, code quality, safety, Git operations, and completion. These rules live
+in `prompts/system.md`; a custom template or `SYSTEM.md` replaces them, so edit
+or remove a custom template when you want to adopt the current default.
+
 A project can provide `<workspace>/.siwah/SYSTEM.md`, but siwah ignores it by
 default because replacing safety and workflow instructions is privileged. Opt
 in explicitly for that launch:
@@ -402,6 +407,10 @@ deny_paths = [
 ]
 ```
 
+Safe templates such as `.env.example`, `.env.sample`, and `.env.template` are
+allowlisted even though the default patterns include `.env.*`. `.env`,
+`.env.local`, and `.env.production` remain protected.
+
 Override `deny_paths` only if you understand the exposure. Adding a path to the
 rule list does not bypass the path guard; the guard runs first.
 
@@ -422,7 +431,7 @@ stall_limit = 8
 max_completion_nudges = 2
 self_check_min_steps = 12
 tool_output_limit = 100000
-bash_timeout_s = 120
+bash_timeout_s = 300
 web_timeout_s = 30
 max_retries = 2
 # effort = "high"
@@ -439,7 +448,7 @@ max_retries = 2
 | `max_completion_nudges` | `2` | Completion nudges for memory cues and final checks. |
 | `self_check_min_steps` | `12` | Retained for compatibility; no longer affects completion. |
 | `tool_output_limit` | `100000` | Characters before tool output is offloaded to a file handle. |
-| `bash_timeout_s` | `120` | Default shell command timeout. |
+| `bash_timeout_s` | `300` | Default shell command timeout in seconds; the bash tool caps it at 600. |
 | `web_timeout_s` | `30` | Default web fetch timeout. |
 | `max_retries` | `2` | Model retry budget. |
 | `effort` | unset | Default reasoning effort: `minimal`, `low`, `medium`, `high`, `xhigh`, or `max`. |

@@ -25,6 +25,7 @@ class ToolResult(BaseModel):
     ok: bool
     output: str
     error: str | None = None
+    error_kind: str | None = None
     data: dict[str, Any] | None = None
 
     @classmethod
@@ -32,8 +33,14 @@ class ToolResult(BaseModel):
         return cls(ok=True, output=output, data=data)
 
     @classmethod
-    def failure(cls, error: str) -> ToolResult:
-        return cls(ok=False, output=error, error=error)
+    def failure(
+        cls,
+        error: str,
+        *,
+        error_kind: str | None = None,
+        data: dict[str, Any] | None = None,
+    ) -> ToolResult:
+        return cls(ok=False, output=error, error=error, error_kind=error_kind, data=data)
 
 
 EventEmitter = Callable[[str, dict[str, Any]], Awaitable[None]]
@@ -84,7 +91,12 @@ class ToolContext:
     async def authorize(self, request: PermissionRequest) -> tuple[bool, str | None]:
         decision = self.policy.check(request)
         if decision == "deny":
-            return False, "Permission denied by policy"
+            return (
+                False,
+                "Permission denied by policy. Do not retry the same access through another "
+                "tool or script. Use an allowed path, an environment variable, or a template "
+                "such as .env.example.",
+            )
         if decision == "allow":
             return True, None
         if self.approver is None:

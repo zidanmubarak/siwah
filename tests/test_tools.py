@@ -90,10 +90,20 @@ def test_repo_map_has_no_budget_knob():
 
 def test_long_running_detection():
     assert _looks_long_running("python -m http.server 8123")
+    assert _looks_long_running("python -m uvicorn app:app")
     assert _looks_long_running("npm run dev")
     assert _looks_long_running("vite")
+    assert _looks_long_running('bash -c "uvicorn app:app"')
     assert not _looks_long_running("npx vitest run")
     assert not _looks_long_running("pytest -q")
+    assert not _looks_long_running("python -m pytest -q")
+    assert not _looks_long_running("""python - <<'PY'
+import uvicorn
+PY""")
+    assert not _looks_long_running("""cat > /tmp/lic.py <<'PY'
+import uvicorn
+PY""")
+    assert not _looks_long_running("vite build")
 
 
 def test_bash_and_todo(tmp_path: Path):
@@ -106,7 +116,18 @@ def test_bash_and_todo(tmp_path: Path):
 
     server = asyncio.run(BashTool().run(context, command="python -m http.server 8123"))
     assert not server.ok
+    assert server.error_kind == "long_running"
     assert "background=true" in (server.error or "")
+
+    denied = asyncio.run(BashTool().run(context, command="cat .env"))
+    assert not denied.ok
+    assert denied.error_kind == "policy"
+    assert "Do not retry" in (denied.error or "")
+
+    failed = asyncio.run(BashTool().run(context, command="exit 3"))
+    assert not failed.ok
+    assert failed.error_kind == "exit_status"
+    assert "not a harness failure" in (failed.error or "")
 
     todo = asyncio.run(
         TodoTool().run(

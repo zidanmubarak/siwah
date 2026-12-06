@@ -109,7 +109,7 @@ class AgentConfig(BaseModel):
     max_completion_nudges: int = 2
     self_check_min_steps: int = 12
     tool_output_limit: int = 100_000
-    bash_timeout_s: float = 120.0
+    bash_timeout_s: float = 300.0
     web_timeout_s: float = 30.0
     max_retries: int = 2
     effort: Literal["minimal", "low", "medium", "high", "xhigh", "max"] | None = None

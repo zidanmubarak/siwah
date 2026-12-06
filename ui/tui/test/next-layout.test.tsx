@@ -51,7 +51,7 @@ const assistant: UiMessage = {
   reasoningOpen: false,
 }
 
-test("next layout removes the top bar and role labels", async () => {
+test("next layout removes the top bar and renders user prompts as cards", async () => {
   const value = store()
   value.messages([user, assistant])
   const setup = await testRender(() => <App store={value} initialize={false} layout="next" />, {
@@ -64,7 +64,7 @@ test("next layout removes the top bar and role labels", async () => {
     expect(setup.renderer.root.findDescendantById("session-tabs")).toBeUndefined()
     expect(frame).not.toContain("＋ new")
     expect(frame).not.toContain("◈ siwah")
-    expect(frame).not.toContain("you")
+    expect(frame).not.toContain("› you")
     expect(frame).toContain("Fix the cancellation path")
     expect(frame).toContain("The loop persists")
     expect(frame).toContain("unrecorded call")

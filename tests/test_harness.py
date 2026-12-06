@@ -416,6 +416,11 @@ def test_default_prompt_teaches_clarification_before_edits(tmp_path: Path, monke
     assert "Never switch languages mid-run" in prompt
     assert "Do not use Chinese unless the user writes in Chinese" in prompt
     assert "Use their language" not in prompt
+    assert "Never read, print, copy, or delete `.env`" in prompt
+    assert "Do not repeat it unchanged" in prompt
+    assert "Treat the request as the scope contract" in prompt
+    assert "Do not edit tests to make a failing check pass" in prompt
+    assert "never use `git add -A`" in prompt
 
 
 def test_saved_language_preference_is_at_the_top_of_the_prompt(tmp_path, monkeypatch):

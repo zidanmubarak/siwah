@@ -1910,9 +1910,10 @@ class AgentLoop:
                 "duration_ms": duration_ms,
             },
         )
-        tool_message = Message(
-            role="tool", content=redact_secrets(result.output), tool_call_id=call.id
-        )
+        content = result.output
+        if not result.ok and result.error and result.error not in content:
+            content = f"{content}\n\n[error] {result.error}".strip()
+        tool_message = Message(role="tool", content=redact_secrets(content), tool_call_id=call.id)
         self.store.append_message(session.id, tool_message)
         messages.append(tool_message)
         data = result.data or {}
@@ -1936,6 +1937,7 @@ class AgentLoop:
                 "output_handle": data.get("handle") if isinstance(data, dict) else None,
                 "edited": bool(data.get("edited")) if isinstance(data, dict) else False,
                 "error": result.error,
+                "error_kind": result.error_kind,
             },
         )
         if call.name == "todo":

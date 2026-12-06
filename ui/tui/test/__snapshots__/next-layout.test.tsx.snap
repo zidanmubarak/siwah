@@ -1,13 +1,13 @@
 // Bun Snapshot v1, https://bun.sh/docs/test/snapshots
 
-exports[`next layout removes the top bar and role labels: next-conversation-100x32 1`] = `
+exports[`next layout removes the top bar and renders user prompts as cards: next-conversation-100x32 1`] = `
 "                                                                                                    
-  Fix the cancellation path so a pending approval leaves no dangling tool call.                     
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────╮  
+  │  Fix the cancellation path so a pending approval leaves no dangling tool call.               │  
+  ╰──────────────────────────────────────────────────────────────────────────────────────────────╯  
                                                                                                     
   The loop persists the assistant tool call before dispatch. Cancellation must settle every         
   unrecorded call.                                                                                  
-                                                                                                    
-                                                                                                    
                                                                                                     
                                                                                                     
                                                                                                     
@@ -38,7 +38,9 @@ exports[`next layout removes the top bar and role labels: next-conversation-100x
 
 exports[`next layout keeps tool cards outside the assistant rule: next-tools-120x34 1`] = `
 "                                                                                                                        
-  Fix the cancellation path so a pending approval leaves no dangling tool call.                                         
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮  
+  │  Fix the cancellation path so a pending approval leaves no dangling tool call.                                   │  
+  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯  
                                                                                                                         
   I found the subtraction bug.                                                                                          
                                                                                                                         
@@ -51,8 +53,6 @@ exports[`next layout keeps tool cards outside the assistant rule: next-tools-120
   │    1 - return a - b                                         1 + return a + b                                        
   │                                                                                                                     
   └───────────────────────────────────────────────────────────────────────────────────────────────────────────────────  
-                                                                                                                        
-                                                                                                                        
                                                                                                                         
                                                                                                                         
                                                                                                                         
@@ -112,7 +112,9 @@ exports[`next layout renders a mermaid fence as diagram art: next-mermaid-100x32
 
 exports[`next layout places permission in the transcript and styles the help modal: next-inline-permission-100x30 1`] = `
 "                                                                                                    
-  Fix the cancellation path so a pending approval leaves no dangling tool call.                     
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────╮  
+  │  Fix the cancellation path so a pending approval leaves no dangling tool call.               │  
+  ╰──────────────────────────────────────────────────────────────────────────────────────────────╯  
                                                                                                     
   The loop persists the assistant tool call before dispatch. Cancellation must settle every         
   unrecorded call.                                                                                  
@@ -122,8 +124,6 @@ exports[`next layout places permission in the transcript and styles the help mod
      $ pytest -q                                                                                    
                                                                                                     
      [o] allow once   [s] allow session   [a] always allow   [d] deny + reason                      
-                                                                                                    
-                                                                                                    
                                                                                                     
                                                                                                     
                                                                                                     

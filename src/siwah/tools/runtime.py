@@ -6,6 +6,7 @@ import asyncio
 import html
 import ipaddress
 import re
+from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin
 
@@ -15,7 +16,7 @@ from pydantic import ValidationError
 from ..core.questions import Question
 from ..jobs import safe_environment, stop_and_drain
 from ..kernel.secrets import redact_secrets
-from ..permissions.policy import PermissionRequest
+from ..permissions.policy import PermissionRequest, command_segments
 from ..shell import captured_argv, captured_spawn_options, shell_argv
 from ..shell import terminate_captured_tree as terminate_process_tree
 from .base import (
@@ -29,20 +30,63 @@ from .base import (
     string_property,
 )
 
-_LONG_RUNNING = (
-    r"\bhttp\.server\b",
-    r"\buvicorn\b",
-    r"\bgunicorn\b",
-    r"\bflask\s+run\b",
-    r"\bnpm\s+(?:run\s+)?(?:dev|serve|start)\b",
-    r"\bnext\s+dev\b",
-    r"\bwebpack\s+serve\b",
-    r"\bvite(?:\s|$)",
-)
+_SERVER_PROGRAMS = {"uvicorn", "gunicorn"}
+_SERVER_MODULES = {"http.server", "uvicorn", "gunicorn"}
+
+
+def _program_name(token: str) -> str:
+    name = Path(token).name.casefold()
+    for suffix in (".exe", ".com", ".bat", ".cmd"):
+        if name.endswith(suffix):
+            return name[: -len(suffix)]
+    return name
 
 
 def _looks_long_running(command: str) -> bool:
-    return any(re.search(pattern, command, flags=re.IGNORECASE) for pattern in _LONG_RUNNING)
+    return any(_segment_is_server(tokens) for tokens in command_segments(command))
+
+
+def _segment_is_server(tokens: list[str]) -> bool:
+    if not tokens:
+        return False
+    program = _program_name(tokens[0])
+    args = [token.casefold() for token in tokens[1:]]
+    if program in _SERVER_PROGRAMS:
+        return True
+    if program == "vite":
+        return args[:1] != ["build"]
+    if program == "next":
+        return "dev" in args
+    if program == "webpack":
+        return "serve" in args
+    if program == "flask":
+        return "run" in args
+    if program == "django-admin":
+        return "runserver" in args
+    if program in {"npm", "pnpm", "yarn", "bun"}:
+        return args[:1] in (["dev"], ["serve"], ["start"]) or args[:2] in (
+            ["run", "dev"],
+            ["run", "serve"],
+            ["run", "start"],
+        )
+    if program in {"npx", "pnpx"}:
+        return bool(args) and _segment_is_server(args)
+    if program == "uv":
+        return args[:1] == ["run"] and _segment_is_server(args[1:])
+    if program in {"python", "python3", "py"}:
+        if "-m" in args:
+            position = args.index("-m")
+            module = args[position + 1] if position + 1 < len(args) else ""
+            if module in _SERVER_MODULES:
+                return True
+            if module == "flask" and "run" in args[position + 2 :]:
+                return True
+        return any(arg.endswith("manage.py") for arg in args) and "runserver" in args
+    if program in {"bash", "sh", "zsh", "cmd", "powershell", "pwsh"}:
+        for position, arg in enumerate(args):
+            if arg == "/c" or (arg.startswith("-") and "c" in arg[1:]):
+                return _looks_long_running(" ".join(args[position + 1 :]))
+    return False
 
 
 class BashTool(Tool):
@@ -56,7 +100,7 @@ class BashTool(Tool):
     parameters = object_schema(
         {
             "command": string_property("Shell command to run."),
-            "timeout_s": integer_property("Timeout in seconds.", 120),
+            "timeout_s": integer_property("Timeout in seconds (default 300, max 600).", 300),
             "background": {
                 "type": "boolean",
                 "description": "Start a background job instead of waiting for completion.",
@@ -86,7 +130,7 @@ class BashTool(Tool):
             )
         )
         if not allowed:
-            return ToolResult.failure(reason or "Command denied")
+            return ToolResult.failure(reason or "Command denied", error_kind="policy")
         if bool(arguments.get("background")):
             if context.sandbox is not None:
                 return ToolResult.failure(
@@ -112,7 +156,9 @@ class BashTool(Tool):
         if _looks_long_running(command):
             return ToolResult.failure(
                 "This command looks like a long-running server or watcher. "
-                "Re-run bash with background=true so the session can continue."
+                "Use background=true and poll it with jobs, or run a bounded test with "
+                "timeout_s. Do not repeat it unchanged.",
+                error_kind="long_running",
             )
         timeout = min(float(arguments.get("timeout_s", context.agent_config.bash_timeout_s)), 600.0)
         if context.sandbox is not None:
@@ -122,7 +168,11 @@ class BashTool(Tool):
                 output=redact_secrets(sandboxed.output),
                 error=None
                 if sandboxed.ok
-                else f"Sandbox command exited with {sandboxed.returncode}",
+                else (
+                    f"Sandbox command exited with {sandboxed.returncode}. This is command "
+                    "output, not a harness failure; inspect it and change the command."
+                ),
+                error_kind=None if sandboxed.ok else "exit_status",
                 data={"exit_code": sandboxed.returncode, "sandbox": sandboxed.backend},
             )
         process = await asyncio.create_subprocess_exec(
@@ -143,16 +193,25 @@ class BashTool(Tool):
         except TimeoutError:
             data = await stop_and_drain(process, reader, terminate=terminate_process_tree)
             partial = redact_secrets(data.decode("utf-8", errors="replace"))
-            message = f"Command timed out after {timeout:g}s: {shown_command}"
+            message = (
+                f"Command timed out after {timeout:g}s: {shown_command}. "
+                "Increase timeout_s (max 600), run a server with background=true, or split "
+                "the command. Do not repeat it unchanged."
+            )
             if partial:
                 message += f"\n\nPartial output before timeout:\n{partial}"
-            return ToolResult.failure(message)
+            return ToolResult.failure(message, error_kind="timeout")
         output = redact_secrets(stdout.decode("utf-8", errors="replace"))
         if process.returncode != 0:
             return ToolResult(
                 ok=False,
                 output=output,
-                error=f"Command exited with status {process.returncode}",
+                error=(
+                    f"Command exited with status {process.returncode}. This is command output, "
+                    "not a harness failure; inspect it and change the command or code. Do not "
+                    "repeat it unchanged."
+                ),
+                error_kind="exit_status",
             )
         return ToolResult.success(output or "(no output)", data={"exit_code": 0})
 

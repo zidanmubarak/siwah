@@ -37,6 +37,8 @@ _RUNTIME_DIRECTORIES = (
 )
 _RUNTIME_FILES = ("auth.json", "runtime.json", "supervisor.key", "harness/mcp.json")
 _CREDENTIAL_NAMES = {".env", ".git-credentials", ".netrc", "_netrc"}
+_ENV_TEMPLATES = {".env.example", ".env.sample", ".env.template", "env.example", "env.sample"}
+_SHELL_PROGRAMS = {"sh", "bash", "zsh", "dash", "ksh", "cmd", "powershell", "pwsh"}
 
 
 class PathGuardError(RuntimeError):
@@ -119,13 +121,16 @@ class PermissionPolicy:
             if self._is_private_runtime(path) or self._is_private_runtime(resolved):
                 return True
             parts = tuple(part.lower() for part in resolved.parts)
+            name = resolved.name.lower()
             if (
-                resolved.name.lower() in _CREDENTIAL_NAMES
-                or resolved.name.lower().startswith(".env.")
-                or ".ssh" in parts
+                ".ssh" in parts
                 or parts[-2:] == (".aws", "credentials")
                 or (".config", "gcloud") in pairwise(parts)
             ):
+                return True
+            if name in _ENV_TEMPLATES:
+                return False
+            if name in _CREDENTIAL_NAMES or name.startswith(".env."):
                 return True
             candidates.append(resolved.relative_to(self.workspace).as_posix())
         except (OSError, ValueError):
@@ -152,13 +157,33 @@ class PermissionPolicy:
     def _shell_mentions_secret_path(self, command: str) -> bool:
         if self.is_secret(self.workspace):
             return True
+        cwd = self.workspace
         for tokens in _command_segments(command):
-            for argument in tokens[1:]:
+            program = _program_name(tokens[0])
+            arguments = tokens[1:]
+            if program in {"cd", "pushd", "chdir"}:
+                target = next((arg for arg in arguments if not arg.startswith("-")), "")
+                if target and "$" not in target and "`" not in target:
+                    path = Path(target).expanduser()
+                    resolved = path if path.is_absolute() else cwd / path
+                    try:
+                        resolved = resolved.resolve(strict=False)
+                    except OSError:
+                        continue
+                    if self.is_secret(resolved):
+                        return True
+                    cwd = resolved
+                continue
+            for argument in arguments:
                 if argument.startswith("-") and "=" in argument:
                     argument = argument.split("=", 1)[1].strip("'\"")
                 try:
                     name = re.sub(r"^\d*[<>]+", "", argument).strip("'\"")
-                    if name and self.is_secret(self.workspace / Path(name).expanduser()):
+                    if not name or name.startswith("<<") or name in {"|", "&&", "||"}:
+                        continue
+                    path = Path(name).expanduser()
+                    resolved = path if path.is_absolute() else cwd / path
+                    if self.is_secret(resolved):
                         return True
                 except (OSError, RuntimeError, ValueError):
                     continue
@@ -252,7 +277,64 @@ _DESTRUCTIVE = [
 ]
 
 
+_HEREDOC_MARKER = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_-]*)\1")
+
+
+def _heredoc_markers(line: str) -> list[tuple[str, bool]]:
+    """Return heredoc delimiters that are outside quotes and comments."""
+
+    markers: list[tuple[str, bool]] = []
+    quote = ""
+    escaped = False
+    index = 0
+    while index < len(line):
+        character = line[index]
+        if escaped:
+            escaped = False
+        elif quote:
+            if character == "\\" and quote == '"':
+                escaped = True
+            elif character == quote:
+                quote = ""
+        elif character in {"'", '"'}:
+            quote = character
+        elif character == "#" and (index == 0 or line[index - 1].isspace()):
+            break
+        elif line.startswith("<<", index) and not line.startswith("<<<", index):
+            match = _HEREDOC_MARKER.match(line, index)
+            if match:
+                markers.append((match.group(2), line.startswith("<<-", index)))
+                index = match.end()
+                continue
+        index += 1
+    return markers
+
+
+def _strip_heredocs(command: str) -> str:
+    lines = command.splitlines()
+    kept: list[str] = []
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        kept.append(line)
+        index += 1
+        for delimiter, strip_tabs in _heredoc_markers(line):
+            while index < len(lines):
+                candidate = lines[index]
+                index += 1
+                if (candidate.lstrip(chr(9)) if strip_tabs else candidate) == delimiter:
+                    break
+    return chr(10).join(kept)
+
+
+def command_segments(command: str) -> list[list[str]]:
+    """Return executable shell segments without heredoc bodies."""
+
+    return _command_segments(command)
+
+
 def _command_segments(command: str) -> list[list[str]]:
+    command = _strip_heredocs(command)
     normalized = command.replace("\r", "\n")
     for separator in ("&&", "||", ";", "|", "\n"):
         normalized = normalized.replace(separator, "\n")
@@ -279,6 +361,30 @@ def _program_name(token: str) -> str:
     return name
 
 
+def _shell_command_text(program: str, arguments: list[str]) -> str:
+    """Return the command passed to a shell's inline-command flag."""
+
+    lowered = [argument.casefold() for argument in arguments]
+    if program == "cmd":
+        flags = {"/c", "/k"}
+    elif program in {"powershell", "pwsh"}:
+        flags = {"-command", "-c"}
+    else:
+        for index, argument in enumerate(lowered):
+            if (
+                len(argument) > 1
+                and argument[0] == "-"
+                and argument[1] != "-"
+                and "c" in argument[1:]
+            ):
+                return " ".join(arguments[index + 1 :])
+        return ""
+    for index, argument in enumerate(lowered):
+        if argument in flags:
+            return " ".join(arguments[index + 1 :])
+    return ""
+
+
 def _is_root_target(token: str) -> bool:
     cleaned = token.strip("'\"").casefold()
     if cleaned in {"/", "/*", "~", "~/*", "c:\\", "c:/", "c:\\*", "c:/*"}:
@@ -295,12 +401,10 @@ def _is_catastrophic_command(command: str) -> bool:
         args = [token.casefold() for token in tokens[1:]]
         if program in {"shutdown", "reboot", "halt", "poweroff"}:
             return True
-        if program in {"sh", "bash", "zsh", "dash", "ksh", "cmd", "powershell", "pwsh"}:
-            for position, arg in enumerate(args):
-                if arg == "/c" or (arg.startswith("-") and "c" in arg[1:]):
-                    inner = " ".join(args[position + 1 :])
-                    if inner and _is_catastrophic_command(inner):
-                        return True
+        if program in _SHELL_PROGRAMS:
+            inner = _shell_command_text(program, tokens[1:])
+            if inner and _is_catastrophic_command(inner):
+                return True
         if program == "mkfs" or program.startswith("mkfs."):
             return True
         if (
