@@ -2,7 +2,9 @@
 
 siwah's TUI is built with OpenTUI and Solid. It targets modern terminals with
 ANSI, Unicode, and reasonably fast rendering. This page records what was actually
-verified for the 1.4.9 release and what remains untested.
+verified before the 1.5.0 TUI redesign and what remains untested. The 1.5.0
+transcript and dock redesign has virtual-renderer test and snapshot coverage; a
+fresh real-terminal matrix has not been completed.
 
 “Verified” means there is release evidence for that environment: an end-to-end
 PTY run, a captured terminal session, or the TUI test and snapshot suite. It is

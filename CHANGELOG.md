@@ -3,7 +3,7 @@
 All notable public changes are recorded here. The format follows Keep a
 Changelog, and the project uses semantic versioning.
 
-## [Unreleased]
+## [1.5.0] — 2026-12-07
 
 ### Added
 
@@ -16,9 +16,7 @@ Changelog, and the project uses semantic versioning.
 - Redesign the transcript around the composer dock. User prompts now render as a distinct prompt surface, assistant prose stays borderless, and task progress collapses to one flow row by default.
 - Improve markdown rendering with syntax-highlighted fences, compact inline code, wrapped tables, and mermaid fallbacks.
 - Remove the permanent top bar and move session, run, queue, context, and workspace status into the activity line and footer.
-
 - Expand the default system prompt with detailed working discipline: determine scope from the request, prefer the smallest correct change, treat verification as read-only, report out-of-scope bugs separately, avoid editing tests to make checks pass, use dedicated tools, preserve user work, and do not commit unless asked. Unedited default prompts upgrade on the next launch; customized prompts are preserved.
-- Render user prompts in the TUI as rounded, tinted cards in both the classic and next layouts, without role labels, so they are visually distinct from assistant prose and tool cards.
 
 ### Fixed
 
