@@ -5,7 +5,17 @@ Changelog, and the project uses semantic versioning.
 
 ## [Unreleased]
 
+### Added
+
+- Add the Zen TUI layout: a centered welcome composer, activity and context pulse lines, dock palette, floating dialogs, task flow, permission and question gates, and session navigation without a permanent top bar.
+- Add terminal-style tool cards with copy controls, syntax-highlighted code and diffs, bounded large output, and clearer expand/collapse behavior.
+- Add serialized session polling, resilient toast lifecycle handling, and draft preservation across dialogs, gates, resizes, and session switches.
+
 ### Changed
+
+- Redesign the transcript around the composer dock. User prompts now render as a distinct prompt surface, assistant prose stays borderless, and task progress collapses to one flow row by default.
+- Improve markdown rendering with syntax-highlighted fences, compact inline code, wrapped tables, and mermaid fallbacks.
+- Remove the permanent top bar and move session, run, queue, context, and workspace status into the activity line and footer.
 
 - Expand the default system prompt with detailed working discipline: determine scope from the request, prefer the smallest correct change, treat verification as read-only, report out-of-scope bugs separately, avoid editing tests to make checks pass, use dedicated tools, preserve user work, and do not commit unless asked. Unedited default prompts upgrade on the next launch; customized prompts are preserved.
 - Render user prompts in the TUI as rounded, tinted cards in both the classic and next layouts, without role labels, so they are visually distinct from assistant prose and tool cards.
