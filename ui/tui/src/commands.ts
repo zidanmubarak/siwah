@@ -35,7 +35,7 @@ export const commands: Command[] = [
     description: "Cycle ask, auto-edit, and yolo permission modes (AUTO badge in yolo)",
   },
   { name: "/reasoning", description: "Show or hide model reasoning" },
-  { name: "/todos", description: "Show or hide the task plan" },
+  { name: "/todos", description: "Open the full task plan" },
   {
     name: "/tools",
     description: "Expand or collapse the latest tool group's output",
@@ -104,9 +104,41 @@ export function fuzzyMatch(query: string, value: string): number {
   return score + Math.max(0, 10 - haystack.length) / 10
 }
 
+/** Built-in names win over custom duplicates, matching the command dispatcher. */
+export function commandCatalog(extra: Command[] = []): Command[] {
+  const seen = new Set<string>()
+  return [...commands, ...extra].filter((command) => {
+    const key = command.name.toLowerCase()
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+
+/** Explicit palette search: prefer name matches, then descriptions. */
+export function searchCommands(query: string, extra: Command[] = []): Command[] {
+  const clean = query.trim().replace(/^\/+/, "")
+  const all = commandCatalog(extra)
+  if (!clean) return all
+  return all
+    .map((command) => ({
+      command,
+      nameScore: fuzzyMatch(clean, command.name.replace(/^\//, "")),
+      detailScore: fuzzyMatch(clean, command.description),
+    }))
+    .filter((item) => item.nameScore >= 0 || item.detailScore >= 0)
+    .sort(
+      (a, b) =>
+        Number(b.nameScore >= 0) - Number(a.nameScore >= 0) ||
+        b.nameScore - a.nameScore ||
+        b.detailScore - a.detailScore,
+    )
+    .map((item) => item.command)
+}
+
 export function filterCommands(query: string, extra: Command[] = []): Command[] {
   const clean = query.trim().replace(/^\/+/, "")
-  const all = [...commands, ...extra]
+  const all = commandCatalog(extra)
   if (!clean) return all
   return all
     .map((command) => ({

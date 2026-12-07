@@ -1,8 +1,9 @@
 import { TextAttributes } from "@opentui/core"
 import { render as renderMermaid, sourceBox } from "lovely-mermaid"
 import { createMemo, Index, Match, Show, Switch } from "solid-js"
-
-import { useDimensions, useLayout, useStore, useTheme } from "./context"
+import { CodeBlock as PrismCodeBlock } from "./CodeBlock"
+import { useDimensions, useLayout, useTheme } from "./context"
+import { classifyMarkdown, type MarkdownRow } from "./prism"
 
 /**
  * Small streaming markdown renderer.
@@ -14,35 +15,7 @@ import { useDimensions, useLayout, useStore, useTheme } from "./context"
  * rules, and pipe tables) and remains differential because it is made of Text
  * renderables.
  */
-type MarkdownRow = { text: string; code: boolean; lang?: string }
-
-export function classifyMarkdown(content: string): MarkdownRow[] {
-  let fence: string | null = null
-  let language: string | undefined
-  const rows: MarkdownRow[] = []
-  for (const line of content.split("\n")) {
-    const marker = /^\s*(```+|~~~+)\s*([^\s`]*)/.exec(line)
-    if (marker) {
-      const kind = marker[1]?.[0] ?? "`"
-      if (fence === null) {
-        fence = kind
-        language = marker[2]?.toLowerCase() === "mermaid" ? "mermaid" : undefined
-        continue
-      }
-      if (fence === kind) {
-        fence = null
-        language = undefined
-        continue
-      }
-    }
-    rows.push(
-      language === "mermaid"
-        ? { text: line, code: true, lang: language }
-        : { text: line, code: fence !== null },
-    )
-  }
-  return rows
-}
+export { classifyMarkdown } from "./prism"
 
 type InlineKind = "text" | "code" | "bold" | "italic" | "bolditalic" | "strike" | "link" | "image"
 
@@ -51,7 +24,7 @@ export type InlineSegment = { text: string; kind: InlineKind; href?: string }
 type Align = "left" | "center" | "right"
 type LineBlock = { kind: "line"; text: string; code: boolean }
 type HeadingBlock = { kind: "heading"; text: string; depth: number }
-type CodeBlock = { kind: "code"; lines: string[] }
+type CodeBlock = { kind: "code"; lines: string[]; language: string }
 type MermaidBlock = { kind: "mermaid"; lines: string[] }
 type TableBlock = { kind: "table"; header: string[]; rows: string[][]; align: Align[] }
 export type MarkdownBlock = LineBlock | HeadingBlock | CodeBlock | MermaidBlock | TableBlock
@@ -137,11 +110,15 @@ export function markdownBlocks(rows: MarkdownRow[]): MarkdownBlock[] {
     if (row.code) {
       const lines: string[] = []
       let next = index
-      while (next < rows.length && rows[next].code) {
+      while (next < rows.length && rows[next].code && rows[next].fenceId === row.fenceId) {
         lines.push(rows[next].text)
         next += 1
       }
-      blocks.push(row.lang === "mermaid" ? { kind: "mermaid", lines } : { kind: "code", lines })
+      blocks.push(
+        row.lang === "mermaid"
+          ? { kind: "mermaid", lines }
+          : { kind: "code", lines, language: row.lang ?? "text" },
+      )
       index = next
       continue
     }
@@ -210,13 +187,8 @@ function plainCell(value: string): string {
 }
 
 function useContentWidth() {
-  const store = useStore()
   const dimensions = useDimensions()
-  return () => {
-    const total = dimensions().width
-    const panel = store.todos().length > 0 && !store.todosHidden() && total >= 100 ? 34 : 0
-    return Math.max(24, total - panel - 10)
-  }
+  return () => Math.max(24, dimensions().width - 10)
 }
 
 function wrapCell(value: string, width: number): string[] {
@@ -362,28 +334,6 @@ function MarkdownTable(props: {
   )
 }
 
-function CodeBlockView(props: { lines: string[] }) {
-  const theme = useTheme()
-  const layout = useLayout()
-  return (
-    <box
-      flexDirection="column"
-      width="100%"
-      backgroundColor={theme.panel}
-      {...(layout === "next" ? {} : { border: ["left"] as const, borderColor: theme.border })}
-      paddingLeft={1}
-    >
-      <Index each={props.lines}>
-        {(line) => (
-          <text fg={theme.user} wrapMode="word">
-            {line() || " "}
-          </text>
-        )}
-      </Index>
-    </box>
-  )
-}
-
 function MermaidBlockView(props: { lines: string[]; width: number }) {
   const theme = useTheme()
   const layout = useLayout()
@@ -425,7 +375,7 @@ function MermaidBlockView(props: { lines: string[]; width: number }) {
 function HeadingView(props: { text: string }) {
   const theme = useTheme()
   return (
-    <text fg={theme.text} attributes={TextAttributes.BOLD} wrapMode="word">
+    <text fg={theme.accent} attributes={TextAttributes.BOLD} wrapMode="word">
       {inline(props.text, theme)}
     </text>
   )
@@ -484,7 +434,9 @@ function LineView(props: { text: string; code: boolean; width: number }) {
       attributes={line().bold ? TextAttributes.BOLD : 0}
       wrapMode="word"
     >
-      <span style={{ fg: theme.dim }}>{line().prefix}</span>
+      <span style={{ fg: line().tone === "quote" ? theme.dim : theme.accent }}>
+        {line().prefix}
+      </span>
       {line().tone === "code" ? line().body || " " : inline(line().body || " ", theme)}
     </text>
   )
@@ -507,7 +459,7 @@ function BlockView(props: { block: MarkdownBlock; width: number }) {
         />
       </Match>
       <Match when={props.block.kind === "code"}>
-        <CodeBlockView lines={code().lines} />
+        <PrismCodeBlock lines={code().lines} language={code().language} width={props.width} />
       </Match>
       <Match when={props.block.kind === "mermaid"}>
         <MermaidBlockView lines={mermaid()?.lines ?? []} width={props.width} />

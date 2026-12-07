@@ -5,7 +5,7 @@ import { classifyMarkdown, markdownBlocks, parseInline } from "../src/ui/Markdow
 test("code fences toggle deterministically without leaking state", () => {
   const rows = classifyMarkdown("before\n```ts\nconst x = 1\n```\nafter\n")
   expect(rows[0]).toEqual({ text: "before", code: false })
-  expect(rows[1]).toEqual({ text: "const x = 1", code: true })
+  expect(rows[1]).toEqual({ text: "const x = 1", code: true, lang: "typescript", fenceId: 1 })
   expect(rows[2]).toEqual({ text: "after", code: false })
 
   const second = classifyMarkdown("plain\n")
@@ -46,7 +46,7 @@ test("fenced code groups into one code block", () => {
   const blocks = markdownBlocks(classifyMarkdown("before\n```py\na = 1\nb = 2\n```\nafter\n"))
   expect(blocks).toEqual([
     { kind: "line", text: "before", code: false },
-    { kind: "code", lines: ["a = 1", "b = 2"] },
+    { kind: "code", lines: ["a = 1", "b = 2"], language: "python" },
     { kind: "line", text: "after", code: false },
     { kind: "line", text: "", code: false },
   ])

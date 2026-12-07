@@ -1,10 +1,11 @@
 import { type ScrollBoxRenderable, TextAttributes } from "@opentui/core"
 import { useKeyboard } from "@opentui/solid"
-import type { JSX } from "solid-js"
+import { createMemo, type JSX, Show } from "solid-js"
 import { overlayBackground } from "../theme"
 import { clipCells } from "../util"
 
 import { useDimensions, useLayout, useStore, useTheme } from "./context"
+import { floatBounds } from "./float"
 
 export function Modal(props: {
   title: string
@@ -20,17 +21,23 @@ export function Modal(props: {
   const layout = useLayout()
   const next = () => layout === "next"
   const dimensions = useDimensions()
-  const width = () =>
-    Math.max(40, Math.min(props.width ?? (next() ? 72 : 76), dimensions().width - 4))
-  const height = () => Math.max(8, Math.min(props.height ?? 22, dimensions().height - 4))
-  const left = () => Math.max(0, Math.floor((dimensions().width - width()) / 2))
-  const top = () => Math.max(0, Math.floor((dimensions().height - height()) / 2))
+  const bounds = createMemo(() =>
+    floatBounds(
+      dimensions().width,
+      dimensions().height,
+      props.width ?? (next() ? 72 : 76),
+      props.height ?? 22,
+    ),
+  )
+  const dismissible = () => props.escapeCloses !== false || Boolean(props.onDismiss)
+  const dismiss = () => (props.onDismiss ?? (() => store.closeDialog()))()
+  const showClose = () => dismissible() && bounds().width >= 16
   let body: ScrollBoxRenderable | undefined
   useKeyboard((key) => {
     if (!store.dialog()) return
     if (key.name === "escape" && props.escapeCloses !== false) {
       key.stopPropagation()
-      store.closeDialog()
+      dismiss()
     } else if (props.scrollable !== false && (key.name === "pageup" || key.name === "pagedown")) {
       key.stopPropagation()
       body?.scrollBy(
@@ -49,46 +56,52 @@ export function Modal(props: {
         width="100%"
         height="100%"
         zIndex={99}
+        onMouseDown={(event) => event.stopPropagation()}
         backgroundColor={overlayBackground(theme, "background")}
       />
       <box
         position="absolute"
-        left={left()}
-        top={top()}
-        width={width()}
-        height={height()}
+        id="zen-float"
+        left={bounds().left}
+        top={bounds().top}
+        width={bounds().width}
+        height={bounds().height}
         zIndex={100}
-        {...(next()
-          ? { border: ["top", "bottom"] as const, borderColor: theme.border }
-          : { border: true as const, borderStyle: "rounded" as const, borderColor: theme.border })}
+        border={false}
         backgroundColor={overlayBackground(theme)}
         flexDirection="column"
-        paddingX={next() ? 2 : 1}
+        paddingX={bounds().paddingX}
       >
         <box
           flexDirection="row"
-          height={2}
+          height={Math.min(2, bounds().height)}
           flexShrink={0}
           justifyContent="space-between"
-          paddingX={1}
+          paddingX={bounds().width >= 12 ? 1 : 0}
         >
           <text
-            fg={theme.accent}
+            fg={theme.text}
             attributes={TextAttributes.BOLD}
             flexGrow={1}
             minWidth={0}
             wrapMode="none"
           >
-            {clipCells(props.title, width() - 15)}
+            {clipCells(props.title, Math.max(1, bounds().contentWidth - (showClose() ? 6 : 0)))}
           </text>
-          <text
-            fg={theme.muted}
-            width={5}
-            flexShrink={0}
-            onMouseDown={() => (props.onDismiss ?? (() => store.closeDialog()))()}
-          >
-            {"esc ×"}
-          </text>
+          <Show when={showClose()}>
+            <text
+              fg={theme.muted}
+              width={5}
+              flexShrink={0}
+              wrapMode="none"
+              onMouseDown={(event) => {
+                event.stopPropagation()
+                if (event.button === 0) dismiss()
+              }}
+            >
+              {"esc ×"}
+            </text>
+          </Show>
         </box>
         <scrollbox
           id="dialog-body"
@@ -100,7 +113,7 @@ export function Modal(props: {
           width="100%"
           scrollX={false}
           scrollbarOptions={{ visible: false }}
-          contentOptions={{ paddingX: 1 }}
+          contentOptions={{ paddingX: bounds().width >= 12 ? 1 : 0 }}
           scrollY={props.scrollable !== false}
         >
           {props.children}

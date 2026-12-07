@@ -2,9 +2,9 @@
 
 exports[`next layout removes the top bar and renders user prompts as cards: next-conversation-100x32 1`] = `
 "                                                                                                    
-  ╭──────────────────────────────────────────────────────────────────────────────────────────────╮  
-  │  Fix the cancellation path so a pending approval leaves no dangling tool call.               │  
-  ╰──────────────────────────────────────────────────────────────────────────────────────────────╯  
+                                                                                                    
+   › Fix the cancellation path so a pending approval leaves no dangling tool call.                  
+                                                                                                    
                                                                                                     
   The loop persists the assistant tool call before dispatch. Cancellation must settle every         
   unrecorded call.                                                                                  
@@ -27,32 +27,29 @@ exports[`next layout removes the top bar and renders user prompts as cards: next
                                                                                                     
                                                                                                     
                                                                                                     
-  ────────────────────────────────────────────────────────────────────────────────────────────────  
+     › Ask anything about your code…                                                                
                                                                                                     
-      Ask siwah to change something…                                                                
+      build  · mock/model-a · ask                                               tab switch mode     
                                                                                                     
-  mock/model-a · build · ask                                                                 ctx —  
-  0 tok · cost —                                                     siwah  ·  enter send · ctrl+p  
+  enter send · shift+enter newline                                                 ctrl+p commands  
+  ctx ░░░░░░░░░░ — · effort auto · session 0 tok · cost —                                    siwah  
 "
 `;
 
 exports[`next layout keeps tool cards outside the assistant rule: next-tools-120x34 1`] = `
 "                                                                                                                        
-  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮  
-  │  Fix the cancellation path so a pending approval leaves no dangling tool call.                                   │  
-  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯  
+                                                                                                                        
+   › Fix the cancellation path so a pending approval leaves no dangling tool call.                                      
+                                                                                                                        
                                                                                                                         
   I found the subtraction bug.                                                                                          
                                                                                                                         
-  │ ▸ read_file  math_utils.py                                                                                    12ms  
+  ✓ ▸ Read math_utils.py                                                                                          12ms  
                                                                                                                         
-  │                                                                                                                     
-  │  math_utils.py                                                                                       +1 -1 split    
-  │   Before                                                   After                                                    
-  │ @@ -1 +1 @@                                                                                                         
-  │    1 - return a - b                                         1 + return a + b                                        
-  │                                                                                                                     
-  └───────────────────────────────────────────────────────────────────────────────────────────────────────────────────  
+    math_utils.py                                                                            +1 -1 split · auto copy    
+     Before                                                   After                                                     
+   @@ -1 +1 @@                                                                                                          
+      1 - return a - b                                         1 + return a + b                                         
                                                                                                                         
                                                                                                                         
                                                                                                                         
@@ -65,12 +62,15 @@ exports[`next layout keeps tool cards outside the assistant rule: next-tools-120
                                                                                                                         
                                                                                                                         
                                                                                                                         
-  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────  
                                                                                                                         
-      Ask siwah to change something…                                                                                    
                                                                                                                         
-  mock/model-a · build · ask                                                                                     ctx —  
-  0 tok · cost —                                                                         siwah  ·  enter send · ctrl+p  
+                                                                                                                        
+     › Ask anything about your code…                                                                                    
+                                                                                                                        
+      build  · mock/model-a · ask                                                                   tab switch mode     
+                                                                                                                        
+  enter send · shift+enter newline                                                                     ctrl+p commands  
+  ctx ░░░░░░░░░░░░░░░░ — · effort auto · session 0 tok · cost —                                                  siwah  
 "
 `;
 
@@ -101,46 +101,46 @@ exports[`next layout renders a mermaid fence as diagram art: next-mermaid-100x32
                                                                                                     
                                                                                                     
                                                                                                     
-  ────────────────────────────────────────────────────────────────────────────────────────────────  
+     › Ask anything about your code…                                                                
                                                                                                     
-      Ask siwah to change something…                                                                
+      build  · mock/model-a · ask                                               tab switch mode     
                                                                                                     
-  mock/model-a · build · ask                                                                 ctx —  
-  0 tok · cost —                                                     siwah  ·  enter send · ctrl+p  
+  enter send · shift+enter newline                                                 ctrl+p commands  
+  ctx ░░░░░░░░░░ — · effort auto · session 0 tok · cost —                                    siwah  
 "
 `;
 
 exports[`next layout places permission in the transcript and styles the help modal: next-inline-permission-100x30 1`] = `
 "                                                                                                    
-  ╭──────────────────────────────────────────────────────────────────────────────────────────────╮  
-  │  Fix the cancellation path so a pending approval leaves no dangling tool call.               │  
-  ╰──────────────────────────────────────────────────────────────────────────────────────────────╯  
+                                                                                                    
+   › Fix the cancellation path so a pending approval leaves no dangling tool call.                  
+                                                                                                    
                                                                                                     
   The loop persists the assistant tool call before dispatch. Cancellation must settle every         
   unrecorded call.                                                                                  
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
                                                                                                     
     ! permission required bash                                                     [v] view full    
                                                                                                     
      $ pytest -q                                                                                    
                                                                                                     
      [o] allow once   [s] allow session   [a] always allow   [d] deny + reason                      
+    Enter allow once · Esc deny                                                                     
                                                                                                     
                                                                                                     
-                                                                                                    
-                                                                                                    
-                                                                                                    
-                                                                                                    
-                                                                                                    
-                                                                                                    
-                                                                                                    
-                                                                                                    
-                                                                                                    
-  ────────────────────────────────────────────────────────────────────────────────────────────────  
-                                                                                                    
-      Ask siwah to change something…                                                                
-                                                                                                    
-  mock/model-a · build · ask                                                                 ctx —  
-  0 tok · cost —                                                     siwah  ·  enter send · ctrl+p  
+  ctx ░░░░░░░░░░ — · effort auto · session 0 tok · cost —                                    siwah  
 "
 `;
 
@@ -148,7 +148,6 @@ exports[`next layout places permission in the transcript and styles the help mod
 "                                                                                                    
                                                                                                     
                                                                                                     
-         ──────────────────────────────────────────────────────────────────────────────────         
             help                                                                   esc ×            
                                                                                                     
             siwah TUI                                                                               
@@ -171,7 +170,8 @@ exports[`next layout places permission in the transcript and styles the help mod
               /permissions   cycle ask -> auto-edit -> yolo (AUTO badge in yolo)                    
               /reasoning     show or hide model reasoning                                           
               /update        check GitHub and install a newer version                               
-         ──────────────────────────────────────────────────────────────────────────────────         
+              /quit          exit siwah                                                             
+                                                                                                    
                                                                                                     
                                                                                                     
                                                                                                     

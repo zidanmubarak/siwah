@@ -1,0 +1,95 @@
+import { expect, test } from "bun:test"
+import { testRender } from "@opentui/solid"
+import { createSignal } from "solid-js"
+import { type ToolView, TuiStore } from "../src/state"
+import { resolveTheme } from "../src/theme"
+import { setActiveStore, setActiveTheme } from "../src/ui/context"
+import { ToolCard } from "../src/ui/ToolCard"
+
+function ready() {
+  const store = new TuiStore()
+  store.theme(resolveTheme("obsidian-dark", false))
+  setActiveStore(store)
+  setActiveTheme(store.theme())
+  return store
+}
+
+function tool(overrides: Partial<ToolView> = {}): ToolView {
+  return {
+    id: "terminal",
+    name: "bash",
+    summary: '{"command":"bun test"}',
+    status: "ok",
+    output: "output fixture",
+    error: null,
+    durationMs: 1800,
+    ...overrides,
+  }
+}
+
+test("collapsed shell output uses a single header and opens without replacing the tool", async () => {
+  const store = ready()
+  const setup = await testRender(() => <ToolCard tool={tool()} />, { width: 90, height: 16 })
+  try {
+    await setup.renderOnce()
+    const card = setup.renderer.root.findDescendantById("tool-terminal")
+    expect(card).toBeDefined()
+    expect(setup.captureCharFrame()).toContain("$ bun test")
+    expect(setup.captureCharFrame()).toContain("1.8s")
+    expect(setup.captureCharFrame()).not.toContain("output fixture")
+    store.toggleTool("terminal")
+    await setup.renderOnce()
+    expect(setup.captureCharFrame()).toContain("output fixture")
+    expect(setup.renderer.root.findDescendantById("tool-terminal")).toBe(card)
+    store.toggleTool("terminal")
+    await setup.renderOnce()
+    expect(setup.captureCharFrame()).not.toContain("output fixture")
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
+test("tool status updates retain card identity and errors remain visible collapsed", async () => {
+  ready()
+  const [value, setValue] = createSignal(tool({ status: "running", durationMs: null }))
+  const setup = await testRender(() => <ToolCard tool={value()} />, { width: 90, height: 16 })
+  try {
+    await setup.renderOnce()
+    const card = setup.renderer.root.findDescendantById("tool-terminal")
+    expect(setup.captureCharFrame()).toContain("running")
+    setValue(
+      tool({ status: "error", error: "actual failure\nsecond error line", durationMs: 2100 }),
+    )
+    await setup.renderOnce()
+    expect(setup.captureCharFrame()).toContain("actual failure")
+    expect(setup.captureCharFrame()).not.toContain("second error line")
+    expect(setup.captureCharFrame()).toContain("2.1s")
+    expect(setup.renderer.root.findDescendantById("tool-terminal")).toBe(card)
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
+test("edit summary counts actual changed lines and reveals embedded diff on demand", async () => {
+  const store = ready()
+  const value = tool({ name: "edit_file", summary: "auth.ts", output: "", durationMs: 42 })
+  const diff = {
+    path: "auth.ts",
+    patch: "--- a/auth.ts\n+++ b/auth.ts\n@@ -1 +1,2 @@\n-oldValue\n+newValue\n+extraValue\n",
+  }
+  const setup = await testRender(() => <ToolCard tool={value} diff={diff} />, {
+    width: 90,
+    height: 20,
+  })
+  try {
+    await setup.renderOnce()
+    expect(setup.captureCharFrame()).toContain("Edit auth.ts")
+    expect(setup.captureCharFrame()).toContain("+2 -1")
+    expect(setup.captureCharFrame()).not.toContain("newValue")
+    store.toggleTool("terminal")
+    await setup.renderOnce()
+    expect(setup.captureCharFrame()).toContain("newValue")
+  } finally {
+    setup.renderer.destroy()
+  }
+})

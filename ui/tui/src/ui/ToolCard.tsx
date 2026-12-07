@@ -1,13 +1,13 @@
-import type { MouseEvent } from "@opentui/core"
-import { createMemo, For, Index, Show } from "solid-js"
+import type { BoxRenderable, MouseEvent } from "@opentui/core"
+import { createMemo, createSignal, For, Index, Show } from "solid-js"
 import type { DiffBlock, ToolView } from "../state"
 import { clipCells, clipLines, fileType, toolCallSummary } from "../util"
-
+import { CodeBlock } from "./CodeBlock"
 import { useDimensions, useStore, useTheme } from "./context"
 import { DiffView, parseUnifiedDiff } from "./DiffView"
-import { highlightLine, type SyntaxKind } from "./syntax"
 
-const COLLAPSED_LINES = 4
+import { terminalAction, terminalDuration, terminalStatus } from "./terminalTool"
+
 export const MAX_TOOL_LINES = 1000
 
 export function ToolCard(props: { tool: ToolView; diff?: DiffBlock }) {
@@ -15,76 +15,107 @@ export function ToolCard(props: { tool: ToolView; diff?: DiffBlock }) {
   const theme = useTheme()
   const dimensions = useDimensions()
   let down: { x: number; y: number } | null = null
+  let header: BoxRenderable | undefined
   const isBash = () => props.tool.name === "bash" || props.tool.summary.trimStart().startsWith("$")
   const isEdit = () => props.tool.name === "edit_file" || props.tool.edited === true
   const isWrite = () => props.tool.name === "write_file" && !isEdit()
   const isCode = () => props.tool.name === "read_file" || isWrite()
-  const displayName = () =>
-    isEdit() && props.tool.name !== "edit_notebook" ? "edit_file" : props.tool.name
-  const label = () => {
-    const summary = toolCallSummary(props.tool.name, props.tool.summary)
-    if (!summary) return displayName()
-    if (props.tool.name === "bash" || summary.startsWith("$")) return summary
+  const summary = () => toolCallSummary(props.tool.name, props.tool.summary)
+  const action = () =>
+    terminalAction(props.tool.name, isEdit(), isBash() || summary().startsWith("$"))
+  const target = () => {
+    const value = summary()
+    if (action() === "$") return value.replace(/^\$\s?/, "")
     const cell =
       props.tool.name === "edit_notebook"
         ? /^@@ [^\n]*? @@ (cell \d+ \([^\n]*\))$/m.exec(props.diff?.patch ?? "")?.[1]
         : undefined
-    return `${displayName()}  ${cell ? `${cell} · ` : ""}${summary}`
+    return [cell, value].filter(Boolean).join(" · ")
   }
-  const sidebarWidth = () =>
-    store.todos().length > 0 && !store.todosHidden() && dimensions().width >= 100 ? 35 : 0
-  const labelWidth = () => Math.max(20, dimensions().width - sidebarWidth() - 12)
-  const bodyWidth = () => Math.max(20, dimensions().width - sidebarWidth() - 10)
-  const collapsedLabel = () => clipCells(label().replace(/[\r\n\t]/g, " "), labelWidth())
-  const labelTruncated = () => collapsedLabel() !== label()
-  const labelText = () => (expanded() ? label() : collapsedLabel())
+  const label = () => [action(), target()].filter(Boolean).join(" ")
+  let root: BoxRenderable | undefined
+  const [measuredWidth, setMeasuredWidth] = createSignal(0)
+  const width = () => measuredWidth() || Math.max(0, dimensions().width - 6)
+  const bodyWidth = () => Math.max(1, width() - 4)
+  const expanded = () => store.isToolExpanded(props.tool.id)
+  const status = () => terminalStatus(props.tool.status)
+  const statusColor = () => theme[status().tone]
+  const metadata = () => {
+    const state = props.tool.status
+    const value = [
+      state === "ok" ? (expanded() ? "done" : "") : state,
+      terminalDuration(props.tool.durationMs, state),
+    ]
+      .filter(Boolean)
+      .join(" · ")
+    return clipCells(value, Math.max(0, Math.min(26, width() - 10)))
+  }
+  const diffRows = createMemo(() => (props.diff ? parseUnifiedDiff(props.diff.patch) : []))
+  const counts = createMemo(() => {
+    let added = 0
+    let removed = 0
+    for (const row of diffRows()) {
+      if (row.kind === "add") added += 1
+      if (row.kind === "remove") removed += 1
+    }
+    return { added, removed }
+  })
+  const diffLabel = () => `+${counts().added} -${counts().removed}`
+  const showCounts = () =>
+    Boolean(props.diff) &&
+    !expanded() &&
+    width() >= 38 + Bun.stringWidth(metadata()) + Bun.stringWidth(diffLabel())
+  const labelWidth = () =>
+    Math.max(
+      0,
+      width() -
+        4 -
+        (metadata() ? Bun.stringWidth(metadata()) + 1 : 0) -
+        (showCounts() ? Bun.stringWidth(diffLabel()) + 1 : 0),
+    )
+  const flatTarget = () => target().replace(/[\r\n\t]/g, " ")
+  const fileTarget = () =>
+    ["read_file", "write_file", "edit_file", "read_notebook", "edit_notebook", "list_dir"].includes(
+      props.tool.name,
+    )
+  const actionText = () => (expanded() ? action() : clipCells(action(), labelWidth()))
+  const targetText = () => {
+    if (expanded()) return target() ? ` ${target()}` : ""
+    const budget = labelWidth() - Bun.stringWidth(actionText()) - 1
+    return flatTarget() && budget > 0 ? ` ${clipCells(flatTarget(), budget, fileTarget())}` : ""
+  }
+  const labelTruncated = () => {
+    const prefix = clipCells(action(), labelWidth())
+    const budget = labelWidth() - Bun.stringWidth(prefix) - 1
+    const suffix =
+      flatTarget() && budget > 0 ? ` ${clipCells(flatTarget(), budget, fileTarget())}` : ""
+    return `${prefix}${suffix}` !== label()
+  }
   const outputLines = createMemo(() => {
     const output = (props.tool.output || "").replace(/\r/g, "").replace(/\n+$/, "")
     return output ? output.split("\n") : []
   })
-  const collapsedLines = () => (dimensions().width < 78 ? 2 : COLLAPSED_LINES)
-  const diffRows = createMemo(() => (props.diff ? parseUnifiedDiff(props.diff.patch).length : 0))
-  const compactOutput = () => !isWrite() && !isBash()
   const hasError = () => props.tool.status === "error" && Boolean(props.tool.error?.trim())
   const canExpand = () =>
-    labelTruncated() ||
-    diffRows() > 4 ||
-    (!isEdit() && outputLines().length > (compactOutput() ? 0 : collapsedLines())) ||
-    hasError()
-  const expanded = () => store.isToolExpanded(props.tool.id)
+    labelTruncated() || Boolean(props.diff) || outputLines().length > 0 || hasError()
   const toggle = () => {
-    if (canExpand()) store.toggleTool(props.tool.id)
+    if (canExpand() || expanded()) store.toggleTool(props.tool.id)
   }
   const click = (event: MouseEvent) => {
     if (!down || event.button !== 0) return false
     return Math.abs(event.x - down.x) <= 1 && Math.abs(event.y - down.y) <= 1
   }
-  const lines = createMemo(() => {
-    if (isEdit() || (compactOutput() && !expanded())) return []
-    if (expanded()) return outputLines().slice(0, MAX_TOOL_LINES)
-    return outputLines().slice(0, collapsedLines())
-  })
-  const statusColor = () => {
-    if (props.tool.status === "running") return theme.accent
-    if (props.tool.status === "error") return theme.error
-    return theme.muted
-  }
-  const duration = () => {
-    const value = props.tool.durationMs
-    if (
-      value === null ||
-      value === undefined ||
-      props.tool.status === "running" ||
-      props.tool.status === "skipped"
-    )
-      return ""
-    return value < 1000 ? `${Math.round(value)}ms` : `${(value / 1000).toFixed(1)}s`
-  }
-  const metadata = () => {
-    const status = props.tool.status
-    return [status === "ok" ? (expanded() ? "done" : "") : status, duration()]
-      .filter(Boolean)
-      .join(" · ")
+  const lines = createMemo(() =>
+    expanded() && (!props.diff || props.tool.status === "error")
+      ? outputLines().slice(0, MAX_TOOL_LINES)
+      : [],
+  )
+  // Some failed shell tools only supply output, not a separate error field.
+  const errorExcerpt = () => {
+    const error = props.tool.error?.split(/\r?\n/).find((line) => line.trim())
+    if (error) return error
+    const output = outputLines()
+    return props.tool.status === "error" ? (output[output.length - 1] ?? "") : ""
   }
   const backgroundProgress = () => {
     const job = props.tool.backgroundJob
@@ -93,52 +124,49 @@ export function ToolCard(props: { tool: ToolView; diff?: DiffBlock }) {
     const exit = job.exitCode === null ? "" : ` · exit ${job.exitCode}`
     return `Background job ${job.status} · ${lines}${exit}`
   }
-  const codeFiletype = () => (isCode() ? fileType(label()) : null)
-  const syntaxSegments = (line: string) => highlightLine(line || " ", codeFiletype() ?? "text")
-  const syntaxColor = (kind: SyntaxKind) => {
-    switch (kind) {
-      case "keyword":
-        return theme.accent
-      case "string":
-        return theme.success
-      case "comment":
-        return theme.dim
-      case "number":
-        return theme.warning
-      case "function":
-        return theme.user
-      case "type":
-        return theme.accentAlt
-      case "punctuation":
-        return theme.muted
-      default:
-        return theme.text
-    }
-  }
+  const codeFiletype = () => (isCode() ? fileType(summary()) : null)
 
   return (
     <box
       id={`tool-${props.tool.id}`}
       flexDirection="column"
       width="100%"
-      border={["left"]}
-      borderColor={props.tool.status === "error" ? theme.error : theme.border}
-      backgroundColor={expanded() || isWrite() ? theme.panel : undefined}
-      paddingLeft={1}
+      minWidth={0}
+      ref={(node) => {
+        root = node
+      }}
+      onSizeChange={() => {
+        if (root) setMeasuredWidth(root.width)
+      }}
       onMouseDown={(event) => {
         if (event.button === 0) down = { x: event.x, y: event.y }
       }}
       onMouseUp={(event) => {
-        if (click(event)) toggle()
+        if (click(event)) {
+          const top = header?.y ?? root?.y ?? 0
+          const bottom = top + (header?.height ?? 1)
+          if (down && down.y >= top && down.y < bottom && event.y >= top && event.y < bottom) {
+            toggle()
+          }
+        }
         down = null
       }}
     >
-      <box flexDirection="row" gap={1} minWidth={0}>
-        <Show when={canExpand() && compactOutput() && !props.diff && !labelTruncated()}>
-          <text fg={theme.muted} wrapMode="none">
-            {expanded() ? "▾" : "▸"}
-          </text>
-        </Show>
+      <box
+        id={`tool-header-${props.tool.id}`}
+        ref={(node) => {
+          header = node
+        }}
+        flexDirection="row"
+        gap={1}
+        minWidth={0}
+      >
+        <text fg={statusColor()} width={1} flexShrink={0} wrapMode="none">
+          {status().symbol}
+        </text>
+        <text fg={theme.dim} width={1} flexShrink={0} wrapMode="none">
+          {expanded() ? "▾" : canExpand() ? "▸" : " "}
+        </text>
         <text
           fg={theme.text}
           wrapMode={expanded() ? "word" : "none"}
@@ -146,10 +174,22 @@ export function ToolCard(props: { tool: ToolView; diff?: DiffBlock }) {
           flexShrink={1}
           minWidth={0}
         >
-          {labelText()}
+          <span style={{ fg: action() === "$" ? theme.accent : theme.muted }}>{actionText()}</span>
+          <span>{targetText()}</span>
         </text>
+        <Show when={showCounts()}>
+          <text wrapMode="none" flexShrink={0}>
+            <span style={{ fg: theme.success }}>{`+${counts().added}`}</span>
+            <span> </span>
+            <span style={{ fg: theme.error }}>{`-${counts().removed}`}</span>
+          </text>
+        </Show>
         <Show when={metadata()}>
-          <text fg={statusColor()} wrapMode="none" flexShrink={0}>
+          <text
+            fg={props.tool.status === "ok" ? theme.dim : statusColor()}
+            wrapMode="none"
+            flexShrink={0}
+          >
             {metadata()}
           </text>
         </Show>
@@ -158,23 +198,26 @@ export function ToolCard(props: { tool: ToolView; diff?: DiffBlock }) {
         {(child) => (
           <text
             fg={child.status === "error" ? theme.error : theme.muted}
-            paddingLeft={1}
+            paddingLeft={4}
             wrapMode="none"
           >
-            {clipCells(`${child.name} · ${child.activity}`.replace(/[\r\n\t]/g, " "), bodyWidth())}
+            {clipCells(
+              `↳ ${child.name} · ${child.activity}`.replace(/[\r\n\t]/g, " "),
+              bodyWidth(),
+            )}
           </text>
         )}
       </For>
       <Show when={backgroundProgress()}>
         <text
           fg={props.tool.backgroundJob?.status === "failed" ? theme.error : theme.muted}
-          paddingLeft={1}
+          paddingLeft={4}
           wrapMode="none"
         >
-          {clipCells(backgroundProgress(), bodyWidth())}
+          {clipCells(`↳ ${backgroundProgress()}`, bodyWidth())}
         </text>
       </Show>
-      <Show when={props.diff}>
+      <Show when={props.diff && expanded()}>
         <DiffView
           patch={props.diff?.patch ?? ""}
           path={props.diff?.path}
@@ -185,77 +228,55 @@ export function ToolCard(props: { tool: ToolView; diff?: DiffBlock }) {
         />
       </Show>
       <Show when={lines().length > 0}>
-        <box flexDirection="column" paddingLeft={1} marginTop={1} width="100%">
+        <box
+          id={`tool-output-${props.tool.id}`}
+          flexDirection="column"
+          paddingLeft={1}
+          backgroundColor={theme.panel}
+          marginLeft={4}
+          minWidth={0}
+        >
           <Show
-            when={isWrite()}
+            when={isCode() && props.tool.status !== "error"}
             fallback={
-              <Show
-                when={isCode()}
-                fallback={
-                  <Index each={lines()}>
-                    {(line) => (
-                      <text fg={theme.muted} wrapMode="word">
-                        {line() || " "}
-                      </text>
-                    )}
-                  </Index>
-                }
-              >
-                <For each={lines()}>
-                  {(line) => (
-                    <text wrapMode="word">
-                      <For each={syntaxSegments(line)}>
-                        {(segment) => (
-                          <span style={{ fg: syntaxColor(segment.kind) }}>{segment.text}</span>
-                        )}
-                      </For>
-                    </text>
-                  )}
-                </For>
-              </Show>
+              <Index each={lines()}>
+                {(line) => (
+                  <text fg={theme.muted} wrapMode="word">
+                    {line() || " "}
+                  </text>
+                )}
+              </Index>
             }
           >
-            <For each={lines()}>
-              {(line, index) => (
-                <box backgroundColor={theme.diffAddedBg} width="100%">
-                  <text wrapMode="word">
-                    <span style={{ fg: theme.dim }}>{`${String(index() + 1).padStart(3)} `}</span>
-                    <span style={{ fg: theme.success }}>{"+ "}</span>
-                    <For each={syntaxSegments(line)}>
-                      {(segment) => (
-                        <span style={{ fg: syntaxColor(segment.kind) }}>{segment.text}</span>
-                      )}
-                    </For>
-                  </text>
-                </box>
-              )}
-            </For>
+            <CodeBlock
+              lines={lines()}
+              language={codeFiletype() ?? "text"}
+              added={isWrite()}
+              relative={!isWrite()}
+              width={bodyWidth()}
+              source={props.tool.output}
+            />
           </Show>
         </box>
       </Show>
-      <Show when={expanded() && !isEdit() && outputLines().length > MAX_TOOL_LINES}>
-        <text fg={theme.dim} paddingLeft={1} wrapMode="none">
+      <Show
+        when={
+          expanded() &&
+          (!props.diff || props.tool.status === "error") &&
+          outputLines().length > MAX_TOOL_LINES
+        }
+      >
+        <text fg={theme.dim} paddingLeft={4} wrapMode="none">
           {`… ${outputLines().length - MAX_TOOL_LINES} lines omitted (display limit ${MAX_TOOL_LINES})`}
         </text>
       </Show>
       <Show
-        when={canExpand() && (!compactOutput() || labelTruncated() || diffRows() > 4 || hasError())}
+        when={props.tool.status === "error" && (expanded() ? props.tool.error : errorExcerpt())}
       >
-        <text fg={theme.dim} paddingLeft={1} wrapMode="none">
-          {expanded()
-            ? "… click to collapse"
-            : diffRows() > 4
-              ? `… ${diffRows()} diff lines · click to expand`
-              : outputLines().length > collapsedLines()
-                ? `… ${outputLines().length - collapsedLines()} more lines · click to expand`
-                : "… full command · click to expand"}
-        </text>
-      </Show>
-      <Show when={props.tool.status === "error" && props.tool.error}>
-        <text fg={theme.error} wrapMode="word" paddingLeft={1}>
+        <text fg={theme.error} wrapMode="word" paddingLeft={4}>
           {expanded()
             ? clipLines(props.tool.error ?? "", MAX_TOOL_LINES)
-            : clipCells(props.tool.error?.split(/\r?\n/)[0] ?? "", bodyWidth())}
+            : clipCells(errorExcerpt(), bodyWidth())}
         </text>
       </Show>
     </box>

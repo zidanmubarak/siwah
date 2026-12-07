@@ -2,62 +2,109 @@ import { TextAttributes } from "@opentui/core"
 import { Show } from "solid-js"
 import { useDimensions, useStore, useTheme } from "./context"
 import { Logo } from "./Logo"
+import { welcomeGeometry, welcomeSetup } from "./welcomeLayout"
 
-export function Welcome(props: { animated?: boolean } = {}) {
+/** A quiet, optional release notice; never shows a fake version. */
+export function UpdateNotice(props: { spaced?: boolean } = {}) {
   const store = useStore()
   const theme = useTheme()
   const dimensions = useDimensions()
-  const compact = () => dimensions().height < 26 || Boolean(store.permission())
   const update = () => store.updateStatus()
-  const providers = () => store.auth()?.providers ?? []
-  const needsKey = () => {
-    const configured = providers()
-    const activeProvider = store.currentModel().split("/")[0]
-    const selected = configured.find((provider) => provider.provider === activeProvider)
-    const missing = (provider: (typeof configured)[number]) =>
-      Boolean(provider.env) && !provider.env_set && !provider.file_set
-    return selected ? missing(selected) : configured.length > 0 && configured.every(missing)
-  }
-  const noModel = () => !store.currentModel() || store.currentModel() === "not configured"
+  const version = () => update()?.latest?.trim().replace(/^[vV]/, "")
+
+  return (
+    <Show when={update()?.available}>
+      <box
+        flexDirection="row"
+        alignItems="center"
+        justifyContent="center"
+        alignSelf="center"
+        flexShrink={0}
+        marginTop={props.spaced ? 1 : 0}
+        gap={1}
+        maxWidth="100%"
+      >
+        <text
+          fg={theme.accent}
+          bg={theme.selection}
+          attributes={TextAttributes.BOLD}
+          wrapMode="none"
+          flexShrink={0}
+        >
+          {" /update "}
+        </text>
+        <Show when={dimensions().width >= 44}>
+          <text fg={theme.muted} wrapMode="none" flexShrink={0}>
+            New version available
+          </text>
+        </Show>
+        <Show when={version()}>
+          <text fg={theme.text} wrapMode="none" minWidth={0}>
+            {`v${version()}`}
+          </text>
+        </Show>
+      </box>
+    </Show>
+  )
+}
+
+export function Welcome(props: { animated?: boolean; zen?: boolean } = {}) {
+  const store = useStore()
+  const theme = useTheme()
+  const dimensions = useDimensions()
+  const geometry = () => welcomeGeometry(dimensions().width, dimensions().height)
+  const compact = () => geometry().compact || Boolean(store.permission())
   const action = () => {
     if (store.runtimeError()) return null
-    if (needsKey()) return { label: "Connect a provider with /connect", type: "connect" } as const
-    if (noModel()) return { label: "Choose a model with /models", type: "models" } as const
-    if (store.projectSessions().length > 0)
-      return { label: "/sessions  resume", type: "sessions" } as const
-    return { label: "/help  explore", type: "help" } as const
+    return welcomeSetup(
+      store.currentModel(),
+      store.auth()?.providers ?? null,
+      store.projectSessions().length > 0,
+    )
   }
 
   return (
     <box
-      flexGrow={1}
+      flexGrow={props.zen ? 0 : 1}
+      flexShrink={1}
       flexDirection="column"
       alignItems="center"
       justifyContent="center"
       paddingX={2}
-      paddingTop={compact() ? 0 : 2}
-      paddingBottom={compact() ? 0 : 1}
-      gap={1}
+      paddingTop={props.zen || compact() ? 0 : 2}
+      paddingBottom={props.zen ? geometry().padding : compact() ? 0 : 1}
+      gap={compact() ? 0 : 1}
       minHeight={0}
       overflow="hidden"
     >
-      <Logo compact={compact()} animated={props.animated} />
+      <Logo
+        compact={compact()}
+        animated={props.animated}
+        vertical={props.zen}
+        hideMark={props.zen && !geometry().showMark}
+      />
       <Show when={action()}>
         {(item) => (
-          <text
-            fg={theme.muted}
-            wrapMode="none"
-            onMouseDown={() => store.openDialog({ type: item().type })}
+          <box
+            flexDirection="row"
+            gap={1}
+            onMouseDown={(event) => {
+              event.stopPropagation()
+              if (event.button === 0 && !store.dialog()) store.openDialog({ type: item().type })
+            }}
           >
-            {item().label}
-          </text>
+            <text fg={theme.accent} wrapMode="none">
+              {item().command}
+            </text>
+            <text fg={theme.muted} wrapMode="none">
+              {item().label}
+            </text>
+          </box>
         )}
       </Show>
 
-      <Show when={update()?.available}>
-        <text fg={theme.accent} wrapMode="none">
-          {`↑ siwah ${update()?.latest ?? "update"} is available · /update`}
-        </text>
+      <Show when={!props.zen}>
+        <UpdateNotice />
       </Show>
 
       <Show when={store.runtimeError()}>
@@ -67,7 +114,7 @@ export function Welcome(props: { animated?: boolean } = {}) {
           borderColor={theme.error}
           paddingLeft={1}
           flexDirection="column"
-          maxWidth={76}
+          maxWidth={geometry().width}
         >
           <text fg={theme.error} attributes={TextAttributes.BOLD}>
             daemon unavailable

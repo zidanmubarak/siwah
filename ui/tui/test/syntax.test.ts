@@ -42,6 +42,6 @@ test("javascript highlighting marks keywords, strings and comments", () => {
   ])
 })
 
-test("unknown file types still colour strings and numbers", () => {
-  expect(kinds('name = "siwah" 3', "text")).toEqual(["text", "punctuation", "string", "number"])
+test("plain text stays unstyled", () => {
+  expect(kinds('name = "siwah" 3', "text")).toEqual(["text"])
 })

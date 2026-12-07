@@ -5,6 +5,7 @@ import { bindingMatches } from "../commands"
 import type { QuestionState } from "../state"
 import { clipCells } from "../util"
 import { useDimensions, useStore, useTheme } from "./context"
+import { gateGeometry } from "./gate"
 
 export function QuestionPanel(props: { cancelKey: string }) {
   const store = useStore()
@@ -19,6 +20,7 @@ function QuestionContent(props: { request: QuestionState; cancelKey: string }) {
   const store = useStore()
   const theme = useTheme()
   const dimensions = useDimensions()
+  const geometry = () => gateGeometry(dimensions().width, dimensions().height)
   const options = props.request.options
   const multiple = () => props.request.multiple === true
   const [selected, setSelected] = createSignal(0)
@@ -27,7 +29,7 @@ function QuestionContent(props: { request: QuestionState; cancelKey: string }) {
   let customDraft = ""
   const available = () => !store.dialog() && !store.permission()
   const enabled = () => available() && !store.questionSubmitting()
-  const visibleCount = () => (dimensions().height < 28 ? 3 : 5)
+  const visibleCount = () => geometry().optionRows
   const startIndex = () => Math.max(0, Math.min(selected(), options.length - visibleCount()))
   const visibleOptions = () => options.slice(startIndex(), startIndex() + visibleCount())
   let preview: ScrollBoxRenderable | undefined
@@ -35,6 +37,7 @@ function QuestionContent(props: { request: QuestionState; cancelKey: string }) {
     if (enabled()) void store.answerQuestion(value)
   }
   const toggle = (label: string) => {
+    if (!enabled()) return
     setChosen((current) =>
       current.includes(label) ? current.filter((item) => item !== label) : [...current, label],
     )
@@ -69,7 +72,7 @@ function QuestionContent(props: { request: QuestionState; cancelKey: string }) {
       answer(null)
       return
     }
-    if (key.ctrl || key.meta) return
+    if (!enabled() || key.ctrl || key.meta) return
     const name = key.name.toLowerCase()
     if (name === "pageup" || name === "pagedown") {
       key.stopPropagation()
@@ -112,23 +115,22 @@ function QuestionContent(props: { request: QuestionState; cancelKey: string }) {
     <box
       id="question-panel"
       visible={available()}
-      border={["left", "top", "bottom"]}
-      borderColor={theme.accent}
       backgroundColor={theme.panel}
       flexDirection="column"
       flexShrink={0}
-      marginX={2}
+      marginX={geometry().margin}
       marginBottom={1}
-      paddingX={1}
+      paddingX={geometry().padding}
+      paddingY={dimensions().height >= 28 ? 1 : 0}
     >
       <text fg={theme.accent} attributes={TextAttributes.BOLD}>
-        {props.request.header || "siwah needs your input"}
+        {clipCells(`? ${props.request.header || "siwah needs your input"}`, geometry().width)}
       </text>
       <scrollbox
         ref={(node) => {
           preview = node
         }}
-        maxHeight={dimensions().height < 28 ? 4 : 7}
+        maxHeight={geometry().questionRows}
         flexShrink={0}
         scrollX={false}
         verticalScrollbarOptions={{ visible: false }}
@@ -154,17 +156,24 @@ function QuestionContent(props: { request: QuestionState; cancelKey: string }) {
               return (
                 <text
                   fg={active() ? theme.accent : theme.text}
-                  bg={active() ? theme.panelAlt : undefined}
+                  bg={active() ? theme.selection : undefined}
                   wrapMode="none"
-                  onMouseOver={() => setSelected(position())}
-                  onMouseDown={() => (multiple() ? toggle(option.label) : answer(option.label))}
+                  onMouseOver={() => {
+                    if (enabled()) setSelected(position())
+                  }}
+                  onMouseDown={(event) => {
+                    event.stopPropagation()
+                    if (event.button !== 0 || !enabled()) return
+                    setSelected(position())
+                    if (multiple()) toggle(option.label)
+                    else answer(option.label)
+                  }}
                 >
                   {clipCells(
-                    `${active() ? ">" : " "} ${
+                    `${active() ? "›" : " "} ${
                       multiple() ? (chosen().includes(option.label) ? "[x]" : "[ ]") : " "
                     } ${position() + 1}. ${option.label}`,
-                    Math.max(16, dimensions().width - 9),
-                    true,
+                    geometry().width,
                   )}
                 </text>
               )
@@ -174,13 +183,15 @@ function QuestionContent(props: { request: QuestionState; cancelKey: string }) {
       >
         <input
           id="question-custom-input"
-          focused={available()}
+          focused={enabled()}
           maxLength={4000}
           value={customDraft}
           onInput={(value) => {
             customDraft = value
           }}
           textColor={theme.text}
+          backgroundColor={theme.panelAlt}
+          focusedBackgroundColor={theme.panelAlt}
           placeholder="Type an answer"
           onSubmit={() => submit(customDraft)}
         />
@@ -188,7 +199,10 @@ function QuestionContent(props: { request: QuestionState; cancelKey: string }) {
       <Show
         when={store.questionSubmitting()}
         fallback={
-          <box flexDirection="row" flexWrap="wrap" gap={2}>
+          <box flexDirection="row" flexWrap="wrap" gap={1}>
+            <Show when={multiple()}>
+              <text fg={theme.accent}>{`${chosen().length} selected`}</text>
+            </Show>
             <text fg={theme.dim}>
               {custom()
                 ? "Enter send"
@@ -197,12 +211,24 @@ function QuestionContent(props: { request: QuestionState; cancelKey: string }) {
                   : "↑↓ select · Enter answer"}
             </text>
             <Show when={props.request.allow_custom && options.length > 0}>
-              <text fg={theme.accent} onMouseDown={() => enabled() && setCustom((value) => !value)}>
+              <text
+                fg={theme.accent}
+                onMouseDown={(event) => {
+                  event.stopPropagation()
+                  if (event.button === 0 && enabled()) setCustom((value) => !value)
+                }}
+              >
                 {custom() ? "Tab choices" : "Tab custom"}
               </text>
             </Show>
-            <text fg={theme.muted} onMouseDown={() => answer(null)}>
-              Esc dismiss
+            <text
+              fg={theme.muted}
+              onMouseDown={(event) => {
+                event.stopPropagation()
+                if (event.button === 0) answer(null)
+              }}
+            >
+              {`${props.cancelKey} dismiss`}
             </text>
           </box>
         }

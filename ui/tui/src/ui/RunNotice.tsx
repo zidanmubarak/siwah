@@ -22,21 +22,35 @@ export function RunNotice() {
             width="100%"
             flexShrink={0}
             marginTop={1}
-            border={["left"]}
-            borderColor={color()}
             backgroundColor={theme.panel}
             paddingLeft={1}
             paddingRight={1}
           >
             <box flexDirection="row" justifyContent="space-between" gap={1}>
-              <text fg={color()} attributes={TextAttributes.BOLD} wrapMode="none" flexGrow={1}>
+              <text fg={color()} attributes={TextAttributes.BOLD} wrapMode="none" flexShrink={0}>
+                {value().tone === "error" ? "×" : "!"}
+              </text>
+              <text
+                fg={color()}
+                attributes={TextAttributes.BOLD}
+                wrapMode="word"
+                flexGrow={1}
+                minWidth={0}
+              >
                 {value().title}
               </text>
-              <text fg={theme.dim} wrapMode="none" onMouseDown={() => store.runNotice(null)}>
+              <text
+                fg={theme.dim}
+                wrapMode="none"
+                onMouseDown={(event) => {
+                  event.stopPropagation()
+                  if (event.button === 0 && !store.dialog()) store.runNotice(null)
+                }}
+              >
                 {"×"}
               </text>
             </box>
-            <text fg={theme.text} wrapMode="word">
+            <text fg={theme.muted} wrapMode="word" paddingLeft={2}>
               {value().text}
             </text>
           </box>

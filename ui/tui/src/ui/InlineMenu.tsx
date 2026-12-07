@@ -3,82 +3,139 @@ import { For, Show } from "solid-js"
 import { overlayBackground } from "../theme"
 import { clipCells, windowStart } from "../util"
 import { useDimensions, useTheme } from "./context"
+import { matchSegments } from "./dock"
 
-export type InlineItem = { label: string; detail?: string; value: string }
+export type InlineItem = { label: string; detail?: string; value: string; icon?: string }
 
-const visibleRows = 7
-
+/** Shared borderless surface for explicit palette and implicit completions. */
 export function InlineMenu(props: {
   title: string
   items: InlineItem[]
   selected: number
   onSelect: (item: InlineItem) => void
   maxRows?: number
+  width?: number
   showCompactDetail?: boolean
+  chrome?: number
+  query?: string
+  search?: boolean
+  hint?: string
 }) {
   const theme = useTheme()
   const dimensions = useDimensions()
-  const showDetail = () => dimensions().width >= 72 || props.showCompactDetail
-  const width = () => Math.max(36, dimensions().width - 4)
-  const labelWidth = () => Math.max(18, Math.floor(width() * 0.42))
-  const rows = () =>
-    Math.max(
-      1,
-      Math.min(
-        visibleRows,
-        props.maxRows ?? visibleRows,
-        props.items.length,
-        Math.max(3, dimensions().height - 16),
-      ),
-    )
-  const start = () => windowStart(props.selected, props.items.length, rows())
+  const width = () => Math.max(1, props.width ?? dimensions().width - 4)
+  const padding = () => (width() >= 8 ? 1 : 0)
+  const usable = () => width() - 2 * padding()
+  const showDetail = () => usable() >= (props.showCompactDetail ? 36 : 58)
+  const labelWidth = () => (showDetail() ? Math.floor(usable() * 0.42) : usable())
+  const rows = () => Math.max(1, Math.min(props.maxRows ?? 7, Math.max(1, props.items.length)))
+  const chrome = () => props.chrome ?? 2
+  const selected = () => Math.max(0, Math.min(props.selected, props.items.length - 1))
+  const start = () => windowStart(selected(), props.items.length, rows())
   const visible = () => props.items.slice(start(), start() + rows())
-  const counter = () => {
-    if (props.items.length <= rows()) return ""
-    return `  ${Math.min(props.selected + 1, props.items.length)}/${props.items.length}`
-  }
-
+  const counter = () =>
+    props.items.length ? `${selected() + 1}/${props.items.length}` : "0 results"
+  const showCounter = () => usable() >= 24
+  const titleWidth = () =>
+    Math.max(1, usable() - (showCounter() ? Bun.stringWidth(counter()) + 1 : 0))
+  const title = () =>
+    props.search ? `⌕ ${props.query ? `${props.query}▏` : "Search commands…"}` : props.title
+  const highlight = (value: string, color: string) => (
+    <For each={matchSegments(value, props.query ?? "")}>
+      {(segment) => (
+        <span
+          style={{
+            fg: segment.match ? theme.accent : color,
+            attributes: segment.match ? TextAttributes.BOLD : 0,
+          }}
+        >
+          {segment.text}
+        </span>
+      )}
+    </For>
+  )
   return (
     <box
-      border={["top", "left", "bottom"]}
-      borderColor={theme.borderFocus}
+      id={props.search ? "dock-palette-menu" : "inline-menu"}
       backgroundColor={overlayBackground(theme)}
       flexDirection="column"
       flexShrink={0}
-      paddingX={1}
-      marginBottom={0}
+      paddingX={padding()}
       width={width()}
-      height={rows() + 4}
+      height={rows() + chrome()}
     >
-      <box flexDirection="row" gap={1} height={1}>
-        <text fg={theme.accent} attributes={TextAttributes.BOLD}>
-          {props.title.toUpperCase()}
+      <Show when={chrome() >= 1}>
+        <box
+          flexDirection="row"
+          gap={showCounter() ? 1 : 0}
+          height={1}
+          backgroundColor={props.search ? overlayBackground(theme, "panelAlt") : undefined}
+        >
+          <text
+            fg={props.search ? theme.text : theme.muted}
+            wrapMode="none"
+            flexGrow={1}
+            minWidth={0}
+          >
+            {clipCells(title(), titleWidth(), props.search && Boolean(props.query))}
+          </text>
+          <Show when={showCounter()}>
+            <text fg={theme.dim} wrapMode="none" flexShrink={0}>
+              {counter()}
+            </text>
+          </Show>
+        </box>
+      </Show>
+      <Show when={props.items.length === 0}>
+        <text fg={theme.muted} wrapMode="none">
+          {clipCells("No matching entries.", usable())}
         </text>
-        <text fg={theme.dim}>{counter()}</text>
-      </box>
+      </Show>
       <For each={visible()}>
         {(item, index) => {
           const row = () => start() + index()
-          const active = () => row() === props.selected
+          const active = () => row() === selected()
+          const prefix = () => (usable() >= 4 ? (active() ? "› " : "  ") : "")
+          const fileIcon = () => (item.icon && labelWidth() >= 10 ? `${item.icon} ` : "")
+          const label = () =>
+            clipCells(
+              item.label,
+              Math.max(1, labelWidth() - Bun.stringWidth(prefix() + fileIcon())),
+            )
           return (
             <box
               flexDirection="row"
-              gap={1}
+              gap={showDetail() ? 1 : 0}
               height={1}
               backgroundColor={active() ? theme.selection : undefined}
               onMouseDown={() => props.onSelect(item)}
             >
-              <box width={labelWidth()} flexShrink={0}>
-                <text fg={active() ? theme.accent : theme.muted} wrapMode="none">
-                  {`${active() ? "› " : "  "}${clipCells(item.label, Math.max(1, labelWidth() - 2))}`}
-                </text>
-              </box>
+              <text
+                width={labelWidth()}
+                flexShrink={0}
+                fg={active() ? theme.accent : theme.text}
+                wrapMode="none"
+              >
+                <span style={{ fg: active() ? theme.accent : theme.dim }}>
+                  {prefix()}
+                  {fileIcon()}
+                </span>
+                {highlight(label(), active() ? theme.accent : theme.text)}
+              </text>
               <Show when={item.detail && showDetail()}>
-                <text fg={theme.dim} wrapMode="none">
-                  {clipCells(
-                    item.detail ?? "",
-                    Math.max(8, width() - labelWidth() - 5),
-                    props.showCompactDetail,
+                <text
+                  fg={active() ? theme.text : theme.muted}
+                  wrapMode="none"
+                  flexShrink={1}
+                  minWidth={0}
+                >
+                  {highlight(
+                    clipCells(
+                      item.detail ?? "",
+                      Math.max(0, usable() - labelWidth() - 1),
+                      props.showCompactDetail,
+                    ),
+                    active() ? theme.text : theme.muted,
                   )}
                 </text>
               </Show>
@@ -86,9 +143,11 @@ export function InlineMenu(props: {
           )
         }}
       </For>
-      <text fg={theme.dim} wrapMode="none">
-        {"↑↓ navigate · enter select · esc dismiss"}
-      </text>
+      <Show when={chrome() >= 2}>
+        <text fg={theme.dim} wrapMode="none">
+          {clipCells(props.hint ?? "↑↓ navigate · enter select · esc dismiss", usable())}
+        </text>
+      </Show>
     </box>
   )
 }

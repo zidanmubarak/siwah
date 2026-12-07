@@ -114,7 +114,7 @@ test("next layout keeps tool cards outside the assistant rule", async () => {
   try {
     await setup.renderOnce()
     const frame = setup.captureCharFrame()
-    expect(frame).toContain("read_file")
+    expect(frame).toContain("Read")
     expect(frame).toContain("math_utils.py")
     expect(frame).toContain("+1 -1")
     expect(frame).toMatchSnapshot("next-tools-120x34")

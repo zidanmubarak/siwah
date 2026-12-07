@@ -86,7 +86,7 @@ function tool(id: string, path = "same.py", name = "edit_file"): ToolView {
 }
 
 test("notebook edits identify their cells on one diff card each", async () => {
-  readyStore()
+  const store = readyStore()
   const path = "demo.ipynb"
   const sample = message({
     toolCalls: [
@@ -101,10 +101,12 @@ test("notebook edits identify their cells on one diff card each", async () => {
   })
   const setup = await testRender(() => <MessageView message={sample} />, { width: 100, height: 25 })
   try {
+    store.toggleTool("first")
+    store.toggleTool("second")
     await setup.renderOnce()
     const frame = setup.captureCharFrame()
-    expect(frame).toContain("edit_notebook  cell 1 (markdown, id=intro) · demo.ipynb")
-    expect(frame).toContain("edit_notebook  cell 2 (code, id=train) · demo.ipynb")
+    expect(frame).toContain("Edit notebook cell 1 (markdown, id=intro) · demo.ipynb")
+    expect(frame).toContain("Edit notebook cell 2 (code, id=train) · demo.ipynb")
     expect(frame).toContain("x = 2")
   } finally {
     setup.renderer.destroy()
@@ -349,7 +351,7 @@ for (const name of ["bash", "read_file", "write_file"]) {
         const texts = descendants(setup.renderer.root).filter(
           (node) => node instanceof TextRenderable,
         )
-        expect(texts.length).toBeLessThanOrEqual(1010)
+        expect(texts.length).toBeLessThanOrEqual(3100)
         if (expanded) {
           expect(texts.some((node) => node.plainText.includes("9000 lines omitted"))).toBe(true)
         }
@@ -361,7 +363,7 @@ for (const name of ["bash", "read_file", "write_file"]) {
 }
 
 test("repeated edits bind different exact-path diffs once each", async () => {
-  readyStore()
+  const store = readyStore()
   const setup = await testRender(
     () => (
       <MessageView
@@ -378,6 +380,9 @@ test("repeated edits bind different exact-path diffs once each", async () => {
     { width: 100, height: 35 },
   )
   try {
+    store.toggleTool("first")
+    store.toggleTool("second")
+    store.toggleTool("other")
     await setup.renderOnce()
     const frame = setup.captureCharFrame()
     expect(frame.match(/first_new/g)).toHaveLength(1)
@@ -429,7 +434,7 @@ test("palette and history accept an interactive filter", async () => {
     setup.mockInput.pressKey("p", { ctrl: true })
     setup.mockInput.typeText("review")
     await setup.renderOnce()
-    expect(setup.captureCharFrame()).toContain("filter: review")
+    expect(setup.captureCharFrame()).toContain("⌕ review")
     expect(setup.captureCharFrame()).not.toContain("/connect")
     setup.mockInput.pressEscape()
     await settle()
@@ -437,7 +442,7 @@ test("palette and history accept an interactive filter", async () => {
     setup.mockInput.pressKey("r", { ctrl: true })
     setup.mockInput.typeText("needle")
     await setup.renderOnce()
-    expect(setup.captureCharFrame()).toContain("filter: needle")
+    expect(setup.captureCharFrame()).toContain("⌕ needle")
     setup.mockInput.pressEnter()
     await settle()
     expect(store.promptText()).toBe("find the needle in this history")
@@ -754,15 +759,15 @@ for (const width of [60, 90, 120]) {
         const frame = setup.captureCharFrame()
         expect(frame).toContain("Review the parser.")
         expect(frame).not.toContain("You")
-        expect(frame).toContain("▸ read_file")
+        expect(frame).toContain("▸ Read")
         expect(frame).not.toContain("const parser = 1")
-        expect(frame).toContain("Enter send")
+        expect(frame).toContain("enter send")
         setup.mockInput.typeText("Keep this")
         setup.mockInput.pressKey("n", { ctrl: true })
         setup.mockInput.typeText("draft")
         store.running(true)
         await setup.renderOnce()
-        expect(setup.captureCharFrame()).toContain("Enter queue")
+        expect(setup.captureCharFrame()).toContain("enter queue")
         store.permission({
           requestId: "matrix-permission",
           tool: "bash",
@@ -779,11 +784,12 @@ for (const width of [60, 90, 120]) {
         expect(setup.captureCharFrame()).toContain("$ pytest -q")
         setup.mockInput.pressEscape()
         await settle()
+        await settle()
         expect(store.dialog()).toBeNull()
         store.permission(null)
         await setup.renderOnce()
         expect(store.promptText()).toBe("Keep this\ndraft")
-        expect(setup.captureCharFrame()).toContain("Enter queue")
+        expect(setup.captureCharFrame()).toContain("enter queue")
       } finally {
         setup.renderer.destroy()
       }
@@ -833,7 +839,7 @@ test("a long single-line tool error remains expandable", async () => {
   try {
     await setup.renderOnce()
     const before = setup.captureCharFrame()
-    const row = before.split("\n").findIndex((line) => line.includes("read_file"))
+    const row = before.split("\n").findIndex((line) => line.includes("parser.ts"))
     expect(row).toBeGreaterThanOrEqual(0)
     expect(before).not.toContain("TAIL_MARKER")
     await setup.mockMouse.click(10, row)

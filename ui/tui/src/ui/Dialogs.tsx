@@ -18,7 +18,7 @@ import {
   type MessageAttachment,
   type Session,
 } from "../api/client"
-import { commands, fuzzyMatch, helpText } from "../commands"
+import { fuzzyMatch, helpText } from "../commands"
 import type { DialogState, Effort, UiMessage } from "../state"
 import { availableThemesFor, overlayBackground, resolveTheme, type ThemeName } from "../theme"
 import {
@@ -32,9 +32,12 @@ import {
 } from "../util"
 import { useDimensions, useStore, useTheme } from "./context"
 import { DiffView } from "./DiffView"
+import { DockPalette } from "./DockPalette"
 import { ExportDialog } from "./ExportDialog"
+import { effortLevel, floatBounds } from "./float"
 import { Modal } from "./Modal"
 import { Pulse } from "./Motion"
+import { contextPulse } from "./pulse"
 import { MetricRow, Notice, SectionLabel } from "./Surface"
 import { TodoPanel } from "./TodoPanel"
 
@@ -445,6 +448,9 @@ export function DialogHost(
   props: RestorePromptProps & {
     onCommand: (name: string) => void
     onHistory: (text: string) => void
+    dockBottom?: number
+    dockLeft?: number
+    dockWidth?: number
   },
 ) {
   const store = useStore()
@@ -456,14 +462,10 @@ export function DialogHost(
     switch (current.type) {
       case "palette":
         return (
-          <ListDialog
-            title="commands"
-            searchable
-            items={commands.map((command) => ({
-              label: command.name,
-              detail: command.description,
-              value: command.name,
-            }))}
+          <DockPalette
+            bottom={props.dockBottom}
+            left={props.dockLeft}
+            width={props.dockWidth}
             onSelect={(value) => {
               close()
               props.onCommand(value)
@@ -574,7 +576,7 @@ export function DialogHost(
   return <>{rendered()}</>
 }
 
-type ListItem = { label: string; detail?: string; value: string }
+type ListItem = { label: string; detail?: string; value: string; meter?: number }
 
 function ListDialog(props: {
   title: string
@@ -586,6 +588,7 @@ function ListDialog(props: {
   emptyLabel?: string
   retainSelection?: boolean
   initial?: number
+  currentValue?: string
   searchable?: boolean
   initialQuery?: string
   searchItems?: (query: string) => ListItem[]
@@ -593,10 +596,12 @@ function ListDialog(props: {
 }) {
   const theme = useTheme()
   const dimensions = useDimensions()
-  const showDetail = () => dimensions().width >= 72
-  const contentWidth = () => Math.max(24, Math.min(78, dimensions().width - 4) - 6)
-  const labelWidth = () => Math.max(18, Math.floor(contentWidth() * 0.46))
-  const detailWidth = () => Math.max(8, contentWidth() - labelWidth() - 1)
+  const contentWidth = () => floatBounds(dimensions().width, dimensions().height, 78).contentWidth
+  const showDetail = () => contentWidth() >= 48
+  const rowWidth = () =>
+    Math.max(1, contentWidth() - 2 - (props.currentValue !== undefined ? 3 : 0))
+  const labelWidth = () => (showDetail() ? Math.floor(rowWidth() * 0.46) : rowWidth())
+  const detailWidth = () => Math.max(1, rowWidth() - labelWidth() - 1)
   const [selected, setSelected] = createSignal(props.initial ?? 0)
   const [query, setQuery] = createSignal(props.initialQuery ?? "")
   const rowBudget = () => Math.max(1, Math.min(10, dimensions().height - (props.preview ? 17 : 14)))
@@ -694,7 +699,22 @@ function ListDialog(props: {
     >
       <box flexDirection="column" flexGrow={1} minHeight={0} width="100%">
         <Show when={props.searchable} fallback={null}>
-          <text fg={theme.text} bg={theme.panelAlt} paddingX={1}>{`filter: ${query()}`}</text>
+          <box
+            flexDirection="row"
+            backgroundColor={overlayBackground(theme, "panelAlt")}
+            paddingX={1}
+            gap={1}
+            height={1}
+          >
+            <text fg={theme.accent}>⌕</text>
+            <text fg={query() ? theme.text : theme.muted} wrapMode="none" flexGrow={1} minWidth={0}>
+              {clipCells(
+                query() || `Search ${props.title}…`,
+                Math.max(1, contentWidth() - 4),
+                Boolean(query()),
+              )}
+            </text>
+          </box>
         </Show>
         <Show when={items().length === 0} fallback={null}>
           <text fg={theme.dim}>
@@ -719,9 +739,21 @@ function ListDialog(props: {
                   {`${item.index === selected() ? "› " : "  "}${clipCells(item.label, Math.max(1, labelWidth() - 2))}`}
                 </text>
               </box>
-              <Show when={item.detail && showDetail()}>
-                <text fg={theme.muted} wrapMode="none">
-                  {clipCells(item.detail ?? "", detailWidth())}
+              <Show when={showDetail()}>
+                <text
+                  fg={item.index === selected() ? theme.accent : theme.muted}
+                  wrapMode="none"
+                  flexGrow={1}
+                  minWidth={0}
+                >
+                  {item.meter !== undefined
+                    ? clipCells("█".repeat(item.meter) + "░".repeat(6 - item.meter), detailWidth())
+                    : clipCells(item.detail ?? "", detailWidth())}
+                </text>
+              </Show>
+              <Show when={props.currentValue !== undefined}>
+                <text fg={theme.success} width={2} flexShrink={0} wrapMode="none">
+                  {item.value === props.currentValue ? "✓" : " "}
                 </text>
               </Show>
             </box>
@@ -731,13 +763,13 @@ function ListDialog(props: {
         <Show when={props.preview && items()[selected()]}>
           {(item) => props.preview?.(item().value)}
         </Show>
-        <Show when={items()[selected()]?.detail}>
+        <Show when={items()[selected()]?.detail && dimensions().height >= 16}>
           <text fg={theme.muted} wrapMode="word">
             {clipCells(items()[selected()]?.detail ?? "", contentWidth() * 2 - 2)}
           </text>
         </Show>
         <text fg={theme.muted} wrapMode="word">
-          {`${props.searchItems && items().length ? `${selected() + 1}/${items().length} · ` : props.searchable ? "type to filter · " : ""}${props.hint ? `${props.hint} · ` : ""}↑/↓ move · PgUp/PgDn jump · Enter select · Esc close`}
+          {`${items().length ? `${selected() + 1}/${items().length} · ` : ""}${props.hint ? `${props.hint} · ` : ""}↑/↓ move · PgUp/PgDn jump · Enter select · Esc close`}
         </text>
       </box>
     </Modal>
@@ -804,6 +836,7 @@ function ThemeDialog(props: { onClose: () => void }) {
     <ListDialog
       title="theme"
       items={items()}
+      currentValue={store.theme().name}
       initial={Math.max(0, names().indexOf(store.theme().name))}
       preview={(value) => <ThemePreview name={value} workspace={store.workspacePath()} />}
       onSelect={(value) => {
@@ -820,6 +853,9 @@ function ThemePreview(props: { name: string; workspace: string }) {
   const theme = createMemo(() => resolveTheme(props.name, undefined, props.workspace))
   return (
     <box backgroundColor={overlayBackground(theme(), "background")} paddingX={1}>
+      <text fg={theme().text} bg={overlayBackground(theme(), "panelAlt")} wrapMode="none">
+        › User message
+      </text>
       <text fg={theme().text} wrapMode="none">
         Answer text
       </text>
@@ -853,12 +889,14 @@ function EffortDialog(props: { onClose: () => void }) {
         value === "off"
           ? "let the provider choose"
           : `${store.currentModelInfo()?.name ?? store.currentModel()}`,
+      meter: effortLevel(value) ?? undefined,
       value,
     }))
   return (
     <ListDialog
       title="reasoning effort"
       items={items()}
+      currentValue={current()}
       initial={initial()}
       hint={`current: ${current()}`}
       onSelect={(value) => {
@@ -912,6 +950,11 @@ function ModelDialog(props: { onClose: () => void }) {
       searchable
       retainSelection
       items={items()}
+      currentValue={store.currentModel()}
+      initial={Math.max(
+        0,
+        items().findIndex((item) => item.value === store.currentModel()),
+      )}
       hint={store.modelsLoading() ? "Loading model catalogs…" : undefined}
       emptyLabel={store.modelsLoading() ? "Waiting for providers…" : undefined}
       onSelect={(value) => {
@@ -964,6 +1007,7 @@ function SessionDialog(props: { onClose: () => void }) {
       title={title()}
       searchable
       items={items()}
+      currentValue={store.session()?.id ?? ""}
       hint="Tab all/current"
       onSelect={(value) => {
         props.onClose()
@@ -1038,6 +1082,18 @@ function CostDialog(props: { onClose: () => void }) {
   const store = useStore()
   const theme = useTheme()
   const usage = () => store.usage()
+  const dimensions = useDimensions()
+  const pulse = createMemo(() =>
+    contextPulse(store.contextReading(), dimensions().width >= 60 ? 16 : 8),
+  )
+  const pulseColor = () =>
+    pulse().level === "critical"
+      ? theme.error
+      : pulse().level === "high"
+        ? theme.warning
+        : pulse().level === "unknown"
+          ? theme.dim
+          : theme.accent
   const amount = (value?: number, reportedCount?: number | null) => {
     const reported = reportedCount ?? 0
     if (reported <= 0 && !value) return "—"
@@ -1051,7 +1107,7 @@ function CostDialog(props: { onClose: () => void }) {
     }
   })
   return (
-    <Modal title="cost" width={66} height={16}>
+    <Modal title="cost" width={66} height={21}>
       <box flexDirection="column" width="100%">
         <Notice>
           <MetricRow
@@ -1064,12 +1120,22 @@ function CostDialog(props: { onClose: () => void }) {
             value={amount(usage()?.allowance, usage()?.allowance_steps)}
           />
         </Notice>
+        <SectionLabel>Context window</SectionLabel>
+        <text fg={pulseColor()} wrapMode="word">
+          {"█".repeat(pulse().filled) +
+            "░".repeat(pulse().count - pulse().filled) +
+            " " +
+            pulse().label}
+        </text>
+        <text fg={theme.muted} wrapMode="word">
+          {store.contextSummary()}
+        </text>
         <SectionLabel>Token usage</SectionLabel>
-        <MetricRow label="input" value={usage()?.input_tokens ?? 0} />
-        <MetricRow label="output" value={usage()?.output_tokens ?? 0} />
-        <MetricRow label="reasoning" value={usage()?.reasoning_tokens ?? 0} />
-        <MetricRow label="cache read" value={usage()?.cache_read_tokens ?? 0} />
-        <MetricRow label="steps" value={usage()?.steps ?? 0} />
+        <MetricRow label="input" value={usage()?.input_tokens ?? "—"} />
+        <MetricRow label="output" value={usage()?.output_tokens ?? "—"} />
+        <MetricRow label="reasoning" value={usage()?.reasoning_tokens ?? "—"} />
+        <MetricRow label="cache read" value={usage()?.cache_read_tokens ?? "—"} />
+        <MetricRow label="steps" value={usage()?.steps ?? "—"} />
         <Show when={store.usingChatGPTPlan()}>
           <text fg={theme.accent} wrapMode="word">
             Manage usage · https://chatgpt.com/settings/usage
@@ -1496,6 +1562,16 @@ function ConnectDialog(props: { onClose: () => void }) {
     if (event.metadata?.kind === "binary") return
     setSecret((value) => value + new TextDecoder().decode(event.bytes).replace(/[\r\n]/g, ""))
   })
+  const dismiss = () => {
+    if (busy()) return
+    if (stage() === "provider" || stage() === "confirmed") props.onClose()
+    else {
+      setStage(stage() === "browser" && chatGPT() ? "account" : "provider")
+      setBrowserFlow(null)
+      setSecret("")
+      setError(null)
+    }
+  }
   useKeyboard((key) => {
     if (busy()) return
     if (stage() === "confirmed") {
@@ -1507,14 +1583,7 @@ function ConnectDialog(props: { onClose: () => void }) {
     }
     if (key.name === "escape") {
       key.stopPropagation()
-      if (stage() !== "provider") {
-        setStage(stage() === "browser" && chatGPT() ? "account" : "provider")
-        setBrowserFlow(null)
-        setSecret("")
-        setError(null)
-      } else {
-        props.onClose()
-      }
+      dismiss()
       return
     }
     if (stage() === "account") {
@@ -1582,8 +1651,22 @@ function ConnectDialog(props: { onClose: () => void }) {
   const home = process.env.SIWAH_HOME ?? join(homedir(), ".siwah")
   const configFile = process.env.SIWAH_CONFIG ?? join(home, "harness", "config.toml")
   return (
-    <Modal title="connect provider" width={80} height={22} scrollable={false} escapeCloses={false}>
+    <Modal
+      title="connect provider"
+      width={80}
+      height={22}
+      scrollable={false}
+      escapeCloses={false}
+      onDismiss={dismiss}
+    >
       <box flexDirection="column" flexGrow={1}>
+        <text fg={theme.muted} wrapMode="word">
+          {stage() === "provider"
+            ? "01 Provider · 02 Authentication"
+            : stage() === "confirmed"
+              ? "✓ Authentication complete"
+              : "01 Provider · 02 Authentication in progress"}
+        </text>
         <Show
           when={providers().length > 0}
           fallback={

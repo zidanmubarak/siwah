@@ -1,10 +1,12 @@
 import { createEffect, createMemo, createSignal, onCleanup, Show } from "solid-js"
 import { clipCells } from "../util"
 import { useDimensions, useStore, useTheme } from "./context"
-import { Pulse } from "./Motion"
+import { Spark } from "./Motion"
+import { advanceRunClock, elapsedLabel, type RunClock } from "./spark"
 
-/** One fixed activity line: stream updates never add cursor/spinner rows. */
+/** One activity line; no repeated spinner rows in the streaming transcript. */
 export function ActivityBar(props: {
+  gate?: boolean
   away: boolean
   jumpKey: string
   cancelKey: string
@@ -13,47 +15,64 @@ export function ActivityBar(props: {
   const store = useStore()
   const theme = useTheme()
   const dimensions = useDimensions()
-  const [now, setNow] = createSignal(Date.now())
-  const spinning = () =>
-    store.running() &&
-    (store.cancelling() || (!store.permission() && !store.question() && !store.providerRetry()))
-  const queueLabel = () => {
-    const queue = store.queuedPrompts()
-    return queue.length
-      ? `${queue.length} queued${queue[0]?.blockedReason ? " (blocked)" : ""}`
-      : ""
-  }
-  const shortcut = () => {
-    if (props.away) return `↓ latest · ${props.jumpKey}`
-    if (store.cancelling()) return ""
-    if (store.question() && !store.permission()) return `${props.cancelKey} dismiss`
-    return store.running() ? `${props.cancelKey} cancel` : ""
-  }
-  const activityWidth = () => {
-    const labels = [queueLabel(), shortcut()].filter(Boolean)
-    const reserved = labels.reduce((width, label) => width + Bun.stringWidth(label) + 1, 0)
-    return Math.max(0, dimensions().width - 4 - reserved - (spinning() ? 2 : 0))
-  }
+  const [elapsed, setElapsed] = createSignal("")
+  let clock: RunClock | null = null
   createEffect(() => {
-    if (!store.runPhase()) return
-    setNow(Date.now())
-    const timer = setInterval(() => setNow(Date.now()), 1000)
+    clock = advanceRunClock(
+      clock,
+      store.running(),
+      store.session()?.id ?? "",
+      store.activeRunId(),
+      performance.now(),
+    )
+    const current = clock
+    if (!current) {
+      setElapsed("")
+      return
+    }
+    const tick = () => setElapsed(elapsedLabel(current.started, performance.now()))
+    tick()
+    const timer = setInterval(tick, 1000)
     onCleanup(() => clearInterval(timer))
   })
+
+  const kind = () => {
+    if (store.cancelling()) return "cancel"
+    if (store.permission()) return "permission"
+    if (store.question()) return "question"
+    if (!store.running()) return "idle"
+    if (store.providerRetry()) return "retry"
+    return "active"
+  }
+  const warning = () => ["permission", "question", "retry"].includes(kind())
+  const tone = () => (warning() ? theme.warning : kind() === "cancel" ? theme.muted : theme.accent)
+  const marker = () => {
+    if (kind() === "permission") return "!"
+    if (kind() === "question") return "?"
+    if (kind() === "retry") return "↻"
+    return "◌"
+  }
   const activity = createMemo(() => {
-    if (store.cancelling()) return "cancelling run…"
-    if (store.permission()) return "permission required"
-    if (store.question()) return "waiting for your answer"
-    if (!store.running()) return ""
-    const retry = store.providerRetry()
-    if (retry) {
-      const delay = (retry.delayMs / 1000).toFixed(1)
-      const count = retry.max > 0 ? `${retry.attempt}/${retry.max}` : `${retry.attempt}`
-      if (dimensions().width < 80) return `retry ${count} · ${delay}s`
-      return `retrying in ${delay}s · attempt ${count} · ${retry.code.replace(/_/g, " ")}`
+    switch (kind()) {
+      case "cancel":
+        return "cancelling run…"
+      case "permission":
+        return props.gate ? "" : "permission required"
+      case "question":
+        return props.gate ? "" : "waiting for your answer"
+      case "idle":
+        return ""
+      case "retry": {
+        const retry = store.providerRetry()
+        if (!retry) return "retrying provider"
+        const delay = (retry.delayMs / 1000).toFixed(1)
+        const count = retry.max > 0 ? `${retry.attempt}/${retry.max}` : `${retry.attempt}`
+        if (dimensions().width < 80) return `retry ${count} · ${delay}s`
+        return `retrying in ${delay}s · attempt ${count} · ${retry.code.replace(/_/g, " ")}`
+      }
     }
     const phase = store.runPhase()
-    if (phase) return `${phase.label} - ${Math.max(0, Math.floor((now() - phase.since) / 1000))}s`
+    if (phase) return phase.label
     const messages = store.messages()
     let index = messages.length - 1
     while (index >= 0 && messages[index].role !== "assistant") index -= 1
@@ -65,23 +84,68 @@ export function ActivityBar(props: {
     if (active?.streaming && active.reasoning) return "thinking"
     return "waiting for model"
   })
+  const queueLabel = () => {
+    const queue = store.queuedPrompts()
+    if (!queue.length) return ""
+    const blocked = Boolean(queue[0]?.blockedReason)
+    return dimensions().width < 55
+      ? `${queue.length}q${blocked ? "!" : ""}`
+      : `${queue.length} queued${blocked ? " (blocked)" : ""}`
+  }
+  const shortcut = () => {
+    if (props.away) return dimensions().width < 60 ? "↓ latest" : `↓ latest · ${props.jumpKey}`
+    if (kind() === "cancel" || props.gate) return ""
+    if (kind() === "question") return `${props.cancelKey} dismiss`
+    return store.running() ? `${props.cancelKey} cancel` : ""
+  }
+  const available = () => Math.max(0, dimensions().width - 4)
+  const rightLabel = () =>
+    clipCells(shortcut(), Math.floor(available() * (activity() ? 0.35 : 0.7)))
+  const queue = () => clipCells(queueLabel(), Math.floor(available() * 0.25))
+  const timeLabel = () =>
+    kind() === "active" && dimensions().width >= 55 && elapsed() ? `· ${elapsed()}` : ""
+  const activityWidth = () => {
+    const reserved = [rightLabel(), queue(), timeLabel()]
+      .filter(Boolean)
+      .reduce((width, label) => width + Bun.stringWidth(label) + 1, 0)
+    return Math.max(0, available() - reserved - (activity() ? 2 : 0))
+  }
   return (
-    <box flexDirection="row" height={1} flexShrink={0} paddingX={2} gap={1}>
-      <Show when={spinning()}>
-        <Pulse active={spinning()} color={theme.accent} />
+    <box
+      id="activity-bar"
+      flexDirection="row"
+      width="100%"
+      visible={Boolean(activity() || queue() || rightLabel())}
+      height={activity() || queue() || rightLabel() ? 1 : 0}
+      flexShrink={0}
+      paddingX={2}
+      gap={1}
+    >
+      <Show when={activity()}>
+        <Show
+          when={kind() === "active"}
+          fallback={
+            <text fg={tone()} width={1} height={1} flexShrink={0} wrapMode="none">
+              {marker()}
+            </text>
+          }
+        >
+          <Spark active={kind() === "active"} color={theme.accent} />
+        </Show>
       </Show>
-      <text
-        fg={store.permission() ? theme.warning : theme.muted}
-        wrapMode="none"
-        flexGrow={1}
-        minWidth={0}
-      >
-        {clipCells(
-          activity() ? `${store.running() ? "working · " : ""}${activity()}` : "",
-          activityWidth(),
-        )}
-      </text>
-      <Show when={queueLabel()}>
+      <box flexDirection="row" flexGrow={1} flexBasis={0} minWidth={0} gap={1}>
+        <Show when={activity()}>
+          <text fg={tone()} wrapMode="none" flexShrink={1} minWidth={0}>
+            {clipCells(activity(), activityWidth())}
+          </text>
+        </Show>
+        <Show when={timeLabel()}>
+          <text fg={theme.dim} wrapMode="none" flexShrink={0}>
+            {timeLabel()}
+          </text>
+        </Show>
+      </box>
+      <Show when={queue()}>
         <text
           fg={store.queuedPrompts()[0]?.blockedReason ? theme.warning : theme.accent}
           wrapMode="none"
@@ -92,21 +156,19 @@ export function ActivityBar(props: {
             }
           }}
         >
-          {queueLabel()}
+          {queue()}
         </text>
       </Show>
-      <Show
-        when={props.away}
-        fallback={
-          <Show when={store.running()}>
-            <text fg={theme.dim} wrapMode="none" flexShrink={0}>
-              {shortcut()}
-            </text>
-          </Show>
-        }
-      >
-        <text fg={theme.accent} wrapMode="none" flexShrink={0} onMouseDown={props.onJump}>
-          {shortcut()}
+      <Show when={rightLabel()}>
+        <text
+          fg={props.away ? theme.accent : theme.dim}
+          wrapMode="none"
+          flexShrink={0}
+          onMouseDown={() => {
+            if (props.away) props.onJump()
+          }}
+        >
+          {rightLabel()}
         </text>
       </Show>
     </box>

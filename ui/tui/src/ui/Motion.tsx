@@ -52,3 +52,22 @@ export function Pulse(props: { active: boolean; color: string; animated?: boolea
   const frame = useFrames(animate, pulseFrames.length, 90)
   return <text fg={props.color}>{animate() ? pulseFrames[frame()] : "·"}</text>
 }
+
+const sparkFrames = ["✳", "✴", "✷", "✶", "✻", "✶", "✷", "✴"]
+
+/** Signature activity spinner. Existing tool Pulse animations are unchanged. */
+export function Spark(props: { active: boolean; color: string }) {
+  const allowed = animationsEnabled()
+  const animate = () => props.active && allowed
+  const frame = useFrames(animate, sparkFrames.length, 150)
+  const glyph = () => {
+    if (process.env.NO_COLOR !== undefined) return "*"
+    const value = animate() ? sparkFrames[frame()] : sparkFrames[0]
+    return Bun.stringWidth(value) === 1 ? value : "*"
+  }
+  return (
+    <text width={1} height={1} flexShrink={0} fg={props.color} wrapMode="none">
+      {glyph()}
+    </text>
+  )
+}

@@ -82,7 +82,7 @@ test("the Hornbill preserves its silhouette and wordmark in monochrome", async (
 })
 
 for (const width of [60, 100, 120]) {
-  test(`spaced composer stays fixed with activity below its frame at ${width} columns`, async () => {
+  test(`monolith retains its input with transient activity above at ${width} columns`, async () => {
     const store = readyStore()
     store.messages([answer()])
     const setup = await testRender(() => <App store={store} initialize={false} />, {
@@ -92,53 +92,30 @@ for (const width of [60, 100, 120]) {
     try {
       await setup.renderOnce()
       const frame = setup.captureCharFrame()
-      expect(frame.split("\n")[0]).toContain("Focused revision")
-      expect(frame.split("\n")[0]).not.toContain("siwah")
       expect(frame).not.toContain("responding")
       expect(frame).not.toMatch(/^\s*siwah\s*$/m)
       expect(frame).not.toContain("Ready")
-      expect(frame).not.toContain("enter send")
       const panel = nodes(setup.renderer.root).find((node) => node.id === "composer-panel")
       expect(panel).toBeDefined()
       if (!panel) throw new Error("Composer panel is missing")
-      const children = nodes(panel)
-      expect(children.some((node) => node instanceof TextareaRenderable)).toBe(true)
-      expect(
-        children.some(
-          (node) => node instanceof TextRenderable && node.plainText.includes("mock/model-a"),
-        ),
-      ).toBe(true)
-      const rows = frame.split("\n")
-      const top = rows.findIndex((line) => line.includes("╭"))
-      const bottom = rows.findIndex((line) => line.includes("╰"))
-      expect(rows.filter((line) => line.includes("╭"))).toHaveLength(1)
-      expect(rows.findIndex((line) => line.includes("Ask siwah"))).toBeGreaterThan(top)
-      expect(rows.findIndex((line) => line.includes("mock/model-a"))).toBeLessThan(bottom)
-      const input = children.find((node) => node instanceof TextareaRenderable)
-      const provider = children.find(
-        (node) => node instanceof TextRenderable && node.plainText.includes("mock/model-a"),
-      )
-      if (!input || !provider) throw new Error("Composer input or provider row is missing")
-      expect(rows[input.y - 1]?.replace(/[│ ]/g, "")).toBe("")
-      expect(provider.y - (input.y + input.height)).toBe(1)
-      expect(rows[provider.y - 1]).toContain("Enter send")
-      const bounds = [panel.x, panel.y, panel.width, panel.height]
+      const input = nodes(panel).find((node) => node instanceof TextareaRenderable)
+      if (!input) throw new Error("Composer input is missing")
+      expect(frame).toContain("mock/model-a")
+      expect(frame).toContain("Ask anything about your code")
+      expect(setup.renderer.root.findDescendantById("activity-bar")).toBeUndefined()
       store.running(true)
       await setup.renderOnce()
-      const activeRows = setup.captureCharFrame().split("\n")
-      const activity = activeRows.findIndex((line) => line.includes("working ·"))
-      expect(activity).toBeGreaterThan(activeRows.findIndex((line) => line.includes("╰")))
-      expect(activeRows[activity]).toMatch(/^\s*· working ·/)
-      expect([panel.x, panel.y, panel.width, panel.height]).toEqual(bounds)
-      expect(
-        nodes(panel).some(
-          (node) => node instanceof TextRenderable && node.plainText.includes("working ·"),
-        ),
-      ).toBe(false)
+      const activity = setup.renderer.root.findDescendantById("activity-bar")
+      expect(activity).toBeDefined()
+      if (!activity) throw new Error("Activity bar is missing")
+      expect(activity.height).toBe(1)
+      expect(activity.y).toBeLessThan(panel.y)
+      expect(nodes(panel)).toContain(input)
+      expect(nodes(panel)).not.toContain(activity)
       store.running(false)
       await setup.renderOnce()
-      expect(setup.captureCharFrame()).not.toContain("working ·")
-      expect([panel.x, panel.y, panel.width, panel.height]).toEqual(bounds)
+      expect(setup.renderer.root.findDescendantById("activity-bar")).toBeUndefined()
+      expect(nodes(panel)).toContain(input)
     } finally {
       setup.renderer.destroy()
     }
@@ -197,7 +174,8 @@ test("scroll activity and jump-to-latest leave the input frame and draft unchang
     await setup.renderOnce()
     const rows = setup.captureCharFrame().split("\n")
     const activity = rows.findIndex((line) => line.includes("↓ latest"))
-    expect(activity).toBeGreaterThan(panel.y + panel.height - 1)
+    expect(activity).toBeGreaterThanOrEqual(0)
+    expect(activity).toBeLessThan(panel.y)
     expect([panel.y, panel.height]).toEqual(bounds)
     expect(store.promptText()).toBe("keep this draft")
     await setup.mockMouse.click(80, activity)
@@ -246,7 +224,7 @@ for (const name of ["bash", "edit_file"]) {
       const store = readyStore()
       const value = `prefix  ${"segment ".repeat(20)}last-value`
       const summary = JSON.stringify(name === "bash" ? { command: value } : { path: value })
-      const label = name === "bash" ? `$ ${value}` : `edit_file  ${value}`
+      const label = name === "bash" ? `$ ${value}` : `Edit ${value}`
       const setup = await testRender(
         () => (
           <ToolCard
@@ -257,20 +235,18 @@ for (const name of ["bash", "edit_file"]) {
       )
       try {
         await setup.renderOnce()
-        expect(setup.captureCharFrame()).not.toContain("last-value")
-        expect(setup.captureCharFrame()).toContain("full command")
+        const collapsed = setup.captureCharFrame()
+        expect(collapsed).toContain("…")
+        expect(collapsed).toContain("▸")
+        if (name === "bash") expect(collapsed).not.toContain("last-value")
+        else expect(collapsed).toContain("last-value")
         await setup.mockMouse.drag(3, 0, 20, 0)
         expect(store.isToolExpanded("long")).toBe(false)
         await setup.mockMouse.click(3, 0)
         await setup.renderOnce()
         expect(store.isToolExpanded("long")).toBe(true)
         expect(setup.captureCharFrame()).toContain("last-value")
-        expect(
-          nodes(setup.renderer.root).some(
-            (node) => node instanceof TextRenderable && node.plainText === label,
-          ),
-        ).toBe(true)
-        await setup.mockMouse.click(3, 0)
+        store.toggleTool("long")
         await setup.renderOnce()
         expect(store.isToolExpanded("long")).toBe(false)
       } finally {
@@ -280,7 +256,7 @@ for (const name of ["bash", "edit_file"]) {
   }
 }
 
-test("ordinary command spacing does not create an expansion footer or status icon", async () => {
+test("ordinary command spacing uses a status icon without unnecessary expansion", async () => {
   readyStore()
   const setup = await testRender(
     () => (
@@ -301,9 +277,10 @@ test("ordinary command spacing does not create an expansion footer or status ico
   try {
     await setup.renderOnce()
     const frame = setup.captureCharFrame()
-    expect(frame).toContain("read_file  main.py")
+    expect(frame).toContain("Read main.py")
+    expect(frame).toContain("✓")
     expect(frame).not.toContain("click to expand")
-    expect(frame).not.toMatch(/[✓◇▾▸●]/)
+    expect(frame).not.toMatch(/[◇▾▸●]/)
     expect(frame).not.toContain("done")
   } finally {
     setup.renderer.destroy()

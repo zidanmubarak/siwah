@@ -104,7 +104,8 @@ test("welcome screen snapshot and status bar", async () => {
     const frame = setup.captureCharFrame()
     expect(frame).toContain("siwah")
     expect(frame).toContain("mock/model-a")
-    expect(frame).toContain("ctx 2k/100k 2%")
+    expect(frame).toContain("2k/100k")
+    expect(frame).toContain("2%")
     expect(frame).toMatchSnapshot("welcome-100x32")
   } finally {
     setup.renderer.destroy()
@@ -132,7 +133,7 @@ test("welcome labels a no-auth provider as no key required", async () => {
   try {
     await setup.renderOnce()
     const frame = setup.captureCharFrame()
-    expect(frame).toContain("Connect a provider with /connect")
+    expect(frame).toContain("/help explore")
     expect(frame).not.toContain("local: missing key")
   } finally {
     setup.renderer.destroy()
@@ -158,7 +159,7 @@ test("welcome shows an available update", async () => {
   })
   try {
     await setup.renderOnce()
-    expect(setup.captureCharFrame()).toContain("0.4.0 is available")
+    expect(setup.captureCharFrame()).toContain("New version available v0.4.0")
   } finally {
     setup.renderer.destroy()
   }
@@ -175,9 +176,9 @@ test("slash command palette overlays the welcome without reflow", async () => {
   try {
     await setup.renderOnce()
     const frame = setup.captureCharFrame()
-    expect(frame).toContain("COMMANDS")
+    expect(frame).toContain("commands")
     expect(frame).toContain("/connect")
-    expect(frame).toContain("fix parser")
+    expect(frame).toContain("Where shall we begin?")
   } finally {
     setup.renderer.destroy()
   }
@@ -195,7 +196,7 @@ test("@ completion lists files and folders", async () => {
   try {
     await setup.renderOnce()
     const frame = setup.captureCharFrame()
-    expect(frame).toContain("WORKSPACE FILES")
+    expect(frame).toContain("workspace files")
     expect(frame).toContain("live_demo/")
     expect(frame).toContain("greet.py")
     expect(frame).toContain("live_demo")
@@ -248,8 +249,12 @@ test("write_file shows every line with numbers and a plus sign", async () => {
   })
   try {
     await setup.renderOnce()
+    expect(setup.captureCharFrame()).toContain("Write hello.py")
+    expect(setup.captureCharFrame()).not.toContain("line one")
+    store.toggleTool("call_1")
+    await setup.renderOnce()
     const frame = setup.captureCharFrame()
-    expect(frame).toContain("write_file  hello.py")
+    expect(frame).toContain("Write hello.py")
     expect(frame).toContain("1 + line one")
     expect(frame).toContain("2 + line two")
     expect(frame).not.toContain("content")
@@ -292,9 +297,14 @@ test("replacing an existing file is shown as an edit, not write_file", async () 
   })
   try {
     await setup.renderOnce()
+    expect(setup.captureCharFrame()).toContain("Edit hello.py")
+    expect(setup.captureCharFrame()).toContain("+1 -1")
+    expect(setup.captureCharFrame()).not.toContain("old line")
+    store.toggleTool("call_1")
+    await setup.renderOnce()
     const frame = setup.captureCharFrame()
-    expect(frame).toContain("edit_file  hello.py")
-    expect(frame).not.toContain("write_file  hello.py")
+    expect(frame).toContain("Edit hello.py")
+    expect(frame).not.toContain("Write hello.py")
     expect(frame).toContain("old line")
     expect(frame).toContain("new line")
   } finally {
@@ -494,7 +504,7 @@ test("large tool output is bounded inline", async () => {
   try {
     await setup.renderOnce()
     const frame = setup.captureCharFrame()
-    expect(frame).toContain("▸ read_file")
+    expect(frame).toContain("▸ Read")
     expect(frame).not.toContain("line 1")
     expect(frame).not.toContain("line 10000")
     expect(frame).toMatchSnapshot("tool-inline-100x30")
@@ -549,7 +559,9 @@ test("click expands only the chosen tool", async () => {
     expect(bodyRow).toBeGreaterThanOrEqual(0)
     await setup.mockMouse.drag(8, bodyRow, 30, bodyRow)
     expect(store.isToolExpanded("call_1")).toBe(true)
-    await setup.mockMouse.click(8, bodyRow)
+    const header = setup.renderer.root.findDescendantById("tool-header-call_1")
+    if (!header) throw new Error("Tool header is missing")
+    await setup.mockMouse.click(header.x + 3, header.y)
     expect(store.isToolExpanded("call_1")).toBe(false)
   } finally {
     setup.renderer.destroy()
@@ -581,9 +593,10 @@ test("expanded tool output keeps the prompt and status visible", async () => {
     await setup.renderOnce()
     const frame = setup.captureCharFrame()
     expect(frame).toContain("line 1")
-    expect(frame).toContain("Ask siwah")
+    expect(frame).toContain("Ask anything about your code")
     expect(frame).toContain("mock/model-a")
-    expect(frame).toContain("ctx 2k/100k 2%")
+    expect(frame).toContain("2k/100k")
+    expect(frame).toContain("2%")
   } finally {
     setup.renderer.destroy()
   }
@@ -729,7 +742,8 @@ test("prompt box shows the context window from the model catalog", async () => {
   try {
     await setup.renderOnce()
     const frame = setup.captureCharFrame()
-    expect(frame).toContain("ctx 2k/100k 2%")
+    expect(frame).toContain("2k/100k")
+    expect(frame).toContain("2%")
   } finally {
     setup.renderer.destroy()
   }
@@ -746,7 +760,7 @@ test("running prompt shows the working spinner", async () => {
   try {
     await setup.renderOnce()
     const frame = setup.captureCharFrame()
-    expect(frame).toContain("working")
+    expect(frame).toContain("waiting for model")
     expect(frame).toContain("mock/model-a")
   } finally {
     setup.renderer.destroy()
@@ -815,7 +829,8 @@ test("long commands truncate when collapsed and disclose the complete command on
     await setup.renderOnce()
     const collapsed = setup.captureCharFrame()
     expect(collapsed).not.toContain("omega")
-    expect(collapsed).toContain("full command")
+    expect(collapsed).toContain("▸")
+    expect(collapsed).toContain("…")
     const row = collapsed.split("\n").findIndex((line) => line.includes("echo"))
     await setup.mockMouse.click(8, row)
     await setup.renderOnce()
@@ -882,7 +897,7 @@ test("60-column layout stays usable", async () => {
     await setup.renderOnce()
     const frame = setup.captureCharFrame()
     expect(frame).toContain("math_utils.py")
-    expect(frame).toContain("Ask siwah")
+    expect(frame).toContain("Ask anything about your code")
     expect(frame).toMatchSnapshot("narrow-60x20")
     const transcript = setup.renderer.root.findDescendantById("transcript") as ScrollBoxRenderable
     transcript.scrollTo(0)
@@ -1244,52 +1259,6 @@ test("rewind dialog warns before restoring", async () => {
   }
 })
 
-test("top bar shows project session tabs with a close control", async () => {
-  const store = readyStore()
-  const cwd = "D:/work/siwah"
-  store.sessions([
-    {
-      id: "ses_demo",
-      title: "fix parser",
-      cwd,
-      model: "mock/model-a",
-      mode: "build",
-      status: "idle",
-      created_at: "2026-01-01T00:00:00Z",
-      updated_at: "2026-01-01T00:00:00Z",
-      metadata: {},
-      last_event_seq: 0,
-    },
-    {
-      id: "ses_second",
-      title: "second chat",
-      cwd,
-      model: "mock/model-a",
-      mode: "build",
-      status: "running",
-      created_at: "2026-01-01T00:01:00Z",
-      updated_at: "2026-01-01T00:01:00Z",
-      metadata: {},
-      last_event_seq: 0,
-    },
-  ])
-  store.messages([])
-  const setup = await testRender(() => <App store={store} initialize={false} />, {
-    width: 100,
-    height: 20,
-  })
-  try {
-    await setup.renderOnce()
-    const frame = setup.captureCharFrame()
-    expect(frame).toContain("fix parser")
-    expect(frame).toContain("second chat")
-    expect(frame).toContain("×")
-    expect(frame).toContain("siwah │")
-  } finally {
-    setup.renderer.destroy()
-  }
-})
-
 test("user messages show pasted image chips", async () => {
   const store = readyStore()
   store.messages([
@@ -1382,21 +1351,24 @@ test("task panel can be hidden and restored", async () => {
   try {
     await setup.renderOnce()
     const frame = setup.captureCharFrame()
-    expect(frame).toContain("TASKS")
-    expect(frame).toContain("task 1")
+    expect(frame).toContain("tasks 3/20")
+    const collapsed = frame.split("\n")
+    const row = collapsed.findIndex((line) => line.includes("▸ tasks"))
+    expect(row).toBeGreaterThanOrEqual(0)
+    await setup.mockMouse.click(collapsed[row].indexOf("▸ tasks"), row)
+    await setup.renderOnce()
+    expect(setup.captureCharFrame()).toContain("task 1")
     const list = setup.renderer.root.findDescendantById("todo-list") as ScrollBoxRenderable
     list.scrollTo(Infinity)
     await setup.renderOnce()
     expect(setup.captureCharFrame()).toContain("task 20")
-    store.toggleTodos()
+    const expanded = setup.captureCharFrame().split("\n")
+    const header = expanded.findIndex((line) => line.includes("▾ tasks"))
+    expect(header).toBeGreaterThanOrEqual(0)
+    await setup.mockMouse.click(expanded[header].indexOf("▾ tasks"), header)
     await setup.renderOnce()
-    expect(setup.captureCharFrame()).not.toContain("TASKS")
-    expect(setup.captureCharFrame()).toContain("tasks 3/20")
-    expect(store.todosHidden()).toBe(true)
-    store.toggleTodos()
-    await setup.renderOnce()
-    expect(setup.captureCharFrame()).toContain("TASKS")
-    expect(store.todosHidden()).toBe(false)
+    expect(setup.captureCharFrame()).toContain("▸ tasks 3/20")
+    expect(setup.captureCharFrame()).not.toContain("task 20")
   } finally {
     setup.renderer.destroy()
   }
@@ -1436,11 +1408,15 @@ test("edit_file renders one card with the diff embedded", async () => {
   })
   try {
     await setup.renderOnce()
+    expect(setup.captureCharFrame()).toContain("Edit hello.py")
+    expect(setup.captureCharFrame()).not.toContain("return a + b")
+    store.toggleTool("call_1")
+    await setup.renderOnce()
     const frame = setup.captureCharFrame()
-    expect(frame).toContain("edit_file  hello.py")
+    expect(frame).toContain("Edit hello.py")
     expect(frame.match(/hello\.py/g)?.length ?? 0).toBe(1)
     expect(frame).toContain("return a + b")
-    expect(frame).not.toContain("write_file")
+    expect(frame).not.toContain("Write hello.py")
   } finally {
     setup.renderer.destroy()
   }

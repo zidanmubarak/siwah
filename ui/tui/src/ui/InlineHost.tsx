@@ -1,17 +1,21 @@
 import { createMemo, Show } from "solid-js"
 import { filterCommands, filterFiles } from "../commands"
 import { useDimensions, useStore } from "./context"
+import { dockGeometry } from "./dock"
 import { type InlineItem, InlineMenu } from "./InlineMenu"
 
 export function InlineHost(props: {
   selected: number
   bottom?: number
+  left?: number
+  width?: number
   onSelect: (item: InlineItem) => void
 }) {
   const store = useStore()
   const dimensions = useDimensions()
   const mention = createMemo(() => {
     const text = store.promptText()
+    if (text.trimStart().startsWith("!")) return null
     const match = /(?:^|\s)@([^\s]*)$/.exec(text)
     if (!match) return null
     return { at: text.lastIndexOf("@"), query: match[1] ?? "" }
@@ -23,8 +27,16 @@ export function InlineHost(props: {
   })
   const kind = () => (mention() ? "files" : slash() ? "commands" : null)
   const bottom = () => props.bottom ?? store.promptHeight() + (dimensions().width < 78 ? 5 : 4)
-  const maxRows = () =>
-    Math.min(store.messages().length === 0 ? 5 : 7, Math.max(1, dimensions().height - bottom() - 6))
+  const bounds = () =>
+    dockGeometry({
+      columns: dimensions().width,
+      lines: dimensions().height,
+      bottom: bottom(),
+      left: props.left ?? 2,
+      width: props.width ?? dimensions().width - 4,
+      count: items().length,
+      maxRows: store.messages().length === 0 ? 5 : 7,
+    })
   const items = createMemo<InlineItem[]>(() => {
     if (mention()) {
       return filterFiles(mention()?.query ?? "", store.files()).map((file) => {
@@ -35,6 +47,7 @@ export function InlineHost(props: {
           label: directory ? `${label}/` : label,
           detail: parts.join("/") || ".",
           value: file,
+          icon: directory ? "▸" : /\.(png|jpe?g|webp|gif|bmp|svg)$/i.test(file) ? "▧" : "▤",
         }
       })
     }
@@ -53,21 +66,37 @@ export function InlineHost(props: {
   })
 
   return (
-    <Show when={items().length > 0}>
+    <Show
+      when={
+        items().length > 0 &&
+        bounds().height > 0 &&
+        !store.dialog() &&
+        !store.permission() &&
+        !store.question()
+      }
+    >
       <box
         position="absolute"
-        left={2}
-        bottom={bottom()}
-        width={dimensions().width - 4}
-        height={Math.min(maxRows(), items().length) + 4}
+        left={bounds().left}
+        bottom={bounds().bottom}
+        width={bounds().width}
+        height={bounds().height}
         zIndex={50}
       >
         <InlineMenu
           title={kind() === "files" ? "workspace files" : "commands"}
           items={items()}
           selected={props.selected}
-          maxRows={maxRows()}
+          maxRows={bounds().rows}
+          width={bounds().width}
+          chrome={bounds().chrome}
+          query={mention()?.query ?? slash() ?? ""}
           showCompactDetail={kind() === "files"}
+          hint={
+            kind() === "files"
+              ? "↑↓ navigate · enter insert · esc dismiss"
+              : "↑↓ navigate · enter select · esc dismiss"
+          }
           onSelect={props.onSelect}
         />
       </box>

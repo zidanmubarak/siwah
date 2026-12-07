@@ -184,7 +184,7 @@ test("unlimited reconnect shows the attempt without a denominator", async () => 
   }
 })
 
-test("tasks use one row each and align with the composer's right edge", async () => {
+test("task flow keeps one dock row and expands to task rows", async () => {
   const store = readyStore()
   store.todos(
     Array.from({ length: 10 }, (_, index) => ({
@@ -208,22 +208,28 @@ test("tasks use one row each and align with the composer's right edge", async ()
     expect(composer).toBeDefined()
     if (!panel || !composer) throw new Error("Task or composer panel is missing")
     expect(panel.x + panel.width).toBe(composer.x + composer.width)
+    expect(panel.height).toBe(1)
+    let frame = setup.captureCharFrame()
+    expect(frame).toContain("tasks 8/10")
+    expect(frame).toContain("G9: PASS")
+    const toggle = setup.renderer.root.findDescendantById("task-flow-toggle")
+    if (!toggle) throw new Error("Task flow toggle is missing")
+    await setup.mockMouse.click(toggle.x + 1, toggle.y)
+    await setup.renderOnce()
+    frame = setup.captureCharFrame()
+    expect(frame).toContain("G1: PASS [12/12]")
     for (let index = 1; index <= 10; index += 1) {
       const row = setup.renderer.root.findDescendantById(`task-row-task-${index}`) as
         | BoxRenderable
         | undefined
       expect(row?.height).toBe(1)
     }
-    const frame = setup.captureCharFrame()
-    expect(frame).toContain("G1: PASS [12/12]")
-    expect(frame).toContain("G10: PASS [21/21]")
-    expect(frame).not.toMatch(/\b\d{2} · (done|in progress|blocked|pending)\b/)
   } finally {
     setup.renderer.destroy()
   }
 })
 
-test("long task labels stay on one row and are clipped by terminal cells", async () => {
+test("long task labels stay in the flow summary", async () => {
   const store = readyStore()
   const label = `检查 👨‍👩‍👧 ${"very-long-task ".repeat(8)}`
   store.todos([{ id: "long", content: label, status: "in_progress" }])
@@ -234,8 +240,8 @@ test("long task labels stay on one row and are clipped by terminal cells", async
   })
   try {
     await setup.renderOnce()
-    const row = setup.renderer.root.findDescendantById("task-row-long") as BoxRenderable | undefined
-    expect(row?.height).toBe(1)
+    const panel = setup.renderer.root.findDescendantById("todo-panel") as BoxRenderable | undefined
+    expect(panel?.height).toBe(1)
     expect(setup.captureCharFrame()).toContain("检查 👨‍👩‍👧")
   } finally {
     setup.renderer.destroy()
@@ -281,7 +287,7 @@ test("a long transcript shares one resize subscription", async () => {
   }
 })
 
-test("an expanded edit diff has exactly one disclosure footer", async () => {
+test("an expanded edit diff renders one diff card", async () => {
   readyStore()
   const patch = [
     "--- a/long.py",
@@ -309,19 +315,14 @@ test("an expanded edit diff has exactly one disclosure footer", async () => {
   )
   try {
     await setup.renderOnce()
-    const collapsed = setup.captureCharFrame()
-    expect(collapsed.match(/click to expand/g)).toHaveLength(1)
-    expect(collapsed).not.toContain("click to collapse (")
-    await setup.mockMouse.click(3, 1)
+    expect(setup.captureCharFrame()).not.toContain("new line 7")
+    const header = setup.renderer.root.findDescendantById("tool-header-edit")
+    if (!header) throw new Error("Tool header is missing")
+    await setup.mockMouse.click(header.x + 3, header.y)
     await setup.renderOnce()
     const expanded = setup.captureCharFrame()
-    expect(expanded.match(/click to collapse/g)).toHaveLength(1)
-    expect(expanded).not.toContain("click to expand")
-    expect(
-      nodes(setup.renderer.root).some(
-        (node) => node instanceof TextRenderable && node.plainText.includes("new line 7"),
-      ),
-    ).toBe(true)
+    expect(expanded).toContain("new line 7")
+    expect(expanded.match(/long\.py/g)).toHaveLength(1)
   } finally {
     setup.renderer.destroy()
   }

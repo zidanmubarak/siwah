@@ -26,13 +26,15 @@ import { NextFooter } from "./NextFooter"
 import { PermissionDialog } from "./PermissionDialog"
 import type { PromptHandle } from "./PromptBox"
 import { PromptBox } from "./PromptBox"
+import { PulseFooter } from "./PulseFooter"
 import { QuestionPanel } from "./QuestionPanel"
 import { RunNotice } from "./RunNotice"
 import { StatusBar } from "./StatusBar"
+import { createSerialPoller } from "./serialPoller"
 import { ToastStack } from "./ToastStack"
 import { TodoPanel } from "./TodoPanel"
-import { TopBar } from "./TopBar"
-import { Welcome } from "./Welcome"
+import { UpdateNotice, Welcome } from "./Welcome"
+import { welcomeGeometry } from "./welcomeLayout"
 
 class TranscriptScrollAcceleration extends MacOSScrollAccel {
   override tick(now?: number): number {
@@ -81,13 +83,15 @@ function Shell(props: { layout: TuiLayout }) {
   const renderWelcome = () => {
     const animated = !welcomeShown
     welcomeShown = true
-    return <Welcome animated={animated} />
+    return <Welcome animated={animated} zen={zen()} />
   }
   let promptHandle: PromptHandle | undefined
   let lastEscape = 0
 
   const mention = createMemo(() => {
     const text = promptText()
+    // A direct shell command may contain a literal @ argument, not a file mention.
+    if (text.trimStart().startsWith("!")) return null
     const match = /(?:^|\s)@([^\s]*)$/.exec(text)
     if (!match) return null
     const at = text.lastIndexOf("@")
@@ -121,14 +125,27 @@ function Shell(props: { layout: TuiLayout }) {
     return []
   })
 
+  // Keep the highlighted completion and the Enter action in sync after async file reloads.
+  createEffect(() => {
+    const last = Math.max(0, inlineItems().length - 1)
+    setInlineSelected((index) => Math.min(index, last))
+  })
+
   createEffect(() => {
     if (mention()) void store.loadFiles()
   })
 
+  const inputBlocked = createMemo(() =>
+    Boolean(store.permission() || store.question() || store.dialog()),
+  )
   createEffect(() => {
-    const modal = Boolean(store.permission() || store.question() || store.dialog())
+    const modal = inputBlocked()
+    let cancelled = false
+    onCleanup(() => {
+      cancelled = true
+    })
     queueMicrotask(() => {
-      if (!promptHandle) return
+      if (cancelled || !promptHandle || inputBlocked() !== modal) return
       if (modal) promptHandle.blur()
       else promptHandle.focus()
     })
@@ -302,8 +319,7 @@ function Shell(props: { layout: TuiLayout }) {
         toggleToolDetails()
         return
       case "/todos":
-        if (next() || dimensions().width < 100) store.openDialog({ type: "todos" })
-        else store.toggleTodos()
+        store.openDialog({ type: "todos" })
         return
       case "/paste-image":
         promptHandle?.pasteImage()
@@ -605,15 +621,41 @@ function Shell(props: { layout: TuiLayout }) {
   })
 
   const messages = () => store.messages()
-  const showTodoPanel = () =>
-    !next() && dimensions().width >= 100 && store.todos().length > 0 && !store.todosHidden()
+  const showTodoPanel = () => store.todos().length > 0
   const small = () => dimensions().width < 60
+  // Viewport size changes density, never the empty-state layout or input owner.
+  const zen = () => messages().length === 0 && store.todos().length === 0 && !activityVisible()
+  const welcomeSize = () => welcomeGeometry(dimensions().width, dimensions().height)
+  const zenWidth = () => welcomeSize().width
+  const monolith = () =>
+    zen() || (messages().length > 0 && dimensions().width >= 40 && dimensions().height >= 20)
+  const minimalComposer = () => zen() || next()
+
+  // Session polling belongs to the shell, not to a reactive effect generation.
+  const backgroundPoller = createSerialPoller(() => store.reloadSessions({ quiet: true }))
+  const shouldPollSessions = createMemo(() => {
+    if (store.connection() !== "online") return false
+    const active = store.session()?.id
+    return store
+      .visibleProjectSessions()
+      .some((session) => session.id !== active && store.sessionRunning(session))
+  })
+  createEffect(() => backgroundPoller.setEnabled(shouldPollSessions()))
+  onCleanup(() => {
+    backgroundPoller.dispose()
+  })
+  const [bottomSpace, setBottomSpace] = createSignal(0)
+  let spacer: BoxRenderable | undefined
   const [footerHeight, setFooterHeight] = createSignal(8)
+  const overlayBottom = () => footerHeight() + (zen() ? bottomSpace() : 0)
   let footer: BoxRenderable | undefined
-  const composer = (minimal: boolean) => (
+  const composer = () => (
     <PromptBox
       embedded
-      minimal={minimal}
+      minimal={minimalComposer()}
+      monolith={monolith()}
+      modeKey={keybinds.mode}
+      layoutWidth={zen() ? zenWidth() - 8 : monolith() ? dimensions().width - 8 : undefined}
       mode={store.currentMode()}
       stats={`${store.contextSummary()} · ${store.usageSummary()}`}
       statsColor={store.contextTone()}
@@ -622,7 +664,13 @@ function Shell(props: { layout: TuiLayout }) {
       placeholder={
         store.runtimeError()
           ? "Daemon unavailable — start `siwah serve`"
-          : "Ask siwah to change something…"
+          : zen()
+            ? "Where shall we begin?"
+            : monolith()
+              ? store.running()
+                ? "Queue a follow-up message…"
+                : "Ask anything about your code…"
+              : "Ask siwah to change something…"
       }
       onChange={(value) => {
         store.promptText(value)
@@ -635,8 +683,34 @@ function Shell(props: { layout: TuiLayout }) {
       }}
     />
   )
+  const composerHints = () => (
+    <box
+      flexDirection="row"
+      justifyContent="space-between"
+      width="100%"
+      paddingX={2}
+      gap={1}
+      height={1}
+      flexShrink={0}
+    >
+      <text fg={theme.dim} wrapMode="none" flexShrink={1} minWidth={0}>
+        {store.running()
+          ? "enter queue · /steer redirect"
+          : (zen() ? zenWidth() : dimensions().width) >= 64
+            ? "enter send · shift+enter newline"
+            : "enter send"}
+      </text>
+      <Show when={(zen() ? zenWidth() : dimensions().width) >= 40}>
+        <text fg={theme.dim} wrapMode="none" flexShrink={0}>
+          {zen() ? `${keybinds.mode} mode · ${keybinds.palette}` : `${keybinds.palette} commands`}
+        </text>
+      </Show>
+    </box>
+  )
+  const gateActive = () => Boolean(store.permission() || store.question())
   const activity = () => (
     <ActivityBar
+      gate={gateActive()}
       away={messages().length > 0 && awayFromLatest()}
       jumpKey={keybinds.jumpLatest}
       cancelKey={keybinds.cancel}
@@ -652,13 +726,24 @@ function Shell(props: { layout: TuiLayout }) {
 
   return (
     <box flexDirection="column" width="100%" height="100%" backgroundColor={theme.background}>
-      <Show when={small()}>
+      <Show when={small() && !zen()}>
         <text fg={theme.warning} paddingX={2}>
           Terminal narrower than 60 columns; some controls are clipped.
         </text>
       </Show>
-      {next() ? null : <TopBar />}
-      <box flexDirection="row" flexGrow={1} minHeight={0} width="100%">
+      <box height={0} flexGrow={zen() ? 1 : 0} flexShrink={0} />
+      {/* Active transcripts must consume only the space left by the composer dock.
+          Keep the welcome region intrinsic-sized so its centered layout is unchanged. */}
+      <box
+        id="transcript-region"
+        flexDirection="row"
+        flexGrow={zen() ? 0 : 1}
+        flexShrink={1}
+        flexBasis={zen() ? "auto" : 0}
+        minHeight={0}
+        width="100%"
+        overflow="hidden"
+      >
         <box
           flexDirection="column"
           flexGrow={1}
@@ -675,6 +760,7 @@ function Shell(props: { layout: TuiLayout }) {
               ref={trackScroll}
               flexGrow={1}
               flexShrink={1}
+              flexBasis={0}
               minHeight={0}
               width="100%"
               stickyScroll
@@ -690,30 +776,22 @@ function Shell(props: { layout: TuiLayout }) {
               <Index each={messages()}>
                 {(message) => <MessageView message={message()} document={next()} />}
               </Index>
-              {next() && store.permission() ? (
-                <PermissionDialog cancelKey={keybinds.cancel} />
-              ) : null}
               <RunNotice />
             </scrollbox>
           </Show>
         </box>
-        <Show when={showTodoPanel()}>
-          <box marginLeft={1} marginRight={2} flexShrink={0}>
-            <TodoPanel />
-          </box>
-        </Show>
       </box>
 
-      <Show when={!store.question()}>
+      <Show when={!store.question() && !store.permission() && !store.dialog()}>
         <InlineHost
           selected={inlineSelected()}
-          bottom={footerHeight()}
+          bottom={overlayBottom()}
+          left={zen() ? Math.floor((dimensions().width - zenWidth()) / 2) + 2 : undefined}
+          width={zen() ? zenWidth() - 4 : undefined}
           onSelect={(item) => chooseInline(item.value)}
         />
       </Show>
 
-      {next() ? null : <PermissionDialog cancelKey={keybinds.cancel} />}
-      <QuestionPanel cancelKey={keybinds.cancel} />
       <box
         id="composer-dock"
         ref={(node) => {
@@ -723,54 +801,110 @@ function Shell(props: { layout: TuiLayout }) {
           if (footer) setFooterHeight(footer.height)
         }}
         flexDirection="column"
-        width="100%"
+        width={zen() ? zenWidth() : "100%"}
+        alignSelf="center"
         flexShrink={0}
       >
+        <Show when={showTodoPanel() && !zen() && !gateActive() && store.dialog()?.type !== "todos"}>
+          <box width="100%" paddingX={2} flexShrink={0}>
+            <TodoPanel />
+          </box>
+        </Show>
+        <Show when={activityVisible()}>{activity()}</Show>
+        <PermissionDialog cancelKey={keybinds.cancel} />
+        <QuestionPanel cancelKey={keybinds.cancel} />
         {next() ? (
           <>
-            {activityVisible() && !store.permission() ? activity() : null}
-            <box width="100%" flexShrink={0} paddingX={2}>
+            {/* Keep the mounted PromptBox and its draft while the gate owns input. */}
+            <box
+              width="100%"
+              flexShrink={0}
+              paddingX={2}
+              visible={!gateActive()}
+              height={gateActive() ? 0 : "auto"}
+              overflow="hidden"
+            >
               <box
                 id="composer-panel"
                 flexDirection="column"
                 width="100%"
                 flexShrink={0}
-                border={["top"]}
+                border={zen() ? true : monolith() ? [] : ["top"]}
+                borderStyle={zen() ? "rounded" : undefined}
                 borderColor={promptFocused() ? theme.borderFocus : theme.border}
                 backgroundColor={theme.panel}
-                paddingX={3}
-                paddingTop={1}
-                paddingBottom={1}
+                paddingX={zen() ? welcomeSize().padding : monolith() ? 2 : 3}
+                paddingTop={zen() ? welcomeSize().padding : 1}
+                paddingBottom={zen() ? welcomeSize().padding : 1}
               >
-                {composer(true)}
+                {composer()}
               </box>
             </box>
-            <NextFooter />
+            <Show when={monolith() && !gateActive()}>{composerHints()}</Show>
+            <Show when={!zen()}>
+              <NextFooter composerIdentity={monolith()} />
+            </Show>
           </>
         ) : (
           <>
-            <box width="100%" flexShrink={0} paddingX={2}>
+            {/* Keep the mounted PromptBox and its draft while the gate owns input. */}
+            <box
+              width="100%"
+              flexShrink={0}
+              paddingX={2}
+              visible={!gateActive()}
+              height={gateActive() ? 0 : "auto"}
+              overflow="hidden"
+            >
               <box
                 id="composer-panel"
                 flexDirection="column"
                 width="100%"
                 flexShrink={0}
-                border
+                border={zen() || !monolith()}
                 borderStyle="rounded"
                 borderColor={promptFocused() ? theme.borderFocus : theme.border}
                 backgroundColor={theme.panel}
+                paddingX={zen() ? welcomeSize().padding : monolith() ? 2 : 0}
+                paddingTop={zen() ? welcomeSize().padding : monolith() ? 1 : 0}
+                paddingBottom={zen() ? welcomeSize().padding : monolith() ? 1 : 0}
               >
-                {composer(false)}
-                <StatusBar embedded />
+                {composer()}
+                <Show when={!zen() && !monolith() && !gateActive()}>
+                  <StatusBar embedded />
+                </Show>
               </box>
             </box>
-            <box id="activity-slot" width="100%" height={1} flexShrink={0}>
-              {activityVisible() ? activity() : null}
-            </box>
+            <Show when={monolith() || gateActive()}>
+              <Show when={!gateActive()}>{composerHints()}</Show>
+              <Show when={!zen()}>
+                <StatusBar composerIdentity />
+              </Show>
+            </Show>
           </>
         )}
+        <Show when={zen()}>
+          <PulseFooter layoutWidth={zenWidth()} classic={!next()} />
+          <Show when={welcomeSize().showExtras}>
+            <UpdateNotice spaced />
+          </Show>
+        </Show>
       </box>
+      <box
+        ref={(node) => {
+          spacer = node
+        }}
+        onSizeChange={() => {
+          if (spacer) setBottomSpace(spacer.height)
+        }}
+        height={0}
+        flexGrow={zen() ? 1 : 0}
+        flexShrink={0}
+      />
       <DialogHost
+        dockBottom={overlayBottom()}
+        dockLeft={zen() ? Math.floor((dimensions().width - zenWidth()) / 2) + 2 : 2}
+        dockWidth={zen() ? zenWidth() - 4 : dimensions().width - 4}
         onCommand={(name) => void executeCommand(name)}
         onHistory={(text) => {
           promptHandle?.setText(text)
@@ -778,7 +912,7 @@ function Shell(props: { layout: TuiLayout }) {
         canRestorePrompt={() => promptHandle?.empty() ?? false}
         onRestorePrompt={(text, attachments) => promptHandle?.restore(text, attachments)}
       />
-      <ToastStack bottom={footerHeight()} />
+      <ToastStack bottom={overlayBottom()} />
     </box>
   )
 }

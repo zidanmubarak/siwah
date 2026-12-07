@@ -2,8 +2,17 @@ import { TextAttributes } from "@opentui/core"
 import { createMemo, Show } from "solid-js"
 import { clipCells, gitBranch, projectName } from "../util"
 import { useDimensions, useStore, useTheme } from "./context"
+import { PulseFooter } from "./PulseFooter"
 
-export function StatusBar(props: { embedded?: boolean } = {}) {
+export function StatusBar(props: { embedded?: boolean; composerIdentity?: boolean } = {}) {
+  return (
+    <Show when={props.composerIdentity} fallback={<LegacyStatusBar embedded={props.embedded} />}>
+      <PulseFooter classic />
+    </Show>
+  )
+}
+
+function LegacyStatusBar(props: { embedded?: boolean; composerIdentity?: boolean } = {}) {
   const store = useStore()
   const theme = useTheme()
   const dimensions = useDimensions()
@@ -13,16 +22,12 @@ export function StatusBar(props: { embedded?: boolean } = {}) {
     const value = gitBranch(cwd())
     return value === "no-git" ? "" : value
   })
-  const tasks = () =>
-    store.todos().length > 0 && (store.todosHidden() || dimensions().width < 100)
-      ? `tasks ${done()}/${store.todos().length} ▸`
-      : ""
   const evolution = () =>
     dimensions().width >= 120 && store.evolution()?.tag
       ? `${store.evolution()?.tag} ${store.evolution()?.status ?? "idle"}`
       : ""
   const fixedWidth = () =>
-    [connection(), effort(), plan(), tasks(), evolution()]
+    [connection(), effort(), plan(), evolution()]
       .filter(Boolean)
       .reduce((sum, value) => sum + Bun.stringWidth(value) + 1, 0)
   const model = () =>
@@ -39,7 +44,6 @@ export function StatusBar(props: { embedded?: boolean } = {}) {
     )
   const effort = () => store.effort() ?? "auto"
   const plan = () => (store.usingChatGPTPlan() ? "ChatGPT plan" : "")
-  const done = () => store.todos().filter((item) => item.status === "done").length
   const online = () => store.connection() === "online"
   const connection = () => {
     if (store.connection() === "online") return ""
@@ -54,7 +58,10 @@ export function StatusBar(props: { embedded?: boolean } = {}) {
       right(),
       Math.max(
         0,
-        dimensions().width - (props.embedded ? 10 : 6) - fixedWidth() - Bun.stringWidth(model()),
+        dimensions().width -
+          (props.embedded ? 10 : 6) -
+          fixedWidth() -
+          (props.composerIdentity ? 0 : Bun.stringWidth(model())),
       ),
       true,
     )
@@ -75,9 +82,11 @@ export function StatusBar(props: { embedded?: boolean } = {}) {
           </text>
         </Show>
         <Show when={dimensions().width >= 60}>
-          <text fg={theme.muted} wrapMode="none">
-            {model()}
-          </text>
+          <Show when={!props.composerIdentity}>
+            <text fg={theme.muted} wrapMode="none">
+              {model()}
+            </text>
+          </Show>
           <text fg={theme.muted} attributes={TextAttributes.BOLD} wrapMode="none">
             {effort()}
           </text>
@@ -89,17 +98,6 @@ export function StatusBar(props: { embedded?: boolean } = {}) {
             onMouseDown={() => store.openDialog({ type: "cost" })}
           >
             {plan()}
-          </text>
-        </Show>
-        <Show when={tasks()}>
-          <text
-            fg={theme.warning}
-            wrapMode="none"
-            onMouseDown={() =>
-              dimensions().width < 100 ? store.openDialog({ type: "todos" }) : store.toggleTodos()
-            }
-          >
-            {tasks()}
           </text>
         </Show>
         <Show when={evolution()}>

@@ -1,3 +1,5 @@
+import { normalizeLanguage } from "./prism"
+
 export type SyntaxKind =
   | "text"
   | "keyword"
@@ -102,16 +104,29 @@ const jsKeywords = new Set([
   "yield",
 ])
 
+const noKeywords = new Set<string>()
+const primitiveTypes = new Set([
+  "string",
+  "number",
+  "boolean",
+  "unknown",
+  "never",
+  "any",
+  "bigint",
+  "symbol",
+])
+
 const pythonPattern =
-  /("""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|#[^\n]*|\b\d+(?:\.\d+)?\b|[A-Za-z_]\w*|\s+|.)/g
+  /("""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|#[^\n]*|\b\d+(?:\.\d+)?\b|[A-Za-z_]\w*|\s+|[\s\S])/gu
 const jsPattern =
-  /(\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\b\d+(?:\.\d+)?\b|[A-Za-z_$]\w*|\s+|.)/g
+  /(\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\b\d+(?:\.\d+)?\b|[A-Za-z_$]\w*|\s+|[\s\S])/gu
 const genericPattern =
-  /("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|#[^\n]*|\b\d+(?:\.\d+)?\b|[A-Za-z_$]\w*|\s+|.)/g
+  /("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|#[^\n]*|\b\d+(?:\.\d+)?\b|[A-Za-z_$]\w*|\s+|[\s\S])/gu
 
 /** Lightweight, deterministic highlighting for tool output and read_file previews. */
 export function highlightLine(line: string, filetype: string): SyntaxSegment[] {
-  const type = filetype.toLowerCase()
+  const type = normalizeLanguage(filetype)
+  if (type === "text") return [{ text: line, kind: "text" }]
   const python = type === "python" || type === "py"
   const js = [
     "javascript",
@@ -123,11 +138,12 @@ export function highlightLine(line: string, filetype: string): SyntaxSegment[] {
     "json",
   ].includes(type)
   const pattern = python ? pythonPattern : js ? jsPattern : genericPattern
-  const keywords = python ? pythonKeywords : jsKeywords
+  const keywords = python ? pythonKeywords : js ? jsKeywords : noKeywords
   const tokens = line.match(pattern) ?? [line]
   const segments: SyntaxSegment[] = []
   let previous = ""
-  for (const token of tokens) {
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index]!
     let kind: SyntaxKind = "text"
     if (token.startsWith("#") || token.startsWith("//") || token.startsWith("/*")) {
       kind = "comment"
@@ -138,6 +154,8 @@ export function highlightLine(line: string, filetype: string): SyntaxSegment[] {
     } else if (/^[A-Za-z_$]/.test(token)) {
       if (keywords.has(token)) kind = "keyword"
       else if (previous === "def" || previous === "function") kind = "function"
+      else if (js && primitiveTypes.has(token)) kind = "type"
+      else if ((python || js) && tokens[index + 1] === "(") kind = "function"
       else if (previous === "class") kind = "type"
       else if (/^[A-Z]/.test(token)) kind = "type"
     } else if (/^[{}()[\],.;:=+\-*/%<>!&|?]+$/.test(token)) {

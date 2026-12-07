@@ -92,13 +92,15 @@ export function MessageView(props: { message: UiMessage; document?: boolean }) {
       </Show>
       <Show when={message().role === "user"}>
         <box
-          flexDirection="column"
-          paddingX={2}
-          paddingY={props.document || dimensions().width < 78 ? 0 : 1}
+          id={`user-surface-${message().id}`}
+          flexDirection="row"
+          width="100%"
+          minWidth={0}
+          flexShrink={0}
+          paddingX={1}
+          paddingY={dimensions().width >= 78 && dimensions().height >= 28 ? 1 : 0}
           backgroundColor={theme.panelAlt}
-          border={true}
-          borderStyle="rounded"
-          borderColor={theme.user}
+          gap={1}
           onMouseDown={(event) => {
             if (event.button === 0) userDown = { x: event.x, y: event.y }
           }}
@@ -109,45 +111,65 @@ export function MessageView(props: { message: UiMessage; document?: boolean }) {
             userDown = null
           }}
         >
-          <Show
-            when={longUserMessage() && !expanded()}
-            fallback={
-              <text fg={theme.text} wrapMode="word">
-                {message().content}
-              </text>
-            }
+          <text
+            fg={theme.accent}
+            attributes={TextAttributes.BOLD}
+            width={1}
+            flexShrink={0}
+            wrapMode="none"
           >
-            <box flexDirection="column" minWidth={0}>
-              <text fg={theme.muted} wrapMode="none">
-                {`[pasted ~${lineCount(message().content)} lines]`}
-              </text>
-              <text fg={theme.dim} wrapMode="word">
+            {"›"}
+          </text>
+          <box flexDirection="column" flexGrow={1} flexBasis={0} minWidth={0}>
+            <Show
+              when={longUserMessage() && !expanded()}
+              fallback={
+                <text fg={theme.text} wrapMode="word">
+                  {message().content}
+                </text>
+              }
+            >
+              <text fg={theme.text} wrapMode="word">
                 {ellipsis(message().content.split("\n")[0] ?? "", 110)}
               </text>
-            </box>
-          </Show>
-        </box>
-      </Show>
-
-      <Show when={message().role === "user" && (message().images?.length ?? 0) > 0}>
-        <box flexDirection="row" gap={1} paddingX={2} marginTop={1}>
-          <For each={message().images}>
-            {(image) => (
-              <box flexDirection="row" gap={1} paddingX={1} backgroundColor={theme.panelAlt}>
-                <text
-                  fg={theme.background}
-                  bg={theme.accentAlt}
-                  attributes={TextAttributes.BOLD}
-                  wrapMode="none"
-                >
-                  {" file "}
+            </Show>
+            <Show when={longUserMessage()}>
+              <box flexDirection="row" gap={1} minWidth={0}>
+                <text fg={theme.accent} wrapMode="none" flexShrink={0}>
+                  {expanded() ? "▾" : "▸"}
                 </text>
-                <text fg={theme.muted} wrapMode="none">
-                  {image.name ?? image.mime}
+                <text fg={theme.muted} wrapMode="word" flexShrink={1} minWidth={0}>
+                  {expanded()
+                    ? "Collapse message"
+                    : lineCount(message().content) > 1
+                      ? `[pasted ~${lineCount(message().content)} lines] · expand`
+                      : "[long prompt] · expand"}
                 </text>
               </box>
-            )}
-          </For>
+            </Show>
+            <Show when={(message().images?.length ?? 0) > 0}>
+              <box flexDirection="column" marginTop={message().content ? 1 : 0} minWidth={0}>
+                <For each={message().images}>
+                  {(image) => (
+                    <box flexDirection="row" gap={1} minWidth={0}>
+                      <text
+                        fg={theme.accent}
+                        bg={theme.selection}
+                        attributes={TextAttributes.BOLD}
+                        wrapMode="none"
+                        flexShrink={0}
+                      >
+                        {" file "}
+                      </text>
+                      <text fg={theme.muted} wrapMode="word" flexShrink={1} minWidth={0}>
+                        {image.name ?? image.mime}
+                      </text>
+                    </box>
+                  )}
+                </For>
+              </box>
+            </Show>
+          </box>
         </box>
       </Show>
 
@@ -214,15 +236,15 @@ export function MessageView(props: { message: UiMessage; document?: boolean }) {
                     reasoningDown = null
                   }}
                 >
-                  <text fg={theme.muted} wrapMode="none">
+                  <text fg={theme.dim} wrapMode="none">
                     {message().reasoningOpen ? "▾" : "▸"}
                   </text>
                   <text fg={theme.muted} wrapMode="none">
-                    {message().streaming ? "thinking…" : "reasoning"}
+                    reasoning
                   </text>
                 </box>
                 <Show when={message().reasoningOpen}>
-                  <box paddingLeft={2}>
+                  <box paddingLeft={1} border={["left"]} borderColor={theme.border} marginLeft={1}>
                     <text fg={theme.muted} wrapMode="word">
                       {message().reasoning}
                     </text>

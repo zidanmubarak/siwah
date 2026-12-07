@@ -34,6 +34,9 @@ export type PromptHandle = {
 export function PromptBox(props: {
   embedded?: boolean
   minimal?: boolean
+  monolith?: boolean
+  modeKey?: string
+  layoutWidth?: number
   placeholder?: string
   mode: string
   stats: string
@@ -280,7 +283,11 @@ export function PromptBox(props: {
   }
 
   const height = () => {
-    const usable = Math.max(20, dimensions().width - 8)
+    const usable = Math.max(
+      20,
+      (props.layoutWidth === undefined ? dimensions().width - 8 : props.layoutWidth - 2) -
+        (props.monolith ? 2 : 0),
+    )
     const wrapped = value()
       .split("\n")
       .reduce((total, line) => total + Math.max(1, Math.ceil(Bun.stringWidth(line) / usable)), 0)
@@ -288,7 +295,29 @@ export function PromptBox(props: {
     return Math.min(limit, wrapped)
   }
   createEffect(() => props.onHeightChange?.(height() + (images().length > 0 ? 1 : 0)))
-  const sendHint = () => (store.running() ? "Enter queue · /steer redirect" : "Enter send")
+  // Match the direct-shell submit branch, including the attachment restriction.
+  const shellInput = () => images().length === 0 && value().trimStart().startsWith("!")
+  const sendHint = () =>
+    shellInput() ? "Enter run" : store.running() ? "Enter queue · /steer redirect" : "Enter send"
+  const modeTone = () => (props.mode === "plan" ? theme.warning : theme.accent)
+  const modeHint = () =>
+    shellInput() ? "shell · enter run" : `${props.modeKey ?? "tab"} switch mode`
+  const showModeHint = () =>
+    (props.layoutWidth ?? dimensions().width) >= Math.max(72, 54 + Bun.stringWidth(modeHint()))
+  const modelWidth = () =>
+    Math.max(
+      4,
+      Math.min(
+        40,
+        (props.layoutWidth ?? dimensions().width) -
+          2 -
+          Bun.stringWidth(props.mode) -
+          2 -
+          (permission() === "yolo" ? 6 : Bun.stringWidth(permission())) -
+          6 -
+          (showModeHint() ? Bun.stringWidth(modeHint()) + 2 : 0),
+      ),
+    )
 
   return (
     <box
@@ -308,7 +337,7 @@ export function PromptBox(props: {
         paddingX={1}
         onMouseDown={() => handle.focus()}
       >
-        <Show when={!props.minimal}>
+        <Show when={!props.minimal && !props.monolith}>
           <box flexDirection="row" justifyContent="space-between" gap={1} height={1}>
             <box flexDirection="row" gap={1} minWidth={0}>
               <text fg={theme.accent} attributes={TextAttributes.BOLD} wrapMode="none">
@@ -365,8 +394,8 @@ export function PromptBox(props: {
             {(image) => (
               <box flexDirection="row" gap={1} paddingX={1} backgroundColor={theme.panelAlt}>
                 <text
-                  fg={theme.background}
-                  bg={theme.accentAlt}
+                  fg={props.monolith ? theme.accent : theme.background}
+                  bg={props.monolith ? theme.selection : theme.accentAlt}
                   attributes={TextAttributes.BOLD}
                   wrapMode="none"
                 >
@@ -375,7 +404,12 @@ export function PromptBox(props: {
                 <text fg={theme.muted} wrapMode="none">
                   {clipCells(
                     image.name ?? image.mime,
-                    Math.max(3, Math.floor((dimensions().width - 8) / images().length) - 12),
+                    Math.max(
+                      3,
+                      Math.floor(
+                        ((props.layoutWidth ?? dimensions().width) - 8) / images().length,
+                      ) - 12,
+                    ),
                     true,
                   )}
                 </text>
@@ -386,43 +420,132 @@ export function PromptBox(props: {
             )}
           </For>
         </box>
-        <textarea
-          ref={(node) => {
-            area = node
-            node.on(RenderableEvents.FOCUSED, onFocus)
-            node.on(RenderableEvents.BLURRED, onBlur)
-          }}
+        <box
+          flexDirection="row"
           width="100%"
-          height={height()}
-          marginTop={props.embedded && !props.minimal ? 1 : 0}
-          minHeight={1}
-          maxHeight={8}
-          wrapMode="word"
-          placeholder={
-            props.placeholder ?? "Ask siwah to change something… (paste text or an image)"
-          }
-          placeholderColor={theme.muted}
-          textColor={theme.text}
-          focusedTextColor={theme.text}
-          backgroundColor={theme.panel}
-          focusedBackgroundColor={theme.panel}
-          cursorColor={theme.accent}
-          keyBindings={[
-            { name: "n", ctrl: true, action: "newline" },
-            { name: "linefeed", action: "newline" },
-            { name: "return", shift: true, action: "newline" },
-            { name: "return", meta: true, action: "newline" },
-            { name: "return", action: "submit" },
-          ]}
-          onSubmit={submit}
-          onContentChange={() => {
-            revision += 1
-            const next = area?.plainText ?? ""
-            setValue(next)
-            props.onChange(next)
-          }}
-        />
-        <Show when={!props.minimal && props.embedded && dimensions().height >= 24}>
+          minWidth={0}
+          flexShrink={0}
+          marginTop={!props.monolith && props.embedded && !props.minimal ? 1 : 0}
+        >
+          <Show when={props.monolith}>
+            <text
+              fg={shellInput() ? theme.warning : focused() ? modeTone() : theme.dim}
+              wrapMode="none"
+              width={2}
+              flexShrink={0}
+            >
+              {shellInput() ? "$ " : "› "}
+            </text>
+          </Show>
+          <textarea
+            ref={(node) => {
+              area = node
+              node.on(RenderableEvents.FOCUSED, onFocus)
+              node.on(RenderableEvents.BLURRED, onBlur)
+            }}
+            width={props.monolith ? 0 : "100%"}
+            flexGrow={props.monolith ? 1 : 0}
+            minWidth={0}
+            height={height()}
+            minHeight={1}
+            maxHeight={8}
+            wrapMode="word"
+            placeholder={
+              props.placeholder ?? "Ask siwah to change something… (paste text or an image)"
+            }
+            placeholderColor={theme.muted}
+            textColor={theme.text}
+            focusedTextColor={theme.text}
+            backgroundColor={theme.panel}
+            focusedBackgroundColor={theme.panel}
+            cursorColor={props.monolith ? modeTone() : theme.accent}
+            keyBindings={[
+              { name: "n", ctrl: true, action: "newline" },
+              { name: "linefeed", action: "newline" },
+              { name: "return", shift: true, action: "newline" },
+              { name: "return", meta: true, action: "newline" },
+              { name: "return", action: "submit" },
+            ]}
+            onSubmit={submit}
+            onContentChange={() => {
+              revision += 1
+              const next = area?.plainText ?? ""
+              setValue(next)
+              props.onChange(next)
+            }}
+          />
+        </box>
+        <Show when={shellInput() && (!props.monolith || !showModeHint())}>
+          <text fg={theme.warning} wrapMode="none">
+            shell · enter run
+          </text>
+        </Show>
+        <Show when={props.monolith}>
+          <box
+            flexDirection="row"
+            justifyContent="space-between"
+            alignItems="center"
+            gap={1}
+            height={1}
+            marginTop={dimensions().height >= 26 ? 1 : 0}
+            flexShrink={0}
+          >
+            <box flexDirection="row" gap={1} minWidth={0} flexShrink={1}>
+              <text
+                fg={modeTone()}
+                bg={theme.selection}
+                attributes={TextAttributes.BOLD}
+                wrapMode="none"
+                flexShrink={0}
+              >
+                {` ${props.mode} `}
+              </text>
+              <text fg={theme.dim} wrapMode="none" flexShrink={0}>
+                ·
+              </text>
+              <text fg={theme.muted} wrapMode="none" minWidth={0} flexShrink={1}>
+                {clipCells(
+                  store.currentModel() === "not configured" ? "no model" : store.currentModel(),
+                  modelWidth(),
+                  true,
+                )}
+              </text>
+              <text fg={theme.dim} wrapMode="none" flexShrink={0}>
+                ·
+              </text>
+              <Show
+                when={permission() === "yolo"}
+                fallback={
+                  <text
+                    fg={permission() === "auto-edit" ? theme.warning : theme.muted}
+                    wrapMode="none"
+                    flexShrink={0}
+                  >
+                    {permission()}
+                  </text>
+                }
+              >
+                <text
+                  fg={theme.background}
+                  bg={theme.warning}
+                  attributes={TextAttributes.BOLD}
+                  wrapMode="none"
+                  flexShrink={0}
+                >
+                  {" AUTO "}
+                </text>
+              </Show>
+            </box>
+            <Show when={showModeHint()}>
+              <text fg={theme.dim} wrapMode="none" flexShrink={0}>
+                {modeHint()}
+              </text>
+            </Show>
+          </box>
+        </Show>
+        <Show
+          when={!props.monolith && !props.minimal && props.embedded && dimensions().height >= 24}
+        >
           <text fg={theme.muted} height={1} wrapMode="none">
             {focused()
               ? `${sendHint()}${dimensions().width >= 78 ? " · Shift+Enter newline" : ""}`

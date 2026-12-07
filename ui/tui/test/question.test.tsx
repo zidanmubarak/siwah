@@ -67,7 +67,7 @@ test("terminal questions own keyboard input without losing the composer draft", 
     await ui.renderOnce()
     expect(ui.captureCharFrame()).toContain(question.question)
     expect(ui.captureCharFrame()).toContain("Unit")
-    expect(ui.captureCharFrame()).toContain("waiting for your answer")
+    expect(ui.captureCharFrame()).toContain("siwah needs your input")
     ui.mockInput.pressArrow("down")
     await ui.renderOnce()
     expect(ui.captureCharFrame()).toContain("The full test suite")

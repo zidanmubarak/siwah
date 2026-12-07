@@ -1,8 +1,10 @@
 import { type BoxRenderable, type MouseEvent, ScrollBoxRenderable } from "@opentui/core"
 import { createMemo, createSignal, createUniqueId, For, Index, Show } from "solid-js"
-import { clipCells, diffCounts, fileType } from "../util"
-import { useDimensions, useStore, useTheme } from "./context"
-import { highlightLine, type SyntaxKind } from "./syntax"
+import { clipCells, fileType } from "../util"
+import { CopyControl } from "./CodeBlock"
+import { useDimensions, useTheme } from "./context"
+import { type DiffMode, diffLayout, nextDiffMode, prismColor } from "./prism"
+import { highlightLine } from "./syntax"
 
 export type DiffRow = {
   kind: "add" | "remove" | "context" | "hunk" | "meta"
@@ -97,15 +99,30 @@ export function DiffView(props: {
   disclosure?: boolean
 }) {
   const theme = useTheme()
-  const store = useStore()
   const dimensions = useDimensions()
   let root: BoxRenderable | undefined
-  const sidebarWidth = () =>
-    store.todos().length > 0 && !store.todosHidden() && dimensions().width >= 100 ? 35 : 0
   const [layoutInset, setLayoutInset] = createSignal<number>()
-  const contentWidth = () => dimensions().width - sidebarWidth() - (layoutInset() ?? 12)
-  const split = () => dimensions().width >= 120 && contentWidth() >= 100
-  const counts = createMemo(() => diffCounts(props.patch))
+  const contentWidth = () => Math.max(1, dimensions().width - (layoutInset() ?? 12))
+  const [mode, setMode] = createSignal<DiffMode>("auto")
+  const split = () => diffLayout(mode(), dimensions().width, contentWidth()) === "split"
+  const parsed = createMemo(() => parseUnifiedDiff(props.patch))
+  const counts = createMemo(() => {
+    let added = 0
+    let removed = 0
+    for (const row of parsed()) {
+      if (row.kind === "add") added += 1
+      if (row.kind === "remove") removed += 1
+    }
+    return { added, removed }
+  })
+  const gutter = createMemo(() =>
+    parsed().reduce(
+      (width, row) =>
+        Math.max(width, String(row.oldNumber ?? "").length, String(row.newNumber ?? "").length),
+      3,
+    ),
+  )
+  let modeDown: { x: number; y: number } | undefined
   const [localExpanded, setExpanded] = createSignal(false)
   const [hunkIndex, setHunkIndex] = createSignal(0)
   const expanded = () => props.expanded ?? localExpanded()
@@ -116,13 +133,13 @@ export function DiffView(props: {
   }
   const filetype = () => fileType(props.path ?? "")
   const rows = createMemo(() => {
-    const parsed = parseUnifiedDiff(props.patch)
-    if (parsed.length <= MAX_ROWS) return parsed
+    const all = parsed()
+    if (all.length <= MAX_ROWS) return all
     return [
-      ...parsed.slice(0, MAX_ROWS),
+      ...all.slice(0, MAX_ROWS),
       {
         kind: "meta" as const,
-        text: `… ${parsed.length - MAX_ROWS} more lines`,
+        text: `… ${all.length - MAX_ROWS} more lines`,
         oldNumber: null,
         newNumber: null,
       },
@@ -184,26 +201,6 @@ export function DiffView(props: {
     if (row.kind === "remove") return "-"
     return " "
   }
-  const syntaxColor = (kind: SyntaxKind) => {
-    switch (kind) {
-      case "keyword":
-        return theme.accent
-      case "string":
-        return theme.success
-      case "comment":
-        return theme.dim
-      case "number":
-        return theme.warning
-      case "function":
-        return theme.user
-      case "type":
-        return theme.accentAlt
-      case "punctuation":
-        return theme.muted
-      default:
-        return theme.text
-    }
-  }
   const cell = (row: DiffRow | undefined, side: "left" | "right") => (
     <box
       width="50%"
@@ -215,16 +212,13 @@ export function DiffView(props: {
       <text wrapMode="word">
         <span
           style={{ fg: theme.dim }}
-        >{`${String((side === "left" ? row?.oldNumber : row?.newNumber) ?? "").padStart(3)} `}</span>
+        >{`${String((side === "left" ? row?.oldNumber : row?.newNumber) ?? "").padStart(gutter())} `}</span>
         <span style={{ fg: row ? signColor(row) : theme.dim }}>{`${row ? sign(row) : " "} `}</span>
         <For each={highlightLine(row?.text || " ", filetype())}>
           {(segment) => (
             <span
               style={{
-                fg:
-                  row?.kind === "add" || row?.kind === "remove"
-                    ? theme.text
-                    : syntaxColor(segment.kind),
+                fg: prismColor(theme, segment.kind),
               }}
             >
               {segment.text}
@@ -242,17 +236,12 @@ export function DiffView(props: {
           root = node
         }}
         onSizeChange={() => {
-          if (root)
-            setLayoutInset(
-              dimensions().width - sidebarWidth() - root.width + (props.embedded ? 2 : 3),
-            )
+          if (root) setLayoutInset(dimensions().width - root.width + (props.embedded ? 2 : 3))
         }}
         flexDirection="column"
         width="100%"
-        border={props.embedded ? [] : ["left", "bottom"]}
-        borderColor={theme.border}
         backgroundColor={theme.panel}
-        padding={1}
+        paddingX={1}
         marginTop={props.embedded ? 1 : 0}
         marginBottom={props.embedded ? 0 : 1}
         onMouseDown={(event) => {
@@ -271,15 +260,38 @@ export function DiffView(props: {
           <text fg={theme.text} wrapMode="none" flexGrow={1} minWidth={0}>
             {clipCells(
               props.embedded ? "Changes" : (props.path ?? "Changes"),
-              Math.max(12, contentWidth() - 28),
+              Math.max(1, contentWidth() - 36),
               true,
             )}
           </text>
           <text fg={theme.success} wrapMode="none">{`+${counts().added}`}</text>
           <text fg={theme.error} wrapMode="none">{`-${counts().removed}`}</text>
-          <text fg={theme.dim} wrapMode="none">
-            {split() ? "split" : "unified"}
+          <text
+            fg={theme.muted}
+            wrapMode="none"
+            flexShrink={0}
+            onMouseDown={(event) => {
+              event.stopPropagation()
+              modeDown = event.button === 0 ? { x: event.x, y: event.y } : undefined
+            }}
+            onMouseUp={(event) => {
+              event.stopPropagation()
+              const start = modeDown
+              modeDown = undefined
+              if (
+                start &&
+                event.button === 0 &&
+                Math.abs(start.x - event.x) <= 1 &&
+                Math.abs(start.y - event.y) <= 1
+              )
+                setMode((value) => nextDiffMode(value))
+            }}
+          >
+            {`${split() ? "split" : "unified"}${contentWidth() >= 55 ? ` · ${mode()}` : ""}`}
           </text>
+          <Show when={contentWidth() >= 48}>
+            <CopyControl source={() => props.patch} label="copy" />
+          </Show>
         </box>
         <Show when={hasNavigation()}>
           <box
@@ -359,17 +371,14 @@ export function DiffView(props: {
                     >
                       <text wrapMode="word">
                         <span style={{ fg: theme.dim }}>
-                          {`${String(row().oldNumber ?? "").padStart(3)} ${String(row().newNumber ?? "").padStart(3)} `}
+                          {`${String(row().oldNumber ?? "").padStart(gutter())} ${String(row().newNumber ?? "").padStart(gutter())} `}
                         </span>
                         <span style={{ fg: signColor(row()) }}>{`${sign(row())} `}</span>
                         <For each={highlightLine(row().text || " ", filetype())}>
                           {(segment) => (
                             <span
                               style={{
-                                fg:
-                                  row().kind === "add" || row().kind === "remove"
-                                    ? theme.text
-                                    : syntaxColor(segment.kind),
+                                fg: prismColor(theme, segment.kind),
                               }}
                             >
                               {segment.text}

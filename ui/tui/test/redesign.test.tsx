@@ -108,7 +108,7 @@ test("welcome uses the Hornbill and keeps its silhouette in a split pane", async
     expect(setup.captureCharFrame()).toContain("▄██▄▄▄")
     expect(setup.captureCharFrame()).toContain("▄█▄█▀▀▀▀")
     expect(setup.captureCharFrame()).not.toContain("a coding agent")
-    expect(setup.captureCharFrame()).toContain("Ask siwah")
+    expect(setup.captureCharFrame()).toContain("Where shall we begin?")
   } finally {
     setup.renderer.destroy()
   }
@@ -321,7 +321,7 @@ test("the fixed activity line explains reasoning, writing, tools and idle", asyn
     expect(setup.captureCharFrame()).toContain("waiting for model")
     store.messages([message({ reasoning: "private reasoning" })])
     await setup.renderOnce()
-    expect(setup.captureCharFrame()).toContain("working · thinking")
+    expect(setup.captureCharFrame()).toContain("thinking")
     expect(setup.captureCharFrame()).not.toContain("private reasoning")
     store.messages([message({ content: "answer", reasoning: "private reasoning" })])
     await setup.renderOnce()
@@ -329,7 +329,7 @@ test("the fixed activity line explains reasoning, writing, tools and idle", asyn
     store.running(false)
     await setup.renderOnce()
     expect(setup.captureCharFrame()).not.toContain("Ready")
-    expect(setup.captureCharFrame()).not.toContain("working ·")
+    expect(setup.renderer.root.findDescendantById("activity-bar")).toBeUndefined()
   } finally {
     setup.renderer.destroy()
   }
@@ -551,7 +551,9 @@ test("toast cards remain bounded above the composer and can be dismissed with th
     expect(rows.join("\n")).not.toContain("SUCCESS")
     const panel = setup.renderer.root.findDescendantById("composer-panel")
     if (!panel) throw new Error("Composer panel is missing")
-    expect(rows.slice(panel.y, panel.y + panel.height).join("\n")).toContain("Ask siwah")
+    expect(rows.slice(panel.y, panel.y + panel.height).join("\n")).toContain(
+      "Where shall we begin?",
+    )
     const toast = setup.renderer.root.findDescendantById(`toast-${store.toasts()[0]?.id}`)
     expect(toast).toBeDefined()
     if (toast) expect(toast.y + toast.height).toBeLessThanOrEqual(panel.y)
@@ -581,9 +583,15 @@ test("task progress and blocked states remain accessible at 60 columns", async (
   try {
     await setup.renderOnce()
     expect(setup.captureCharFrame()).toContain("33%")
+    expect(setup.captureCharFrame()).toContain("1 blocked")
+    expect(setup.captureCharFrame()).toContain("◐ Apply fix")
+    const collapsed = setup.captureCharFrame().split("\n")
+    const row = collapsed.findIndex((line) => line.includes("▸ tasks"))
+    expect(row).toBeGreaterThanOrEqual(0)
+    await setup.mockMouse.click(collapsed[row].indexOf("▸ tasks"), row)
+    await setup.renderOnce()
     expect(setup.captureCharFrame()).toContain("✓ Read implementation")
     expect(setup.captureCharFrame()).toContain("! Run checks")
-    expect(setup.captureCharFrame()).toContain("◐ Apply fix")
     await setup.resize(60, 24)
     await setup.renderOnce()
     expect(setup.captureCharFrame()).toContain("tasks 1/3")
@@ -772,7 +780,7 @@ for (const type of [
       store.openDialog({ type })
       await settle()
       await setup.renderOnce()
-      expect(setup.captureCharFrame()).toContain("esc ×")
+      expect(setup.captureCharFrame()).toContain(type === "palette" ? "esc close" : "esc ×")
       expect(setup.captureCharFrame()).not.toContain("▄█▀")
       expect(store.dialog()?.type).toBe(type)
       setup.mockInput.pressEscape()

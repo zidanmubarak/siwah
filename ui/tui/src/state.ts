@@ -34,6 +34,7 @@ import {
 } from "./api/client"
 import { renderCommandBody } from "./commands"
 import { saveTheme } from "./config"
+import { toastDuration } from "./flow"
 import { resolveTheme, type Theme, type ThemeName } from "./theme"
 import {
   formatAllowance,
@@ -345,6 +346,9 @@ export class TuiStore {
   private streamAbort: AbortController | null = null
   private lastSeq = 0
   private toastId = 0
+  private readonly toastTimers = new Map<number, ReturnType<typeof setTimeout>>()
+  private sessionListRevision = 0
+  private sessionListAppliedRevision = 0
   private runNoticeId = 0
   private pendingRunError: { code: string; message: string } | null = null
   private filesSession: string | null = null
@@ -405,7 +409,8 @@ export class TuiStore {
     const cwd = this.workspacePath()
     return this.sessions().filter((session) => !sameProject(session.cwd, cwd))
   }
-  private contextReading() {
+  /** Structured active-context reading for the TUI; never cumulative session usage. */
+  contextReading() {
     const context = this.contextState()
     const usage = this.usage()
     const info = this.currentModelInfo()
@@ -663,8 +668,14 @@ export class TuiStore {
 
   async reloadSessions(options: { quiet?: boolean } = {}): Promise<void> {
     if (!this.api) return
+    const api = this.api
+    const revision = ++this.sessionListRevision
     try {
-      this.sessions((await this.api.sessions()).sessions)
+      const result = await api.sessions()
+      if (api === this.api && revision > this.sessionListAppliedRevision) {
+        this.sessionListAppliedRevision = revision
+        this.sessions(result.sessions)
+      }
     } catch (error) {
       if (!options.quiet) this.notify(errorSuggestion(error), "error")
     }
@@ -2056,10 +2067,30 @@ export class TuiStore {
 
   notify(message: string, tone: ToastTone = "info"): void {
     const toast = { id: ++this.toastId, text: message, tone }
-    this.toasts((current) => [...current.slice(-3), toast])
-    setTimeout(() => {
-      this.toasts((current) => current.filter((item) => item.id !== toast.id))
-    }, 4500)
+    const retained = this.toasts().slice(-3)
+    const retainedIds = new Set(retained.map((item) => item.id))
+    for (const [id, timer] of this.toastTimers) {
+      if (!retainedIds.has(id)) {
+        clearTimeout(timer)
+        this.toastTimers.delete(id)
+      }
+    }
+    const timer = setTimeout(() => this.dismissToast(toast.id), toastDuration(tone))
+    this.toastTimers.set(toast.id, timer)
+    this.toasts([...retained, toast])
+  }
+
+  dismissToast(id: number): void {
+    const timer = this.toastTimers.get(id)
+    if (timer !== undefined) clearTimeout(timer)
+    this.toastTimers.delete(id)
+    this.toasts((current) => current.filter((item) => item.id !== id))
+  }
+
+  clearToasts(): void {
+    for (const timer of this.toastTimers.values()) clearTimeout(timer)
+    this.toastTimers.clear()
+    this.toasts([])
   }
 
   async quickNote(note: string): Promise<void> {

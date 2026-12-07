@@ -41,12 +41,19 @@ function packRows(pixels: readonly string[]) {
 const normalRows = packRows(hornbill)
 const compactRows = packRows(compactHornbill)
 
-export function Logo(props: { compact?: boolean; animated?: boolean } = {}) {
+export function Logo(
+  props: { compact?: boolean; animated?: boolean; vertical?: boolean; hideMark?: boolean } = {},
+) {
   const theme = useTheme()
   const dimensions = useDimensions()
   const contentWidth = () => dimensions().width - welcomePadding
-  const compact = () => props.compact || contentWidth() < normalWidth + gap + tagline.length
-  const showMark = () => contentWidth() >= compactWidth + gap + name.length
+  const vertical = () => Boolean(props.vertical)
+  const compact = () =>
+    props.compact ||
+    contentWidth() < (vertical() ? tagline.length : normalWidth + gap + tagline.length)
+  const showMark = () =>
+    !props.hideMark &&
+    contentWidth() >= (vertical() ? compactWidth : compactWidth + gap + name.length)
   const monochrome = () => theme.name === "mono" || process.env.NO_COLOR !== undefined
   const allowAnimation = animationsEnabled()
   const visible = useReveal(
@@ -57,7 +64,12 @@ export function Logo(props: { compact?: boolean; animated?: boolean } = {}) {
   const color = (pixel: string) => (monochrome() || pixel === "+" ? theme.text : theme.accent)
 
   return (
-    <box flexDirection="row" alignItems="center" flexShrink={0} gap={gap}>
+    <box
+      flexDirection={vertical() ? "column" : "row"}
+      alignItems="center"
+      flexShrink={0}
+      gap={vertical() ? 1 : gap}
+    >
       <Show when={showMark()}>
         <box flexDirection="column" flexShrink={0}>
           <For each={compact() ? compactRows : normalRows}>
@@ -95,7 +107,7 @@ export function Logo(props: { compact?: boolean; animated?: boolean } = {}) {
           </For>
         </box>
       </Show>
-      <box flexDirection="column" flexShrink={0}>
+      <box flexDirection="column" flexShrink={0} alignItems={vertical() ? "center" : "flex-start"}>
         <text fg={theme.text} attributes={TextAttributes.BOLD} selectable wrapMode="none">
           {name}
         </text>
