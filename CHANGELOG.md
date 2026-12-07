@@ -3,6 +3,22 @@
 All notable public changes are recorded here. The format follows Keep a
 Changelog, and the project uses semantic versioning.
 
+## [Unreleased]
+
+### Added
+
+- Ask for explicit workspace trust before the launcher starts the daemon or TUI. Consent is stored per canonical folder in `workspace-trust.json` under `SIWAH_HOME`; a corrupt or missing registry never grants trust, and consent does not change tool permissions or sandbox boundaries.
+
+### Changed
+
+- Messages sent during an active run now become steering corrections instead of a FIFO prompt. Attachments and empty corrections require an idle session; `/steer` and `/queue` are removed, while `/pending` recovers unapplied corrections and legacy pending inputs.
+- Remove duplicate queue and usage chrome from the TUI activity bar and composer. The active-run footer keeps the mode, permission, context, and status information that remain actionable.
+
+### Fixed
+
+- Reject steering while a run is cancelling or the daemon is shutting down.
+- Keep the draft and attachments in the editor when a running submission cannot be accepted.
+
 ## [1.5.0] — 2026-12-07
 
 ### Added
