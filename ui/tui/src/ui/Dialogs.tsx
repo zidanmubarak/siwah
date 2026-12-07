@@ -433,7 +433,11 @@ function PendingDialog(props: RestorePromptProps & { onClose: () => void }) {
         items={[
           { label: "Return to editor", detail: preview(), value: "edit" },
           correction()
-            ? { label: "Send as follow-up", detail: preview(), value: "retry" }
+            ? {
+                label: store.running() ? "Redirect active run" : "Send as follow-up",
+                detail: preview(),
+                value: "retry",
+              }
             : { label: "Cancel queued prompt", detail: preview(), value: "cancel" },
         ]}
         onSelect={(action) => void perform(action)}

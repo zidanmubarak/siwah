@@ -208,22 +208,17 @@ class DaemonRuntime:
         content: str,
         attachments: list[MessageAttachment] | None = None,
     ) -> tuple[str, int, str]:
-        """Start a run, or queue it behind the active run for this session."""
+        """Admit a new run only when idle. Active input uses steering instead."""
 
         with self._operation_lock:
             if self._closing:
                 raise RuntimeError_("Daemon is shutting down")
-            if not self.is_running(session.id) and not self._queues.get(session.id):
-                run_id, event_id = self.start_run(session, content, attachments)
-                return run_id, event_id, "running"
-            queue = self._queues.setdefault(session.id, deque())
-            if len(queue) >= MAX_QUEUED_PROMPTS:
-                raise RuntimeError_(
-                    f"At most {MAX_QUEUED_PROMPTS} prompts can be queued for a session"
-                )
-            run_id = f"queued_{uuid.uuid4().hex}"
-            queue.append(QueuedPrompt(run_id, content, list(attachments or [])))
-            return run_id, self.bus(session.id).last_seq(), "queued"
+            if self.is_running(session.id):
+                raise RuntimeError_("An active run must receive corrections through steering.")
+            if self._queues.get(session.id):
+                raise RuntimeError_("Resolve legacy pending prompts before starting a new run.")
+            run_id, event_id = self.start_run(session, content, attachments)
+            return run_id, event_id, "running"
 
     def queue_snapshot(self, session_id: str) -> dict[str, Any]:
         with self._operation_lock:
@@ -271,6 +266,8 @@ class DaemonRuntime:
 
     def steer(self, session_id: str, content: str, active_run_id: str) -> tuple[str, int]:
         with self._operation_lock:
+            if self._closing or session_id in self._aborting:
+                raise RuntimeError_("The run is cancelling or the daemon is shutting down.")
             task = self._tasks.get(session_id)
             inbox = self._steering.get(active_run_id)
             if (

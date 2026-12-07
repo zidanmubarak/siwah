@@ -472,7 +472,7 @@ test("evolution toggle resumes a paused idle engine", async () => {
   }
 })
 
-test("prompt chrome exposes session allowance beside context", async () => {
+test("prompt chrome keeps context without duplicating session allowance", async () => {
   const store = readyStore()
   store.usage({
     input_tokens: 100,
@@ -491,7 +491,8 @@ test("prompt chrome exposes session allowance beside context", async () => {
   })
   try {
     await setup.renderOnce()
-    expect(setup.captureCharFrame()).toContain("$0.123456")
+    expect(setup.captureCharFrame()).toContain("ctx")
+    expect(setup.captureCharFrame()).not.toContain("$0.123456")
   } finally {
     setup.renderer.destroy()
   }
@@ -604,7 +605,7 @@ test("pending inputs return a queued prompt and its image to the composer", asyn
     },
     sendMessage: async (_sessionId: string, text: string, images: unknown) => {
       sent.push({ text, images })
-      return { status: "queued", run_id: "queued_2" }
+      return { status: "running", run_id: "new_run" }
     },
   }
   store.running(true)
@@ -631,13 +632,15 @@ test("pending inputs return a queued prompt and its image to the composer", asyn
     expect(setup.captureCharFrame()).toContain("fixture.png")
     setup.mockInput.pressEnter()
     await settle()
-    expect(sent).toEqual([{ text: "Use [Image 1]", images: [attachment] }])
+    expect(sent).toEqual([])
+    expect(store.promptText()).toBe("Use [Image 1]")
+    expect(setup.captureCharFrame()).toContain("fixture.png")
   } finally {
     setup.renderer.destroy()
   }
 })
 
-test("pending inputs can queue an unapplied correction explicitly", async () => {
+test("pending inputs can resubmit an unapplied correction explicitly", async () => {
   const store = readyStore()
   const content = "Use the other fixture."
   store.messages([
@@ -761,13 +764,13 @@ for (const width of [60, 90, 120]) {
         expect(frame).not.toContain("You")
         expect(frame).toContain("▸ Read")
         expect(frame).not.toContain("const parser = 1")
-        expect(frame).toContain("enter send")
+        expect(frame).not.toContain("enter send · shift+enter newline")
         setup.mockInput.typeText("Keep this")
         setup.mockInput.pressKey("n", { ctrl: true })
         setup.mockInput.typeText("draft")
         store.running(true)
         await setup.renderOnce()
-        expect(setup.captureCharFrame()).toContain("enter queue")
+        expect(setup.captureCharFrame()).not.toContain("enter queue")
         store.permission({
           requestId: "matrix-permission",
           tool: "bash",
@@ -789,7 +792,7 @@ for (const width of [60, 90, 120]) {
         store.permission(null)
         await setup.renderOnce()
         expect(store.promptText()).toBe("Keep this\ndraft")
-        expect(setup.captureCharFrame()).toContain("enter queue")
+        expect(setup.captureCharFrame()).not.toContain("enter queue")
       } finally {
         setup.renderer.destroy()
       }

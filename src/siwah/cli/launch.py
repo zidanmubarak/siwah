@@ -57,10 +57,7 @@ def _find_bun() -> str | None:
     ):
         if candidate and Path(candidate).is_file():
             return candidate
-    for local in (
-        Path.cwd() / ".tools" / "bun" / "bun.exe",
-        Path(__file__).resolve().parents[3] / ".tools" / "bun" / "bun.exe",
-    ):
+    for local in (Path(__file__).resolve().parents[3] / ".tools" / "bun" / "bun.exe",):
         if local.is_file():
             return str(local)
     return None
@@ -267,6 +264,21 @@ def launch_tui(*, allow_all: bool = False) -> int:
             file=sys.stderr,
         )
         return 1
+    from .trust import confirm_workspace
+
+    try:
+        workspace = (
+            Path(os.environ.get("SIWAH_WORKSPACE") or Path.cwd()).expanduser().resolve(strict=True)
+        )
+        if not workspace.is_dir():
+            raise OSError("Workspace is not a directory")
+        if not confirm_workspace(workspace):
+            return 1
+    except KeyboardInterrupt:
+        return 130
+    except (OSError, RuntimeError) as exc:
+        print(f"Workspace trust check failed: {exc}", file=sys.stderr)
+        return 1
     tui_dir = _repo_tui_dir()
     source = tui_dir / "src" / "index.tsx"
     daemon: subprocess.Popen[str] | None = None
@@ -278,7 +290,7 @@ def launch_tui(*, allow_all: bool = False) -> int:
             binary = _find_tui_binary()
             if binary is not None:
                 command = [str(binary)]
-                workdir = str(Path.cwd())
+                workdir = str(workspace)
             else:
                 bun = _find_bun()
                 if bun is not None and source.is_file():
@@ -297,7 +309,7 @@ def launch_tui(*, allow_all: bool = False) -> int:
                             download_error = f"\nDownload failed: {exc}"
                         else:
                             command = [str(binary)]
-                            workdir = str(Path.cwd())
+                            workdir = str(workspace)
                             downloaded = True
                     if not downloaded:
                         from ..update import DEFAULT_REPO
@@ -327,7 +339,7 @@ def launch_tui(*, allow_all: bool = False) -> int:
             # Lets the TUI distinguish a launcher-owned endpoint from an
             # explicit remote SIWAH_SERVER when refreshing runtime.json.
             env["SIWAH_LAUNCHER"] = "1"
-            env.setdefault("SIWAH_WORKSPACE", str(Path.cwd()))
+            env["SIWAH_WORKSPACE"] = str(workspace)
             completed = subprocess.run(command, cwd=workdir, env=env)
             if completed.returncode != 75:
                 return completed.returncode

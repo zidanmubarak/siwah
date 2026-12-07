@@ -297,8 +297,6 @@ export function PromptBox(props: {
   createEffect(() => props.onHeightChange?.(height() + (images().length > 0 ? 1 : 0)))
   // Match the direct-shell submit branch, including the attachment restriction.
   const shellInput = () => images().length === 0 && value().trimStart().startsWith("!")
-  const sendHint = () =>
-    shellInput() ? "Enter run" : store.running() ? "Enter queue · /steer redirect" : "Enter send"
   const modeTone = () => (props.mode === "plan" ? theme.warning : theme.accent)
   const modeHint = () =>
     shellInput() ? "shell · enter run" : `${props.modeKey ?? "tab"} switch mode`
@@ -543,31 +541,7 @@ export function PromptBox(props: {
             </Show>
           </box>
         </Show>
-        <Show
-          when={!props.monolith && !props.minimal && props.embedded && dimensions().height >= 24}
-        >
-          <text fg={theme.muted} height={1} wrapMode="none">
-            {focused()
-              ? `${sendHint()}${dimensions().width >= 78 ? " · Shift+Enter newline" : ""}`
-              : ""}
-          </text>
-        </Show>
       </box>
-      <Show when={!props.embedded}>
-        <box height={1} flexDirection="row" gap={2} paddingLeft={1}>
-          <text fg={theme.dim} wrapMode="none">
-            {sendHint()}
-          </text>
-          <text fg={theme.dim} wrapMode="none">
-            {"shift+enter newline"}
-          </text>
-          <Show when={dimensions().width >= 78}>
-            <text fg={theme.dim} wrapMode="none">
-              {"/ commands   @ files   ! shell"}
-            </text>
-          </Show>
-        </box>
-      </Show>
     </box>
   )
 }

@@ -84,14 +84,6 @@ export function ActivityBar(props: {
     if (active?.streaming && active.reasoning) return "thinking"
     return "waiting for model"
   })
-  const queueLabel = () => {
-    const queue = store.queuedPrompts()
-    if (!queue.length) return ""
-    const blocked = Boolean(queue[0]?.blockedReason)
-    return dimensions().width < 55
-      ? `${queue.length}q${blocked ? "!" : ""}`
-      : `${queue.length} queued${blocked ? " (blocked)" : ""}`
-  }
   const shortcut = () => {
     if (props.away) return dimensions().width < 60 ? "↓ latest" : `↓ latest · ${props.jumpKey}`
     if (kind() === "cancel" || props.gate) return ""
@@ -101,11 +93,10 @@ export function ActivityBar(props: {
   const available = () => Math.max(0, dimensions().width - 4)
   const rightLabel = () =>
     clipCells(shortcut(), Math.floor(available() * (activity() ? 0.35 : 0.7)))
-  const queue = () => clipCells(queueLabel(), Math.floor(available() * 0.25))
   const timeLabel = () =>
     kind() === "active" && dimensions().width >= 55 && elapsed() ? `· ${elapsed()}` : ""
   const activityWidth = () => {
-    const reserved = [rightLabel(), queue(), timeLabel()]
+    const reserved = [rightLabel(), timeLabel()]
       .filter(Boolean)
       .reduce((width, label) => width + Bun.stringWidth(label) + 1, 0)
     return Math.max(0, available() - reserved - (activity() ? 2 : 0))
@@ -115,8 +106,8 @@ export function ActivityBar(props: {
       id="activity-bar"
       flexDirection="row"
       width="100%"
-      visible={Boolean(activity() || queue() || rightLabel())}
-      height={activity() || queue() || rightLabel() ? 1 : 0}
+      visible={Boolean(activity() || rightLabel())}
+      height={activity() || rightLabel() ? 1 : 0}
       flexShrink={0}
       paddingX={2}
       gap={1}
@@ -145,20 +136,6 @@ export function ActivityBar(props: {
           </text>
         </Show>
       </box>
-      <Show when={queue()}>
-        <text
-          fg={store.queuedPrompts()[0]?.blockedReason ? theme.warning : theme.accent}
-          wrapMode="none"
-          flexShrink={0}
-          onMouseDown={() => {
-            if (!store.dialog() && !store.permission() && !store.question()) {
-              store.openDialog({ type: "pending" })
-            }
-          }}
-        >
-          {queue()}
-        </text>
-      </Show>
       <Show when={rightLabel()}>
         <text
           fg={props.away ? theme.accent : theme.dim}

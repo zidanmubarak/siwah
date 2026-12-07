@@ -61,11 +61,12 @@
     "src/siwah/auth.py": "51228d3998265b0aa5bb0e78bcd4a72d058f245ab070c862a68d68e5167ccfe2",
     "src/siwah/cli/__init__.py": "0badf25a27f3a40d0857b6160dab6901dae1a15f338eac402afd3131fd3d55d3",
     "src/siwah/cli/entrypoint.py": "35c5b3a8d76659b1cbe98172fe3df27f32624141ccff541b471e48f306e84a90",
-    "src/siwah/cli/launch.py": "bea73b982f854121d0a4dec40a85b5f8a6ad34f1a920fb3515a3602a9bcfcbc1",
+    "src/siwah/cli/launch.py": "58c603cf5d152cf42b033eee818e3d86c1bd41b393be5cbeff1bbf852ce27e14",
     "src/siwah/cli/main.py": "dba590bd408df8793765cd7381be2cdcae2c546d49ac80ab6ea55285dd8d910e",
     "src/siwah/cli/plain_ui.py": "65b5b04b38ff542c9611905a777760d80b15effc41dcfff5b3ba38d0f2567a3d",
     "src/siwah/cli/serve.py": "10feb7a9a2e2fa5810570fe90fdec42b80a7a054c6a100bde925faaf1831f0b1",
     "src/siwah/cli/supervise.py": "7589cdde4722d0ed50be0a781d0df3f2a217fac47e5ae788c2160804cde13ddd",
+    "src/siwah/cli/trust.py": "1c063d49bef49a190793f36756bdf704e5e52258b66f2dc1900b6e9d3132c568",
     "src/siwah/config.py": "34b6d397825fd321b1740137cbe8caa6ef129e18ee08af38cb816152af8da803",
     "src/siwah/eval/__init__.py": "46c4d5e666c489f8642076df3f3ba8b1e70b4be78cfc1b5a4feb16f275e2a07f",
     "src/siwah/eval/mock.py": "fe64c2d815cec2ac98629597dce29395c6e3ccf692f3c07f038da47b8681502a",
@@ -121,6 +122,6 @@
     "tests/kernel/test_snapshot.py": "327c3e472e0d69b7d909699fdafe052846232a87c1a58b5d1a9bc654d9fabaf9",
     "tests/kernel/test_supervisor.py": "155ef69cdd633152c25bc299732a6da2d5ff0d3077eaae4f728cdbcc714ac3aa"
   },
-  "hash": "0e05c978e1b5261d7d81e1bd3e23810eda2e765afe149649a8890df3f2ecd69d",
+  "hash": "b30862be43810bb135c9451765a82de5fd7ce8c47a15b0d5fae8f7a168e13a59",
   "version": 1
 }

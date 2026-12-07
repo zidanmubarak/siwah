@@ -845,11 +845,18 @@ def create_app(
                 },
             )
         try:
-            if body.steer_run_id is not None:
-                message_id, event_id = daemon.steer(session_id, body.content, body.steer_run_id)
+            # Both explicit steering and ordinary text sent during a run use the
+            # same run-scoped inbox. Never silently enqueue a follow-up run.
+            active_run_id = body.steer_run_id or daemon.active_run_id(session_id)
+            if active_run_id is not None:
+                if body.attachments:
+                    raise RuntimeError("Attachments require an idle session.")
+                if not body.content.strip():
+                    raise RuntimeError("A correction must contain text.")
+                message_id, event_id = daemon.steer(session_id, body.content, active_run_id)
                 return SendMessageResponse(
                     session_id=session_id,
-                    run_id=body.steer_run_id,
+                    run_id=active_run_id,
                     event_id=event_id,
                     status="steering",
                     message_id=message_id,
@@ -864,8 +871,6 @@ def create_app(
             )
         except RuntimeError as exc:
             raise HTTPException(409, detail={"code": "run_conflict", "message": str(exc)}) from exc
-        if status == "queued":
-            event_id = await daemon.publish_queue(session_id)
         return SendMessageResponse(
             session_id=session_id, run_id=run_id, event_id=event_id, status=status
         )

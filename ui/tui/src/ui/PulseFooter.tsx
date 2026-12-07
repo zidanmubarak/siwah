@@ -33,7 +33,6 @@ export function PulseFooter(props: { classic?: boolean; layoutWidth?: number } =
     return window === null ? used : `${used}/${formatTokens(window)}`
   }
   const effort = () => `effort ${store.effort() ?? "auto"}`
-  const usage = () => `session ${store.usageSummary()}`
   const cwd = () => store.session()?.cwd ?? process.env.SIWAH_WORKSPACE ?? process.cwd()
   const branch = createMemo(() => {
     const value = gitBranch(cwd())
@@ -41,20 +40,14 @@ export function PulseFooter(props: { classic?: boolean; layoutWidth?: number } =
   })
   const workspace = () => [projectName(cwd()), branch()].filter(Boolean).join(" · ")
 
-  // Cell budgets account for all explicit gaps. On narrow terminals, move session
-  // usage and workspace to a second row instead of hiding the context percentage.
+  // Context is primary; workspace uses remaining cells and never adds a row.
   const basicWidth = () => cells(`ctx ${filled()}${empty()} ${reading().label}`)
   const showEffort = () => width() >= basicWidth() + 3 + cells(effort())
   const effortWidth = () => (showEffort() ? 3 + cells(effort()) : 0)
   const showSize = () =>
     Boolean(size()) && width() >= basicWidth() + 1 + cells(size()) + effortWidth()
   const primaryWidth = () => basicWidth() + (showSize() ? 1 + cells(size()) : 0) + effortWidth()
-  const usageInline = () => width() >= primaryWidth() + 3 + cells(usage()) + 9
-  const firstWidth = () => primaryWidth() + (usageInline() ? 3 + cells(usage()) : 0)
-  const workspaceBudget = () => Math.max(0, width() - firstWidth() - 1)
-  const secondUsage = () => clipCells(usage(), Math.max(1, width() - (workspace() ? 9 : 0)))
-  const secondWorkspace = () =>
-    clipCells(workspace(), Math.max(0, width() - cells(secondUsage()) - 1), true)
+  const workspaceBudget = () => Math.max(0, width() - primaryWidth() - 1)
 
   type Notice = { label: string; color: string; action?: () => void }
   const notices = createMemo(() => {
@@ -146,33 +139,13 @@ export function PulseFooter(props: { classic?: boolean; layoutWidth?: number } =
               {effort()}
             </text>
           </Show>
-          <Show when={usageInline()}>
-            <text fg={theme.dim} wrapMode="none" flexShrink={0}>
-              {"·"}
-            </text>
-            <text fg={theme.muted} wrapMode="none" flexShrink={0}>
-              {usage()}
-            </text>
-          </Show>
         </box>
-        <Show when={usageInline() && workspaceBudget() > 0}>
+        <Show when={workspace() && workspaceBudget() >= 4}>
           <text fg={theme.muted} wrapMode="none" flexShrink={0}>
             {clipCells(workspace(), workspaceBudget(), true)}
           </text>
         </Show>
       </box>
-      <Show when={!usageInline()}>
-        <box flexDirection="row" justifyContent="space-between" width="100%" height={1} gap={1}>
-          <text fg={theme.muted} wrapMode="none" minWidth={0}>
-            {secondUsage()}
-          </text>
-          <Show when={secondWorkspace()}>
-            <text fg={theme.muted} wrapMode="none" flexShrink={0}>
-              {secondWorkspace()}
-            </text>
-          </Show>
-        </box>
-      </Show>
       <Show when={notices().length > 0}>
         <box flexDirection="row" width="100%" height={1} gap={1}>
           <For each={notices()}>

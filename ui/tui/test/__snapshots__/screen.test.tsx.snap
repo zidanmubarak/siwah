@@ -1,5 +1,41 @@
 // Bun Snapshot v1, https://bun.sh/docs/test/snapshots
 
+exports[`welcome screen snapshot and status bar: welcome-100x32 1`] = `
+"                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                 ▄███▄▄▄                                            
+                                                ██▀██████▄                                          
+                                              ▄█████    ▀▀                                          
+                                            ▄██████▀                                                
+                                           ██▀▀ ██▄                                                 
+                                                                                                    
+                                                siwah                                               
+                                 a coding agent that learns with you                                
+                                                                                                    
+                                            /help explore                                           
+                                                                                                    
+              ╭──────────────────────────────────────────────────────────────────────╮              
+              │                                                                      │              
+              │  › Where shall we begin?                                             │              
+              │                                                                      │              
+              │   build  · mock/model-a · ask                                        │              
+              │                                                                      │              
+              ╰──────────────────────────────────────────────────────────────────────╯              
+              ctx █░░░░░░░░░ 2% 2k/100k · effort auto                            siwah              
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+"
+`;
+
 exports[`transcript, tool card and diff snapshot: transcript-120x34 1`] = `
 "                                                                                                                        
                                                                                                                         
@@ -24,6 +60,7 @@ exports[`transcript, tool card and diff snapshot: transcript-120x34 1`] = `
                                                                                                                         
                                                                                                                         
                                                                                                                         
+                                                                                                                        
    ▸ tasks 1/2 · 50% █████░░░░░ ◐ fix subtraction                                                              /todos   
   ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮  
   │                                                                                                                  │  
@@ -32,8 +69,7 @@ exports[`transcript, tool card and diff snapshot: transcript-120x34 1`] = `
   │    build  · mock/model-a · ask                                                                 tab switch mode   │  
   │                                                                                                                  │  
   ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯  
-  enter send · shift+enter newline                                                                     ctrl+p commands  
-  ctx █░░░░░░░░░░░░░░░ 2% 2k/100k · effort auto · session 1.5k tok · $0.000429 allowance                         siwah  
+  ctx █░░░░░░░░░░░░░░░ 2% 2k/100k · effort auto                                                                  siwah  
   evo-0 idle                                                                                                            
 "
 `;
@@ -68,13 +104,14 @@ exports[`permission dialog snapshot: permission-100x30 1`] = `
     Enter allow once · Esc deny                                                                     
                                                                                                     
                                                                                                     
-  ctx █░░░░░░░░░ 2% 2k/100k · effort auto · session 1.5k tok · $0.000429 allowance           siwah  
+  ctx █░░░░░░░░░ 2% 2k/100k · effort auto                                                    siwah  
 "
 `;
 
 exports[`large tool output is bounded inline: tool-inline-100x30 1`] = `
 "                                                                                                    
    ✓ ▸ Read math_utils.py                                                                    12ms   
+                                                                                                    
                                                                                                     
                                                                                                     
                                                                                                     
@@ -101,44 +138,7 @@ exports[`large tool output is bounded inline: tool-inline-100x30 1`] = `
   │    build  · mock/model-a · ask                                             tab switch mode   │  
   │                                                                                              │  
   ╰──────────────────────────────────────────────────────────────────────────────────────────────╯  
-  enter send · shift+enter newline                                                 ctrl+p commands  
-  ctx █░░░░░░░░░ 2% 2k/100k · effort auto · session 1.5k tok · $0.000429 allowance           siwah  
-"
-`;
-
-exports[`welcome screen snapshot and status bar: welcome-100x32 1`] = `
-"                                                                                                    
-                                                                                                    
-                                                                                                    
-                                                                                                    
-                                                                                                    
-                                                                                                    
-                                                 ▄███▄▄▄                                            
-                                                ██▀██████▄                                          
-                                              ▄█████    ▀▀                                          
-                                            ▄██████▀                                                
-                                           ██▀▀ ██▄                                                 
-                                                                                                    
-                                                siwah                                               
-                                 a coding agent that learns with you                                
-                                                                                                    
-                                            /help explore                                           
-                                                                                                    
-              ╭──────────────────────────────────────────────────────────────────────╮              
-              │                                                                      │              
-              │  › Where shall we begin?                                             │              
-              │                                                                      │              
-              │   build  · mock/model-a · ask                                        │              
-              │                                                                      │              
-              ╰──────────────────────────────────────────────────────────────────────╯              
-              enter send · shift+enter newline                       tab mode · ctrl+p              
-              ctx █░░░░░░░░░ 2% 2k/100k · effort auto                                               
-              session 1.5k tok · $0.000429 allowance                             siwah              
-                                                                                                    
-                                                                                                    
-                                                                                                    
-                                                                                                    
-                                                                                                    
+  ctx █░░░░░░░░░ 2% 2k/100k · effort auto                                                    siwah  
 "
 `;
 
@@ -154,14 +154,14 @@ exports[`60-column layout stays usable: narrow-60x20 1`] = `
                                                             
                                                             
                                                             
+                                                            
+                                                            
   ╭──────────────────────────────────────────────────────╮  
   │                                                      │  
   │   › Ask anything about your code…                    │  
   │    build  · mock/model-a · ask                       │  
   │                                                      │  
   ╰──────────────────────────────────────────────────────╯  
-  enter send                               ctrl+p commands  
-  ctx █░░░░ 2% 2k/100k · effort auto                        
-  session 1.5k tok · $0.000429 allowance             siwah  
+  ctx █░░░░ 2% 2k/100k · effort auto                 siwah  
 "
 `;

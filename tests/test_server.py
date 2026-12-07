@@ -160,63 +160,42 @@ async def test_abort_acknowledges_before_cleanup_and_publishes_terminal_event(
 
 
 @pytest.mark.asyncio
-async def test_prompt_is_queued_while_a_run_is_active(config, store: Store, sample_repo: Path):
+async def test_prompt_steers_while_a_run_is_active(config, store: Store, sample_repo: Path):
     runtime = await make_runtime(config, store, sample_repo)
     app = create_app(config, runtime=runtime, token="test-token")
     transport = ASGITransport(app=app)
     session = store.create_session(cwd=str(sample_repo), model="mock/model-a")
     blocker = asyncio.create_task(asyncio.sleep(30))
     runtime._tasks[session.id] = blocker
+    runtime._active_run_ids[session.id] = "active"
+    runtime._steering["active"] = {}
     headers = {"Authorization": "Bearer test-token"}
+    url = f"/v1/sessions/{session.id}/messages"
     try:
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            queued = await client.post(
-                f"/v1/sessions/{session.id}/messages",
-                headers=headers,
-                json={"content": "queued prompt"},
-            )
-            assert queued.status_code == 200, queued.text
-            assert queued.json()["status"] == "queued"
-            assert len(runtime._queues[session.id]) == 1
-            url = f"/v1/sessions/{session.id}"
+            response = await client.post(url, headers=headers, json={"content": "Change approach"})
+            assert response.status_code == 200, response.text
+            assert response.json()["status"] == "steering"
+            assert response.json()["run_id"] == "active"
+            assert runtime._steering["active"][response.json()["message_id"]] == "Change approach"
+            assert runtime.queue_snapshot(session.id)["items"] == []
             image = {"mime": "image/png", "data": "aW1hZ2U=", "name": "fixture.png"}
-            second = await client.post(
-                url + "/messages",
-                headers=headers,
-                json={"content": "edit later", "attachments": [image]},
+            rejected = await client.post(
+                url, headers=headers, json={"content": "Image", "attachments": [image]}
             )
-            first_id, second_id = queued.json()["run_id"], second.json()["run_id"]
-            snapshot = (await client.get(url, headers=headers)).json()["prompt_queue"]
-            assert [item["id"] for item in snapshot["items"]] == [first_id, second_id]
-            assert snapshot["items"][1]["attachment_count"] == 1
-            assert snapshot["event_seq"] == second.json()["event_id"]
-            path = f"{url}/queue/{second_id}"
-            assert (await client.delete(path)).status_code == 401
-            removed = await client.delete(path, headers=headers)
-            assert removed.json() == {
-                "id": second_id,
-                "content": "edit later",
-                "attachments": [image],
-            }
-            assert (await client.delete(path, headers=headers)).status_code == 404
+            assert rejected.status_code == 409
+            stale = await client.post(
+                url, headers=headers, json={"content": "Old", "steer_run_id": "old"}
+            )
+            assert stale.status_code == 409
+            assert len(runtime._steering["active"]) == 1
+            assert runtime.queue_snapshot(session.id)["items"] == []
     finally:
         blocker.cancel()
         await asyncio.gather(blocker, return_exceptions=True)
         runtime._tasks.pop(session.id, None)
-    runtime._drain_queue(session.id)
-    for _ in range(100):
-        await asyncio.sleep(0.02)
-        if not runtime.is_running(session.id):
-            break
-    messages = store.get_messages(session.id)
-    assert [message.content for message in messages if message.role == "user"] == ["queued prompt"]
-    assert any(message.role == "assistant" and message.content for message in messages)
-    stored = store.get_session(session.id)
-    assert stored is not None
-    assert stored.status == "idle"
-    events = runtime.bus(session.id).history()
-    assert [event.data for event in events if event.type == "queue.changed"][-1] == {"items": []}
-    assert any(event.data.get("queued_prompt_id") == first_id for event in events)
+        runtime._active_run_ids.pop(session.id, None)
+        runtime._steering.pop("active", None)
 
 
 @pytest.mark.asyncio
@@ -852,8 +831,20 @@ async def test_queue_keeps_its_order_and_retries_when_workspace_becomes_availabl
     monkeypatch.setattr("siwah.server.runtime.QUEUE_RETRY_DELAY_S", 0.01)
     blocker = asyncio.create_task(asyncio.sleep(30))
     runtime._tasks[session.id] = blocker
-    first, _, _ = runtime.submit_run(session, "First in queue")
-    second, _, _ = runtime.submit_run(session, "Second in queue")
+    # Seed legacy entries directly; new admission must not create a FIFO queue.
+    from collections import deque
+
+    from siwah.server.runtime import QueuedPrompt
+
+    with pytest.raises(RuntimeError):
+        runtime.submit_run(session, "No new queue")
+    first, second = "queued_first", "queued_second"
+    runtime._queues[session.id] = deque(
+        [
+            QueuedPrompt(first, "First in queue", []),
+            QueuedPrompt(second, "Second in queue", []),
+        ]
+    )
     blocker.cancel()
     await asyncio.gather(blocker, return_exceptions=True)
     runtime._tasks.pop(session.id, None)
@@ -893,7 +884,12 @@ async def test_shutdown_does_not_start_queued_work(config, store, sample_repo, m
     monkeypatch.setattr(runtime.router, "stream", stream)
     runtime.start_run(session, "Active")
     await asyncio.wait_for(started.wait(), 5)
-    queued, _, _ = runtime.submit_run(session, "Never dispatch on shutdown")
+    from collections import deque
+
+    from siwah.server.runtime import QueuedPrompt
+
+    queued = "queued_legacy"
+    runtime._queues[session.id] = deque([QueuedPrompt(queued, "Never dispatch on shutdown", [])])
     await runtime.close()
     assert provider_calls == 1
     assert not runtime._tasks

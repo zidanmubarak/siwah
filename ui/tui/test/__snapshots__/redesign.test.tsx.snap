@@ -71,6 +71,7 @@ exports[`toast redesigned surface snapshot: toast-workbench 1`] = `
                            ✓ Tests passed. The workspace is ready.          ×   
                                                                                 
                                                                                 
+                                                                                
                                       ▄██▄▄▄                                    
                                      ▄█▄█▀▀▀▀                                   
                                    ▄█▀▀██                                       
@@ -85,8 +86,7 @@ exports[`toast redesigned surface snapshot: toast-workbench 1`] = `
     │   build  · mock/model-a · ask                                        │    
     │                                                                      │    
     ╰──────────────────────────────────────────────────────────────────────╯    
-    enter send · shift+enter newline                       tab mode · ctrl+p    
-    ctx ░░░░░░░░░░ — · effort auto · session 0 tok · cost —            siwah    
+    ctx ░░░░░░░░░░ — · effort auto                                     siwah    
                                                                                 
                                                                                 
                                                                                 
@@ -116,6 +116,7 @@ exports[`split redesigned surface snapshot: split-workbench 1`] = `
                                                                                                                                             
                                                                                                                                             
                                                                                                                                             
+                                                                                                                                            
   ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮  
   │                                                                                                                                      │  
   │   › Ask anything about your code…                                                                                                    │  
@@ -123,7 +124,6 @@ exports[`split redesigned surface snapshot: split-workbench 1`] = `
   │    build  · mock/model-a · ask                                                                                     tab switch mode   │  
   │                                                                                                                                      │  
   ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯  
-  enter send · shift+enter newline                                                                                         ctrl+p commands  
-  ctx ░░░░░░░░░░░░░░░░ — · effort auto · session 0 tok · cost —                                                                      siwah  
+  ctx ░░░░░░░░░░░░░░░░ — · effort auto                                                                                               siwah  
 "
 `;

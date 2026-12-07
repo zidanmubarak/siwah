@@ -157,7 +157,7 @@ test("active steering uses the run ID and delivery does not dequeue the next tas
   store.running(true)
   store.activeRunId("active")
   store.queuedPrompts([{ id: "next", text: "Next task." }])
-  expect(await store.steerPrompt("Use the read-only path.")).toBe(true)
+  expect(await store.sendPrompt("Use the read-only path.")).toBe(true)
   expect(submitted).toEqual([["a", "active", "Use the read-only path."]])
   expect(store.messages()).toHaveLength(0)
   event(store, 1, "steering.applied", {
@@ -166,6 +166,27 @@ test("active steering uses the run ID and delivery does not dequeue the next tas
   })
   expect(store.messages()[0]?.content).toBe("Use the read-only path.")
   expect(store.queuedPrompts()).toHaveLength(1)
+})
+
+test("running submission without a run id or with attachments preserves input", async () => {
+  const store = ready({
+    steer: async () => {
+      throw new Error("Must not call steer")
+    },
+    sendMessage: async () => {
+      throw new Error("Must not enqueue")
+    },
+  })
+  store.running(true)
+  expect(await store.sendPrompt("Wait for run ID")).toBe(false)
+  store.activeRunId("active")
+  expect(
+    await store.sendPrompt("Image", {
+      images: [{ id: "img", name: "a.png", mime: "image/png", data: "aW1hZ2U=" }],
+    }),
+  ).toBe(false)
+  expect(store.messages()).toHaveLength(0)
+  expect(store.queuedPrompts()).toHaveLength(0)
 })
 
 test("newest session navigation wins even when the first response arrives last", async () => {

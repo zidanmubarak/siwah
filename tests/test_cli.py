@@ -116,6 +116,7 @@ def test_launch_uses_staged_binary_on_first_launch(tmp_path: Path, monkeypatch):
     staged.write_bytes(b"new")
     monkeypatch.setenv("SIWAH_HOME", str(tmp_path))
     monkeypatch.delenv("SIWAH_TUI_BINARY", raising=False)
+    monkeypatch.setattr("siwah.cli.trust.confirm_workspace", lambda _: True)
     monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: True))
     monkeypatch.setattr(sys, "stdout", SimpleNamespace(isatty=lambda: True))
     monkeypatch.setattr(cli_launch, "_ensure_daemon", lambda: ("server", "token", None))
@@ -151,6 +152,7 @@ def test_launcher_lease_transfers_daemon_ownership(tmp_path: Path, monkeypatch):
 def test_launch_without_tui_or_bun_prints_bootstrap_hint(tmp_path: Path, monkeypatch, capsys):
     monkeypatch.setenv("SIWAH_HOME", str(tmp_path))
     monkeypatch.delenv("SIWAH_TUI_BINARY", raising=False)
+    monkeypatch.setattr("siwah.cli.trust.confirm_workspace", lambda _: True)
     monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: True))
     monkeypatch.setattr(sys, "stdout", SimpleNamespace(isatty=lambda: True))
     monkeypatch.setenv("SIWAH_TUI_AUTO_DOWNLOAD", "0")
@@ -169,6 +171,7 @@ def test_launch_downloads_the_tui_when_none_is_available(tmp_path: Path, monkeyp
     target.write_bytes(b"tui")
     monkeypatch.setenv("SIWAH_HOME", str(tmp_path))
     monkeypatch.delenv("SIWAH_TUI_BINARY", raising=False)
+    monkeypatch.setattr("siwah.cli.trust.confirm_workspace", lambda _: True)
     monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: True))
     monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
     monkeypatch.setattr(cli_launch, "_promote_tui_binary", lambda: None)

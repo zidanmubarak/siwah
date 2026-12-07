@@ -376,7 +376,8 @@ test("resize with long Unicode metadata retains the draft and critical footer fi
       const frame = setup.captureCharFrame()
       expect(frame).toContain("preserve this draft")
       expect(frame).toContain("reconnecting")
-      expect(frame).toContain("cost —")
+      expect(frame).not.toContain("cost —")
+      expect(frame).not.toContain("enter send · shift+enter newline")
       expect(frame).toContain("ctx")
       expect(store.promptText()).toBe("preserve this draft")
     }

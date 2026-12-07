@@ -27,12 +27,12 @@ exports[`next layout removes the top bar and renders user prompts as cards: next
                                                                                                     
                                                                                                     
                                                                                                     
+                                                                                                    
      › Ask anything about your code…                                                                
                                                                                                     
       build  · mock/model-a · ask                                               tab switch mode     
                                                                                                     
-  enter send · shift+enter newline                                                 ctrl+p commands  
-  ctx ░░░░░░░░░░ — · effort auto · session 0 tok · cost —                                    siwah  
+  ctx ░░░░░░░░░░ — · effort auto                                                             siwah  
 "
 `;
 
@@ -65,12 +65,12 @@ exports[`next layout keeps tool cards outside the assistant rule: next-tools-120
                                                                                                                         
                                                                                                                         
                                                                                                                         
+                                                                                                                        
      › Ask anything about your code…                                                                                    
                                                                                                                         
       build  · mock/model-a · ask                                                                   tab switch mode     
                                                                                                                         
-  enter send · shift+enter newline                                                                     ctrl+p commands  
-  ctx ░░░░░░░░░░░░░░░░ — · effort auto · session 0 tok · cost —                                                  siwah  
+  ctx ░░░░░░░░░░░░░░░░ — · effort auto                                                                           siwah  
 "
 `;
 
@@ -101,12 +101,12 @@ exports[`next layout renders a mermaid fence as diagram art: next-mermaid-100x32
                                                                                                     
                                                                                                     
                                                                                                     
+                                                                                                    
      › Ask anything about your code…                                                                
                                                                                                     
       build  · mock/model-a · ask                                               tab switch mode     
                                                                                                     
-  enter send · shift+enter newline                                                 ctrl+p commands  
-  ctx ░░░░░░░░░░ — · effort auto · session 0 tok · cost —                                    siwah  
+  ctx ░░░░░░░░░░ — · effort auto                                                             siwah  
 "
 `;
 
@@ -140,7 +140,7 @@ exports[`next layout places permission in the transcript and styles the help mod
     Enter allow once · Esc deny                                                                     
                                                                                                     
                                                                                                     
-  ctx ░░░░░░░░░░ — · effort auto · session 0 tok · cost —                                    siwah  
+  ctx ░░░░░░░░░░ — · effort auto                                                             siwah  
 "
 `;
 
@@ -153,7 +153,7 @@ exports[`next layout places permission in the transcript and styles the help mod
             siwah TUI                                                                               
                                                                                                     
             Prompt                                                                                  
-              Enter          send                                                                   
+              Enter          send; redirect the active run if already running                       
               Shift+Enter    newline (Ctrl+N is the portable fallback; Alt+Enter and \\              
             +Enter also work)                                                                       
               Esc            cancel generation / close dialog                                       

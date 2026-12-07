@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { type BoxRenderable, type Renderable, TextRenderable } from "@opentui/core"
+import type { BoxRenderable } from "@opentui/core"
 import { testRender } from "@opentui/solid"
 import { TuiStore, type UiMessage } from "../src/state"
 import { resolveTheme } from "../src/theme"
@@ -28,10 +28,6 @@ function readyStore() {
   setActiveStore(store)
   setActiveTheme(store.theme())
   return store
-}
-
-function nodes(root: Renderable): Renderable[] {
-  return root.getChildren().flatMap((child) => [child, ...nodes(child)])
 }
 
 const answer = (overrides: Partial<UiMessage> = {}): UiMessage => ({
@@ -328,7 +324,7 @@ test("an expanded edit diff renders one diff card", async () => {
   }
 })
 
-test("the 60-column activity row keeps queue access visible during retry", async () => {
+test("the 60-column activity row keeps retry status visible without a queue indicator", async () => {
   const store = readyStore()
   store.running(true)
   store.providerRetry({
@@ -345,12 +341,11 @@ test("the 60-column activity row keeps queue access visible during retry", async
   })
   try {
     await setup.renderOnce()
-    const rows = setup.captureCharFrame().split("\n")
-    const y = rows.findIndex((row) => row.includes("1 queued"))
-    expect(y).toBeGreaterThanOrEqual(0)
-    expect(rows[y]).toContain("retry 2/5 · 15.5s")
-    expect(rows[y]).toContain("escape cancel")
-    await setup.mockMouse.click(rows[y].indexOf("1 queued") + 1, y)
+    const frame = setup.captureCharFrame()
+    expect(frame).toContain("retry 2/5 · 15.5s")
+    expect(frame).toContain("escape cancel")
+    expect(frame).not.toContain("1 queued")
+    store.openDialog({ type: "pending" })
     await setup.renderOnce()
     expect(setup.captureCharFrame()).toContain("pending inputs")
   } finally {

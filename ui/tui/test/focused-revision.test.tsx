@@ -224,7 +224,6 @@ for (const name of ["bash", "edit_file"]) {
       const store = readyStore()
       const value = `prefix  ${"segment ".repeat(20)}last-value`
       const summary = JSON.stringify(name === "bash" ? { command: value } : { path: value })
-      const label = name === "bash" ? `$ ${value}` : `Edit ${value}`
       const setup = await testRender(
         () => (
           <ToolCard

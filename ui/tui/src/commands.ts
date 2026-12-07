@@ -64,9 +64,7 @@ export const commands: Command[] = [
     description: "Create or update AGENTS.md with the agent",
   },
   { name: "/timing", description: "Inspect where the last task spent its time" },
-  { name: "/steer", description: "Send a correction to the active task" },
-  { name: "/queue", description: "Queue a prompt for after the active task" },
-  { name: "/pending", description: "Manage queued prompts and unapplied corrections" },
+  { name: "/pending", description: "Recover unapplied corrections and legacy pending inputs" },
   { name: "/changes", description: "Review file diffs for the latest turn or workspace" },
   {
     name: "/review",
@@ -162,7 +160,7 @@ export function filterFiles(query: string, files: string[], limit = 12): string[
 export const helpText = `siwah TUI
 
 Prompt
-  Enter          send
+  Enter          send; redirect the active run if already running
   Shift+Enter    newline (Ctrl+N is the portable fallback; Alt+Enter and \\+Enter also work)
   Esc            cancel generation / close dialog
   Esc Esc        rewind to the previous checkpoint

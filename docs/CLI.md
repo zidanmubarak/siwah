@@ -1,7 +1,12 @@
 # CLI reference
 
 The `siwah` command is a Typer application. Running it without a subcommand
-starts the TUI when the terminal is interactive.
+starts the TUI when the terminal is interactive. Before starting the daemon or
+TUI for a new folder, the launcher asks whether you trust the exact workspace.
+Consent is stored in `workspace-trust.json` under `SIWAH_HOME` (normally
+`~/.siwah`). Remove that file to require consent again. Consent does not change
+tool permissions, sandbox boundaries, or the behavior of headless commands;
+it is an interactive startup check, not a sandbox.
 
 ```bash
 siwah                                  # TUI (starts the daemon if needed)
@@ -18,28 +23,20 @@ siwah --allow-all                      # TUI with yolo permissions
 | `--ui` | `tui`, `plain` | Select the interface when no subcommand is given. `plain` without a subcommand only prints a hint. |
 | `--allow-all`, `--bypass` | flag | Start the TUI with auto-approved tools, equivalent to `/permissions yolo`. |
 
-### Steer an active task
+### Redirect an active task
 
-Use `/steer <correction>` to give the current task a new instruction. The
-current tool or parallel read group can finish. Siwah skips remaining calls
-from the previous instruction and shows the correction when the next model
-step starts. Use `/queue <prompt>` for a separate task that starts after the
-current one.
+Type a normal message and press Enter to redirect an active run. The current
+tool or parallel read group can finish. Siwah skips remaining calls from the
+previous instruction and shows the correction when the next model step starts.
+No new FIFO prompt is created. If a separate run is intended, wait until the
+session is idle. Attachments require an idle session; rejected submissions
+keep the draft and attachments in the editor.
 
-Open `/pending` to see the current session's queued prompts. Select a prompt
-to cancel it or return it to an empty editor with its attachments. The
-daemon keeps this queue in memory across TUI reconnects and tab switches.
-Click the queue count in the activity bar to open the same panel. A busy
-workspace temporarily blocks the first item and preserves queue order.
-The daemon retries when the workspace is available and stops taking queued
-work when shutdown begins.
 If a task ends before a correction is applied, the transcript marks it as
-unapplied. Select the correction in `/pending` to edit it or send it as a
-separate follow-up.
+unapplied. Open `/pending` to edit it or submit it again. Legacy pending
+inputs can still be recovered from this dialog.
 
-Press Esc to cancel an active task and clear its queued prompts. This also
-works while an inline picker or tool permission prompt has focus. Your prompt
-draft stays in the editor.
+Press Esc to cancel an active task. Your prompt draft stays in the editor.
 
 ### Answer agent questions
 

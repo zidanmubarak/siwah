@@ -1369,10 +1369,25 @@ export class TuiStore {
       this.notify("A prompt is already being submitted; wait a moment.", "warning")
       return false
     }
-    const queued = this.running()
+    if (this.cancelling() || this.permission() || this.question()) {
+      this.notify("Resolve the current interaction before submitting.", "warning")
+      return false
+    }
     // Claim admission before any await (creation and cosmetic title updates included).
     this.submitting = true
     try {
+      if (this.running()) {
+        if (images.length > 0) {
+          this.notify(
+            "Images cannot redirect an active run. Wait for it to finish; draft kept.",
+            "warning",
+          )
+          return false
+        }
+        const accepted = await this.steerPrompt(prompt)
+        if (accepted) this.pushHistory(options.display ?? prompt)
+        return accepted
+      }
       if (!this.session()) {
         const created = await this.createSession(undefined, undefined, true)
         if (!created) return false
@@ -1411,25 +1426,28 @@ export class TuiStore {
           images,
         },
       ])
-      if (!queued) {
-        this.running(true)
-        this.setSessionStatus(session.id, "running")
-        this.runNotice(null)
-        this.providerRetry(null)
-        this.pendingRunError = null
-        this.connection((connection) => (connection === "online" ? "online" : "connecting"))
-        this.startStream(session.id)
-      }
+      this.running(true)
+      this.setSessionStatus(session.id, "running")
+      this.runNotice(null)
+      this.providerRetry(null)
+      this.pendingRunError = null
+      this.connection((connection) => (connection === "online" ? "online" : "connecting"))
+      this.startStream(session.id)
       try {
         const admission = this.api.sendMessage(
           session.id,
           prompt,
           images.map(({ mime, data, name }) => ({ mime, data, name })),
         )
-        if (!queued) this.pendingAdmission = { sessionId: session.id, response: admission }
+        this.pendingAdmission = { sessionId: session.id, response: admission }
         const response = await admission
         if (!current()) return false
-        if (response.status === "queued" && this.queueEventSeq >= 0) {
+        if (response.status === "steering") {
+          // A different client started a run between our idle check and admission.
+          // The steering event owns the user message; remove the optimistic echo.
+          this.messages((messages) => messages.filter((message) => message.id !== localId))
+          if (this.running() && !this.activeRunId()) this.activeRunId(response.run_id)
+        } else if (response.status === "queued" && this.queueEventSeq >= 0) {
           this.messages((current) => current.filter((message) => message.id !== localId))
         } else if (response.status === "queued") {
           // The server owns the FIFO queue. Keep the local echo and show a
@@ -1447,14 +1465,14 @@ export class TuiStore {
         if (current()) {
           this.messages((messages) => messages.filter((message) => message.id !== localId))
           const conflict = error instanceof ApiError && error.code === "run_conflict"
-          this.running(queued || conflict)
-          this.setSessionStatus(session.id, queued || conflict ? "running" : "idle")
+          this.running(conflict)
+          this.setSessionStatus(session.id, conflict ? "running" : "idle")
           this.notify(errorSuggestion(error), "error")
         }
         return false
       }
     } finally {
-      if (!queued) this.pendingAdmission = null
+      this.pendingAdmission = null
       this.submitting = false
     }
   }
@@ -1464,7 +1482,7 @@ export class TuiStore {
     const runId = this.activeRunId()
     const content = input.trim()
     if (!session || !this.api || !this.running() || !runId || !content) {
-      this.notify("Use /steer followed by a correction during an active task.", "warning")
+      this.notify("Active run is not ready for a correction. Retry; draft kept.", "warning")
       return false
     }
     const current = this.scope()

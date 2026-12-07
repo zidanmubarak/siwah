@@ -115,36 +115,36 @@ test("T-02 aborted run clears streaming", () => {
   expect(store.messages()[0].streaming).toBe(false)
 })
 
-test("prompts submitted during a run are accepted into the queue", async () => {
+test("prompts submitted during a run redirect the active run", async () => {
   const store = readyStore()
   store.running(true)
-  const sent: string[] = []
+  store.activeRunId("active")
+  const sent: string[][] = []
   internal(store).api = {
-    sendMessage: async (_sessionId: string, content: string) => {
-      sent.push(content)
-      return { status: "queued" }
+    steer: async (sessionId: string, runId: string, content: string) => {
+      sent.push([sessionId, runId, content])
+      return { status: "steering", message_id: "correction", run_id: runId }
     },
   }
-  expect(await store.sendPrompt("next task")).toBe(true)
-  expect(sent).toEqual(["next task"])
-  expect(store.messages()).toHaveLength(1)
-  expect(store.queuedPrompts().map((item) => item.text)).toEqual(["next task"])
+  expect(await store.sendPrompt("change approach")).toBe(true)
+  expect(sent).toEqual([["ses_demo", "active", "change approach"]])
+  expect(store.messages()).toHaveLength(0)
+  expect(store.queuedPrompts()).toHaveLength(0)
   internal(store).handleEvent({
     seq: 20,
-    type: "message.start",
-    data: { role: "user", message_id: "server-user" },
+    type: "steering.applied",
+    data: { message_id: "correction", content: "change approach" },
   })
+  expect(store.messages()).toHaveLength(1)
   expect(store.queuedPrompts()).toHaveLength(0)
 })
 
-test("abort clears queued prompts and their local echoes", async () => {
+test("abort clears legacy queued prompts and their local echoes", async () => {
   const store = readyStore()
   store.running(true)
-  internal(store).api = {
-    sendMessage: async () => ({ status: "queued" }),
-    abort: async () => ({ ok: true }),
-  }
-  await store.sendPrompt("do not run this")
+  store.queuedPrompts([{ id: "local_legacy", text: "do not run this" }])
+  store.messages([message({ id: "local_legacy", role: "user", content: "do not run this" })])
+  internal(store).api = { abort: async () => ({ ok: true }) }
   expect(store.queuedPrompts()).toHaveLength(1)
   expect(store.messages()).toHaveLength(1)
   await store.abort()

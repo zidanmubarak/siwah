@@ -226,7 +226,7 @@ When that child or a background shell job finishes, the daemon appends a
 `system` message containing a delimited, untrusted JSON result and emits
 `background.result`. If the parent is idle, it starts a continuation run
 without adding a synthetic user message. If the parent is still running, the
-result is delivered after the current run and its queued prompts finish.
+result is delivered after the current run and any legacy queued prompts finish.
 
 ### Agent questions
 
@@ -312,7 +312,7 @@ headers are never included in error details.
 
 ## 9. Cancellation and lifecycle
 
-- `POST /abort` clears queued prompts and immediately acknowledges that the
+- `POST /abort` clears legacy queued prompts and immediately acknowledges that the
   active task was asked to cancel. The SSE `run.end` with
   `reason = "aborted"` confirms the stop after active tool or stream cleanup.
   Session-end hooks may still finish under the daemon's workspace guard.
@@ -353,14 +353,15 @@ negotiation header beyond `X-Siwah-Protocol`.
   endpoint is stable outside the compatibility policy above.
 
 
-A message submission can include `steer_run_id` and text to target the
-active run. The server returns 409 for a stale run ID. A successful submission
-acknowledges receipt. The `steering.applied` event identifies the durable
-user message. `steering.dropped` identifies a correction the run ended
-before applying. The messages endpoint includes it as a transcript-only
-record with `delivery: "unapplied"`. Steering preserves the next-task FIFO.
+A message submission during an active run defaults to steering. It may include
+`steer_run_id` to target that exact run; a stale ID returns 409. Attachments
+require an idle session. A successful steering submission acknowledges receipt
+with `status: "steering"`. The `steering.applied` event identifies the durable
+user message. `steering.dropped` identifies a correction the run ended before
+applying. The messages endpoint includes it as a transcript-only record with
+`delivery: "unapplied"`. New submissions never create a next-task FIFO entry.
 
-The session detail includes a `prompt_queue` snapshot with the current
+For legacy compatibility, the session detail includes a `prompt_queue` snapshot with the current
 `event_seq` and ordered prompt summaries. Each summary has a stable ID,
 a short preview, an attachment count, and a blocked reason when applicable.
 `queue.changed` supplies the updated summaries. A queued run's first user

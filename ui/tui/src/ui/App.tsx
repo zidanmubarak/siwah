@@ -433,10 +433,6 @@ function Shell(props: { layout: TuiLayout }) {
         store.openDialog({ type: "export", format })
         return true
       }
-      case "/steer":
-        return store.steerPrompt(raw.trim().slice(name.length).trim())
-      case "/queue":
-        return store.sendPrompt(raw.trim().slice(name.length).trim())
       case "/pending":
         store.openDialog({ type: "pending" })
         return true
@@ -657,7 +653,7 @@ function Shell(props: { layout: TuiLayout }) {
       modeKey={keybinds.mode}
       layoutWidth={zen() ? zenWidth() - 8 : monolith() ? dimensions().width - 8 : undefined}
       mode={store.currentMode()}
-      stats={`${store.contextSummary()} · ${store.usageSummary()}`}
+      stats={store.contextSummary()}
       statsColor={store.contextTone()}
       onHeightChange={(height) => store.promptHeight(height)}
       onFocusChange={setPromptFocused}
@@ -667,9 +663,7 @@ function Shell(props: { layout: TuiLayout }) {
           : zen()
             ? "Where shall we begin?"
             : monolith()
-              ? store.running()
-                ? "Queue a follow-up message…"
-                : "Ask anything about your code…"
+              ? "Ask anything about your code…"
               : "Ask siwah to change something…"
       }
       onChange={(value) => {
@@ -683,30 +677,6 @@ function Shell(props: { layout: TuiLayout }) {
       }}
     />
   )
-  const composerHints = () => (
-    <box
-      flexDirection="row"
-      justifyContent="space-between"
-      width="100%"
-      paddingX={2}
-      gap={1}
-      height={1}
-      flexShrink={0}
-    >
-      <text fg={theme.dim} wrapMode="none" flexShrink={1} minWidth={0}>
-        {store.running()
-          ? "enter queue · /steer redirect"
-          : (zen() ? zenWidth() : dimensions().width) >= 64
-            ? "enter send · shift+enter newline"
-            : "enter send"}
-      </text>
-      <Show when={(zen() ? zenWidth() : dimensions().width) >= 40}>
-        <text fg={theme.dim} wrapMode="none" flexShrink={0}>
-          {zen() ? `${keybinds.mode} mode · ${keybinds.palette}` : `${keybinds.palette} commands`}
-        </text>
-      </Show>
-    </box>
-  )
   const gateActive = () => Boolean(store.permission() || store.question())
   const activity = () => (
     <ActivityBar
@@ -719,7 +689,6 @@ function Shell(props: { layout: TuiLayout }) {
   )
   const activityVisible = () =>
     store.running() ||
-    store.queuedPrompts().length > 0 ||
     Boolean(store.permission()) ||
     Boolean(store.question()) ||
     (messages().length > 0 && awayFromLatest())
@@ -840,7 +809,6 @@ function Shell(props: { layout: TuiLayout }) {
                 {composer()}
               </box>
             </box>
-            <Show when={monolith() && !gateActive()}>{composerHints()}</Show>
             <Show when={!zen()}>
               <NextFooter composerIdentity={monolith()} />
             </Show>
@@ -876,7 +844,6 @@ function Shell(props: { layout: TuiLayout }) {
               </box>
             </box>
             <Show when={monolith() || gateActive()}>
-              <Show when={!gateActive()}>{composerHints()}</Show>
               <Show when={!zen()}>
                 <StatusBar composerIdentity />
               </Show>
