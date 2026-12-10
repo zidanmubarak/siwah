@@ -3,6 +3,20 @@
 All notable public changes are recorded here. The format follows Keep a
 Changelog, and the project uses semantic versioning.
 
+## [Unreleased]
+
+### Added
+
+- Open a subagent or background job row to inspect recent activity or output. The daemon keeps a bounded snapshot for clients that reconnect.
+
+### Changed
+
+- Subagents use the step limit in user configuration. The default has no step cap and keeps spending limits and stall detection active. Legacy `task` arguments still parse, and positive limits in existing config files remain in force.
+
+### Fixed
+
+- Wrap long Markdown table cells without dropping text and stack columns when space is tight.
+
 ## [1.5.2] — 2026-12-10
 
 ### Changed
