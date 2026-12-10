@@ -5,15 +5,8 @@
 node_modules/
 dist/
 .venv/
-spikes/provider_spike/results/
+spikes/
 .tools/
-spikes/tui/*/node_modules/
-spikes/tui/*/dist/
-spikes/tui/*/*.exe
-spikes/tui/*/.prod/
-spikes/tui/*/snapshots/
-spikes/tui/*/results-*.json
-spikes/tui/*/results-*.err
 __pycache__/
 *.pyc
 .tmp-*
