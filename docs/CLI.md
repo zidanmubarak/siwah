@@ -83,7 +83,8 @@ existing job tools to read the output or stop a background command.
 
 Tool calls appear as compact rows in the transcript. Click a tool row to
 expand its available details, including the full shell command, output, or
-diff. Failed calls show a diagnostic beneath the collapsed row when one is
+diff. Click a child row to inspect recent subagent activity or background job
+output. Failed calls show a diagnostic beneath the collapsed row when one is
 available.
 
 ### Find text in the current session

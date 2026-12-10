@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import os
 import shutil
+from collections import deque
 from pathlib import Path
 from typing import Any
 
@@ -43,7 +44,30 @@ async def test_background_job_list_tail_and_kill(tmp_path: Path):
     assert [name for name, _ in events] == ["job.started", "job.progress", "job.completed"]
     assert all(data["tool_call_id"] == "shell-call" for _, data in events)
     assert events[1][1]["lines_read"] == 1
+    assert "hello" in events[1][1]["output_tail"]
+    assert "hello" in events[-1][1]["output_tail"]
     assert events[-1][1]["status"] == "killed"
+
+
+async def test_job_event_redacts_formatted_output_before_capping_tail():
+    events = []
+
+    async def emit(_event: str, data: dict[str, Any]) -> None:
+        events.append(data)
+
+    sample = "a" * 30
+    job = Job(
+        id="fixture",
+        command="fixture",
+        process=type("FinishedProcess", (), {"returncode": 0})(),  # type: ignore[arg-type]
+        started_at="now",
+        output=deque(["x" * 9_000, f"\nBearer \x1b[31m{sample}\x1b[0m\nrecent output"]),
+    )
+    await JobManager._publish(emit, "job.completed", job)
+    tail = events[0]["output_tail"]
+    assert len(tail) == 8_000
+    assert tail.endswith("[REDACTED]\nrecent output")
+    assert sample not in tail
 
 
 @pytest.mark.asyncio

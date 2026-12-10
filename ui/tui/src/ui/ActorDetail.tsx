@@ -1,0 +1,87 @@
+import type { MouseEvent } from "@opentui/core"
+import { createSignal, Index, Show } from "solid-js"
+import { actorText } from "../actorActivity"
+import { clipCells } from "../util"
+import { useTheme } from "./context"
+
+export function ActorDetail(props: {
+  id: string
+  label: string
+  status: string
+  detail?: string
+  width: number
+}) {
+  const theme = useTheme()
+  const [open, setOpen] = createSignal(false)
+  let down: { x: number; y: number } | null = null
+  const color = () => {
+    if (props.status === "running") return theme.accent
+    if (props.status === "error" || props.status === "failed") return theme.error
+    if (props.status === "cancelled" || props.status === "killed") return theme.warning
+    return theme.success
+  }
+  const lines = () => {
+    const output = (props.detail?.trimEnd() || "No detailed events received yet.").split("\n")
+    return output.length > 200 ? ["[earlier lines omitted]", ...output.slice(-200)] : output
+  }
+  return (
+    <box flexDirection="column" minWidth={0} flexShrink={0}>
+      <box
+        id={`actor-header-${props.id}`}
+        flexDirection="row"
+        paddingLeft={4}
+        height={1}
+        flexShrink={0}
+        gap={1}
+        onMouseDown={(event: MouseEvent) => {
+          event.stopPropagation()
+          down = event.button === 0 ? { x: event.x, y: event.y } : null
+        }}
+        onMouseUp={(event: MouseEvent) => {
+          event.stopPropagation()
+          if (
+            down &&
+            event.button === 0 &&
+            Math.abs(event.x - down.x) <= 1 &&
+            Math.abs(event.y - down.y) <= 1
+          ) {
+            setOpen((value) => !value)
+          }
+          down = null
+        }}
+      >
+        <text fg={color()} width={1} flexShrink={0}>
+          {"●"}
+        </text>
+        <text fg={theme.dim} width={1} flexShrink={0}>
+          {open() ? "▾" : "▸"}
+        </text>
+        <text fg={theme.muted} wrapMode="none" minWidth={0} flexShrink={1}>
+          {clipCells(actorText(props.label).replace(/[\n\t]/g, " "), Math.max(0, props.width - 4))}
+        </text>
+      </box>
+      <Show when={open()}>
+        <box
+          id={`actor-detail-${props.id}`}
+          flexDirection="column"
+          marginLeft={4}
+          paddingX={1}
+          backgroundColor={theme.panel}
+          minWidth={0}
+          flexShrink={0}
+        >
+          <text fg={theme.dim} wrapMode="word">
+            {props.status === "running" ? "live activity · recent output" : "recent activity"}
+          </text>
+          <Index each={lines()}>
+            {(line) => (
+              <text fg={theme.text} width="100%" minWidth={0} flexShrink={0} wrapMode="word">
+                {line() || " "}
+              </text>
+            )}
+          </Index>
+        </box>
+      </Show>
+    </box>
+  )
+}

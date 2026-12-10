@@ -64,7 +64,10 @@ class EventBus:
         if event_type in {"job.started", "job.progress", "job.completed"}:
             call_id, actor_id = data.get("tool_call_id"), data.get("id")
             fields = ("tool_call_id", "id", "status", "lines_read", "returncode")
+            # The latest bounded output snapshot is enough to restore a job inspector.
             snapshot = {key: data[key] for key in fields if key in data}
+            if isinstance(data.get("output_tail"), str):
+                snapshot["output_tail"] = data["output_tail"][-8_000:]
         elif event_type in {"subagent.start", "subagent.event", "subagent.end"}:
             call_id, actor_id = data.get("task_call_id"), data.get("session_id")
             snapshot = {
@@ -97,6 +100,10 @@ class EventBus:
                 snapshot["status"] = data.get("status") or (
                     "error" if data.get("error") else "completed"
                 )
+                if isinstance(data.get("error"), str):
+                    snapshot["error"] = data["error"][:1_000]
+                if isinstance(data.get("text"), str):
+                    snapshot["text"] = data["text"][:2_000]
         else:
             return
         if (

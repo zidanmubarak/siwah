@@ -403,20 +403,22 @@ test("diff hunk lines starting with header markers remain changes", () => {
   ])
 })
 
-test("long table cells show an explicit truncation marker", async () => {
+test("long table cells keep all lines available after wrapping", async () => {
   readyStore()
   const setup = await testRender(
     () => (
       <MarkdownText
-        content={`| Key | Description |\n|---|---|\n| key | ${"a long cell ".repeat(100)} |`}
+        content={`| Key | Description |\n|---|---|\n| key | ${"a long cell ".repeat(30)} END_CELL |`}
         streaming={false}
       />
     ),
-    { width: 60, height: 18 },
+    { width: 60, height: 30 },
   )
   try {
     await setup.renderOnce()
-    expect(setup.captureCharFrame()).toContain("…")
+    const frame = setup.captureCharFrame()
+    expect(frame).toContain("END_CELL")
+    expect(frame).not.toContain("…")
   } finally {
     setup.renderer.destroy()
   }

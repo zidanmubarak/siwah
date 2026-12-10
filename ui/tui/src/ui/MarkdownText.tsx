@@ -3,6 +3,7 @@ import { render as renderMermaid, sourceBox } from "lovely-mermaid"
 import { createMemo, Index, Match, Show, Switch } from "solid-js"
 import { CodeBlock as PrismCodeBlock } from "./CodeBlock"
 import { useDimensions, useLayout, useTheme } from "./context"
+import { tableNeedsStack, wrapMessageCells } from "./messageLayout"
 import { classifyMarkdown, type MarkdownRow } from "./prism"
 
 /**
@@ -188,46 +189,17 @@ function plainCell(value: string): string {
 
 function useContentWidth() {
   const dimensions = useDimensions()
-  return () => Math.max(24, dimensions().width - 10)
+  return () => Math.max(2, dimensions().width - 10)
 }
 
 function wrapCell(value: string, width: number): string[] {
-  const text = plainCell(value).replace(/\s+/g, " ").trim()
-  if (!text) return [""]
-  const words = text.split(" ")
-  const lines: string[] = []
-  let current = ""
-  for (const word of words) {
-    if (!current) current = word
-    else if (current.length + 1 + word.length <= width) current += ` ${word}`
-    else {
-      lines.push(current)
-      current = word
-    }
-  }
-  if (current) lines.push(current)
-  const out: string[] = []
-  for (const line of lines) {
-    if (line.length <= width) out.push(line)
-    else {
-      for (let start = 0; start < line.length; start += width) {
-        out.push(line.slice(start, start + width))
-      }
-    }
-  }
-  if (out.length > 4) {
-    const visible = out.slice(0, 4)
-    visible[3] = `${(visible[3] ?? "").slice(0, Math.max(0, width - 1))}…`
-    return visible
-  }
-  return out.length > 0 ? out : [""]
+  return wrapMessageCells(plainCell(value), width)
 }
 
 function padLine(value: string, width: number, align: Align): string {
-  const text = value.length > width ? value.slice(0, width) : value
-  const remaining = Math.max(0, width - text.length)
+  const remaining = Math.max(0, width - Bun.stringWidth(value))
   const left = align === "right" ? remaining : align === "center" ? Math.floor(remaining / 2) : 0
-  return `${" ".repeat(left)}${text}${" ".repeat(remaining - left)}`
+  return `${" ".repeat(left)}${value}${" ".repeat(remaining - left)}`
 }
 
 function MarkdownTable(props: {
@@ -238,13 +210,17 @@ function MarkdownTable(props: {
 }) {
   const theme = useTheme()
   const contentWidth = () => props.width
-  const columns = () => Math.max(1, props.header.length, ...props.rows.map((row) => row.length))
+  const columns = createMemo(() =>
+    props.rows.reduce(
+      (count, row) => Math.max(count, row.length),
+      Math.max(1, props.header.length),
+    ),
+  )
   const natural = () =>
     Array.from({ length: columns() }, (_, index) =>
-      Math.max(
-        3,
-        plainCell(props.header[index] ?? "").length,
-        ...props.rows.map((row) => plainCell(row[index] ?? "").length),
+      props.rows.reduce(
+        (width, row) => Math.max(width, Bun.stringWidth(plainCell(row[index] ?? ""))),
+        Math.max(3, Bun.stringWidth(plainCell(props.header[index] ?? ""))),
       ),
     )
   const widths = createMemo(() => {
@@ -252,9 +228,12 @@ function MarkdownTable(props: {
     const budget = Math.max(count * 4, contentWidth() - 2 * Math.max(0, count - 1))
     const naturalWidths = natural()
     const minimum = naturalWidths.map((value, index) =>
-      Math.min(value, Math.max(4, Math.min(14, plainCell(props.header[index] ?? "").length))),
+      Math.min(
+        value,
+        Math.max(4, Math.min(14, Bun.stringWidth(plainCell(props.header[index] ?? "")))),
+      ),
     )
-    const result = naturalWidths.slice()
+    const result = naturalWidths.map((width) => Math.min(width, budget))
     let total = result.reduce((sum, value) => sum + value, 0)
     while (total > budget) {
       let index = -1
@@ -305,6 +284,24 @@ function MarkdownTable(props: {
     return result
   }
   const lines = createMemo(() => {
+    if (tableNeedsStack(columns(), contentWidth())) {
+      const stacked: { text: string; tone: "header" | "body" | "rule" }[] = []
+      for (const [index, cells] of props.rows.entries()) {
+        if (index) stacked.push({ text: " ", tone: "rule" })
+        for (let column = 0; column < columns(); column += 1) {
+          const label = props.header[column] || `Column ${column + 1}`
+          for (const text of wrapCell(label, contentWidth())) stacked.push({ text, tone: "header" })
+          for (const text of wrapCell(cells[column] ?? "", contentWidth()))
+            stacked.push({ text, tone: "body" })
+        }
+      }
+      if (!props.rows.length) {
+        for (const label of props.header) {
+          for (const text of wrapCell(label, contentWidth())) stacked.push({ text, tone: "header" })
+        }
+      }
+      return stacked
+    }
     const result: { text: string; tone: "header" | "body" | "rule" }[] = [
       { text: " ", tone: "rule" },
       ...rowLines(props.header, "header"),
@@ -325,7 +322,10 @@ function MarkdownTable(props: {
                 ? theme.accent
                 : theme.text
           }
-          wrapMode="none"
+          width="100%"
+          minWidth={0}
+          flexShrink={0}
+          wrapMode="char"
         >
           {line().text}
         </text>
@@ -432,6 +432,10 @@ function LineView(props: { text: string; code: boolean; width: number }) {
       fg={color()}
       bg={line().tone === "code" ? theme.panel : undefined}
       attributes={line().bold ? TextAttributes.BOLD : 0}
+      width="100%"
+      minWidth={0}
+      flexGrow={0}
+      flexShrink={0}
       wrapMode="word"
     >
       <span style={{ fg: line().tone === "quote" ? theme.dim : theme.accent }}>
@@ -481,7 +485,7 @@ export function MarkdownText(props: { content: string; streaming: boolean }) {
 
   return (
     <Show when={props.content.length > 0 || props.streaming}>
-      <box flexDirection="column" width="100%" minWidth={0} flexShrink={1}>
+      <box flexDirection="column" width="100%" minWidth={0} flexGrow={0} flexShrink={0}>
         <Index each={blocks()}>
           {(block) => <BlockView block={block()} width={contentWidth()} />}
         </Index>

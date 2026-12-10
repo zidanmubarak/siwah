@@ -1,7 +1,8 @@
 import type { BoxRenderable, MouseEvent } from "@opentui/core"
-import { createMemo, createSignal, For, Index, Show } from "solid-js"
+import { createMemo, createSignal, Index, Show } from "solid-js"
 import type { DiffBlock, ToolView } from "../state"
 import { clipCells, clipLines, fileType, toolCallSummary } from "../util"
+import { ActorDetail } from "./ActorDetail"
 import { CodeBlock } from "./CodeBlock"
 import { useDimensions, useStore, useTheme } from "./context"
 import { DiffView, parseUnifiedDiff } from "./DiffView"
@@ -235,28 +236,27 @@ export function ToolCard(props: { tool: ToolView; diff?: DiffBlock; alternate?: 
           </text>
         </box>
       </Show>
-      <For each={props.tool.children ?? []}>
+      <Index each={props.tool.children ?? []}>
         {(child) => (
-          <text
-            fg={child.status === "error" ? theme.error : theme.muted}
-            paddingLeft={4}
-            wrapMode="none"
-          >
-            {clipCells(
-              `↳ ${child.name} · ${child.activity}`.replace(/[\r\n\t]/g, " "),
-              bodyWidth(),
-            )}
-          </text>
+          <ActorDetail
+            id={`${props.tool.id}-${child().id}`}
+            label={`${child().name} · ${child().activity}`}
+            status={child().status}
+            detail={child().trace}
+            width={bodyWidth()}
+          />
         )}
-      </For>
-      <Show when={backgroundProgress()}>
-        <text
-          fg={props.tool.backgroundJob?.status === "failed" ? theme.error : theme.muted}
-          paddingLeft={4}
-          wrapMode="none"
-        >
-          {clipCells(`↳ ${backgroundProgress()}`, bodyWidth())}
-        </text>
+      </Index>
+      <Show when={props.tool.backgroundJob}>
+        {(job) => (
+          <ActorDetail
+            id={`${props.tool.id}-${job().id}`}
+            label={backgroundProgress()}
+            status={job().status}
+            detail={job().outputTail}
+            width={bodyWidth()}
+          />
+        )}
       </Show>
       <Show when={props.diff && expanded()}>
         <DiffView

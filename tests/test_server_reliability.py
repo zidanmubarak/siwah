@@ -87,6 +87,7 @@ async def test_session_tool_progress_recovers_after_event_replay_expires(
             "status": "running",
             "lines_read": 5,
             "output": "raw",
+            "output_tail": "x" * 8_000 + "recent output",
         },
     )
     for _ in range(config.server.event_retention):
@@ -116,6 +117,7 @@ async def test_session_tool_progress_recovers_after_event_replay_expires(
                     "id": "job",
                     "status": "running",
                     "lines_read": 5,
+                    "output_tail": "x" * (8_000 - len("recent output")) + "recent output",
                 },
             },
         ]

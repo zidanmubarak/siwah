@@ -5,6 +5,7 @@
  */
 
 import { createSignal } from "solid-js"
+import { actorText, boundedActorText, childTrace } from "./actorActivity"
 import {
   ApiError,
   type AuthStatus,
@@ -52,6 +53,7 @@ type ChildProgress = {
   name: string
   status: "running" | "completed" | "error" | "cancelled"
   activity: string
+  trace?: string
 }
 
 type BackgroundJobProgress = {
@@ -60,6 +62,7 @@ type BackgroundJobProgress = {
   status: "running" | "completed" | "failed" | "killed"
   lines: number
   exitCode: number | null
+  outputTail?: string
 }
 
 export type ToolView = {
@@ -2802,14 +2805,29 @@ export class TuiStore {
         activity = `bash · ${number(tool.lines_read)} lines`
       } else if (nested === "job.completed") {
         activity = `bash · ${text(tool.status, "done")}`
+      } else if (["message.delta", "tool.end", "error", "budget.extended"].includes(nested)) {
+        // Keep the header stable while the detail trace receives actual deltas.
+        activity = ""
       } else {
         return
       }
       this.updateTool(taskId, (call) => {
         const children = call.children ?? []
         const current = children.find((child) => child.id === childId)
-        if (current && current.seq >= seq) return call
-        const next = { id: childId, seq, name: text(data.subagent, "Subagent"), status, activity }
+        if (current && (current.seq >= seq || current.status !== "running")) return call
+        const trace = childTrace(
+          current?.trace ?? "",
+          type === "subagent.event" ? nested : type,
+          type === "subagent.event" ? tool : data,
+        )
+        const next = {
+          id: childId,
+          seq,
+          name: text(data.subagent, current?.name ?? "Subagent"),
+          status,
+          activity: activity || current?.activity || "Working",
+          trace,
+        }
         return {
           ...call,
           children: current
@@ -2840,6 +2858,12 @@ export class TuiStore {
                 status,
                 lines: number(data.lines_read),
                 exitCode: typeof data.returncode === "number" ? data.returncode : null,
+                outputTail:
+                  typeof data.output_tail === "string"
+                    ? boundedActorText(actorText(data.output_tail))
+                    : call.backgroundJob?.id === jobId
+                      ? call.backgroundJob.outputTail
+                      : undefined,
               },
             },
       )

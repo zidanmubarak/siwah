@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
+import re
 import signal
 import time
 import uuid
@@ -21,6 +22,11 @@ from .shell import captured_argv, captured_spawn_options, shell_argv, terminate_
 
 JobEmitter = Callable[[str, dict[str, Any]], Awaitable[None]]
 JobSink = Callable[["Job"], Awaitable[None]]
+
+_OUTPUT_TAIL_LIMIT = 8_000
+_TERMINAL_ESCAPES = re.compile(
+    r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]|[\x00-\x08\x0b-\x1f\x7f]"
+)
 
 
 @dataclass
@@ -109,7 +115,13 @@ class JobManager:
     async def _publish(sink: JobEmitter | None, event: str, job: Job) -> None:
         if sink is not None:
             with contextlib.suppress(Exception):
-                await sink(event, {**job.summary(), "command": redact_secrets(job.command)})
+                # Normalize display escapes and redact before truncating the snapshot.
+                output = _TERMINAL_ESCAPES.sub("", "".join(job.output))
+                tail = redact_secrets(output)[-_OUTPUT_TAIL_LIMIT:]
+                await sink(
+                    event,
+                    {**job.summary(), "command": redact_secrets(job.command), "output_tail": tail},
+                )
 
     async def _reader(self, job: Job, sink: JobEmitter | None) -> None:
         assert job.process.stdout is not None

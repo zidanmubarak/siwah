@@ -188,7 +188,7 @@ uses the sequence number. `seq` is monotonic per session.
 | `subagent.start` | `{task_call_id, session_id, subagent, description}` |
 | `subagent.event` | `{task_call_id, session_id, subagent, event, data}` |
 | `subagent.end` | `{task_call_id, session_id, subagent, status, text?, allowance?, error?}` |
-| `job.started`, `job.progress`, `job.completed` | `{id, tool_call_id, command, status, returncode, started_at, lines_read}` |
+| `job.started`, `job.progress`, `job.completed` | `{id, tool_call_id, command, status, returncode, started_at, lines_read, output_tail?}` |
 | `tool.end` | `{tool_call_id, status, exit_code?, duration_ms, output_summary, output_handle?}` |
 | `permission.request` | `{request_id, tool_call_id, kind, preview, patterns, choices}` |
 | `permission.resolved` | `{request_id, decision, reason?}` |
@@ -215,8 +215,10 @@ idempotently) and out-of-order reconnects. The server does not emit a delta afte
 
 The session detail response may include recent job and subagent progress in
 `metadata.tool_activity`. Each entry has `seq`, `type`, and a compact `data`
-payload for the tool card. This snapshot can restore progress even when the
-original events have left the SSE replay window. It lives in the daemon's
+payload for the tool card. Shell job events and snapshots can include a recent
+output excerpt of up to 8,000 characters after redaction. Completed subagent
+snapshots can include a bounded result or error. The snapshot can restore
+progress after events leave the SSE replay window. It lives in the daemon's
 memory and expires when the daemon restarts.
 
 ### Background results

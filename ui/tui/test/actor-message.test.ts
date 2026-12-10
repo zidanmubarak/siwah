@@ -1,0 +1,47 @@
+import { expect, test } from "bun:test"
+import { ACTOR_TRACE_LIMIT, actorText, childTrace } from "../src/actorActivity"
+import { tableNeedsStack, wrapMessageCells } from "../src/ui/messageLayout"
+
+test("long table cells have no four-line display cap", () => {
+  const text = Array.from({ length: 35 }, (_, i) => `word${i}`).join(" ")
+  const lines = wrapMessageCells(text, 12)
+  expect(lines.length).toBeGreaterThan(4)
+  expect(lines.join(" ")).toBe(text)
+  expect(lines.every((line) => Bun.stringWidth(line) <= 12)).toBe(true)
+})
+
+test("wide glyphs and unbroken words wrap without data loss", () => {
+  const word = "日本語🙂abcdefghi"
+  const lines = wrapMessageCells(word, 5)
+  expect(lines.join("")).toBe(word)
+  expect(lines.every((line) => Bun.stringWidth(line) <= 5)).toBe(true)
+  expect(tableNeedsStack(3, 20)).toBe(true)
+  expect(tableNeedsStack(3, 80)).toBe(false)
+})
+
+test("actor trace reflects streamed tool actions and text", () => {
+  let trace = childTrace("", "subagent.start", { description: "Inspect" })
+  trace = childTrace(trace, "tool.start", { name: "read_file", arguments_summary: "README.md" })
+  trace = childTrace(trace, "tool.end", {
+    name: "read_file",
+    status: "ok",
+    output_summary: "Evidence",
+  })
+  trace = childTrace(trace, "message.delta", { text: "Partial " })
+  trace = childTrace(trace, "message.delta", { text: "answer" })
+  expect(trace).toContain("[tool] read_file README.md")
+  expect(trace).toContain("Evidence")
+  expect(trace).toContain("Partial answer")
+  expect(childTrace(trace, "reasoning.delta", { text: "private" })).toBe(trace)
+  expect(childTrace(trace, "subagent.end", { status: "error", error: "max_steps" })).toContain(
+    "[error] max_steps",
+  )
+})
+
+test("actor trace is bounded and strips terminal escape sequences", () => {
+  expect(actorText("\x1b[31mhello\x1b[0m")).toBe("hello")
+  const trace = childTrace("", "message.delta", { text: `${"x".repeat(20_000)}last` })
+  expect(trace.length).toBeLessThanOrEqual(ACTOR_TRACE_LIMIT)
+  expect(trace.endsWith("last")).toBe(true)
+  expect(trace).toContain("earlier activity omitted")
+})
