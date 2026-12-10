@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test"
+import { TextRenderable } from "@opentui/core"
 import { testRender } from "@opentui/solid"
 import { createSignal } from "solid-js"
 import { type ToolView, TuiStore } from "../src/state"
 import { resolveTheme } from "../src/theme"
 import { setActiveStore, setActiveTheme } from "../src/ui/context"
-import { ToolCard } from "../src/ui/ToolCard"
+import { MAX_TOOL_LINES, ToolCard } from "../src/ui/ToolCard"
 
 function ready() {
   const store = new TuiStore()
@@ -34,7 +35,7 @@ test("collapsed shell output uses a single header and opens without replacing th
     await setup.renderOnce()
     const card = setup.renderer.root.findDescendantById("tool-terminal")
     expect(card).toBeDefined()
-    expect(setup.captureCharFrame()).toContain("$ bun test")
+    expect(setup.captureCharFrame()).toMatch(/bash\s+bun test/)
     expect(setup.captureCharFrame()).toContain("1.8s")
     expect(setup.captureCharFrame()).not.toContain("output fixture")
     store.toggleTool("terminal")
@@ -83,12 +84,114 @@ test("edit summary counts actual changed lines and reveals embedded diff on dema
   })
   try {
     await setup.renderOnce()
-    expect(setup.captureCharFrame()).toContain("Edit auth.ts")
+    expect(setup.captureCharFrame()).toMatch(/edit\s+auth\.ts/)
     expect(setup.captureCharFrame()).toContain("+2 -1")
     expect(setup.captureCharFrame()).not.toContain("newValue")
     store.toggleTool("terminal")
     await setup.renderOnce()
     expect(setup.captureCharFrame()).toContain("newValue")
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
+test("wide ledger clips shell previews and preserves the full command on expansion", async () => {
+  const store = ready()
+  const command = `echo ${"segment ".repeat(15)}ledger-tail`
+  const setup = await testRender(
+    () => <ToolCard tool={tool({ summary: JSON.stringify({ command }) })} />,
+    { width: 160, height: 20 },
+  )
+  try {
+    await setup.renderOnce()
+    const before = setup.captureCharFrame()
+    expect(before).toMatch(/●\s+bash\s+echo/)
+    expect(before).toContain("…")
+    expect(before).not.toContain("ledger-tail")
+    expect(before).not.toContain("output fixture")
+    store.toggleTool("terminal")
+    await setup.renderOnce()
+    expect(setup.captureCharFrame()).toContain("ledger-tail")
+    expect(setup.captureCharFrame()).toContain("output fixture")
+    expect(setup.renderer.root.findDescendantById("tool-command-terminal")).toBeDefined()
+    store.toggleTool("terminal")
+    await setup.renderOnce()
+    expect(setup.captureCharFrame()).not.toContain("ledger-tail")
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
+test("failed shell with output only shows one useful diagnostic while collapsed", async () => {
+  ready()
+  const setup = await testRender(
+    () => (
+      <ToolCard
+        tool={tool({
+          status: "error",
+          error: null,
+          output: "Traceback\nModuleNotFoundError: missing module\nsummary",
+        })}
+      />
+    ),
+    { width: 100, height: 16 },
+  )
+  try {
+    await setup.renderOnce()
+    const frame = setup.captureCharFrame()
+    expect(frame).toContain("ModuleNotFoundError: missing module")
+    expect(frame).not.toContain("Traceback")
+    expect(frame).not.toContain("summary")
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
+test("expanding failed shell output retains a diagnostic beyond the display limit", async () => {
+  const store = ready()
+  const output = `${"progress\n".repeat(MAX_TOOL_LINES)}TypeError: failed\nsummary`
+  const setup = await testRender(() => <ToolCard tool={tool({ status: "error", output })} />, {
+    width: 100,
+    height: 16,
+  })
+  try {
+    await setup.renderOnce()
+    expect(setup.captureCharFrame()).toContain("TypeError: failed")
+    store.toggleTool("terminal")
+    await setup.renderOnce()
+    const detail = setup.renderer.root.findDescendantById("tool-error-terminal")
+    expect(detail instanceof TextRenderable && detail.plainText).toBe("TypeError: failed")
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
+test("workspace shell prefix does not consume the command preview", async () => {
+  const store = ready()
+  store.session({
+    id: "ledger-session",
+    title: "Ledger",
+    cwd: "D:/work/project",
+    model: "mock/model-a",
+    mode: "build",
+    status: "idle",
+    created_at: "",
+    updated_at: "",
+    metadata: {},
+    last_event_seq: 0,
+  })
+  const command = "cd /d/work/project && sed -n '1,120p' src/main.py"
+  const setup = await testRender(
+    () => <ToolCard tool={tool({ summary: JSON.stringify({ command }) })} />,
+    { width: 90, height: 18 },
+  )
+  try {
+    await setup.renderOnce()
+    expect(setup.captureCharFrame()).toMatch(/bash\s+sed -n/)
+    expect(setup.captureCharFrame()).not.toContain("/d/work/project")
+    store.toggleTool("terminal")
+    await setup.renderOnce()
+    expect(setup.captureCharFrame()).toContain("cd /d/work/project")
   } finally {
     setup.renderer.destroy()
   }

@@ -79,6 +79,13 @@ the result. Background shell jobs show their status and output line count in
 the transcript and deliver the same kind of notice when they finish. Use the
 existing job tools to read the output or stop a background command.
 
+### Inspect a tool call
+
+Tool calls appear as compact rows in the transcript. Click a tool row to
+expand its available details, including the full shell command, output, or
+diff. Failed calls show a diagnostic beneath the collapsed row when one is
+available.
+
 ### Find text in the current session
 
 Use `/find` to search the current transcript, or `/find <text>` to prefill

@@ -6,11 +6,20 @@ import { CodeBlock } from "./CodeBlock"
 import { useDimensions, useStore, useTheme } from "./context"
 import { DiffView, parseUnifiedDiff } from "./DiffView"
 
-import { terminalAction, terminalDuration, terminalStatus } from "./terminalTool"
+import {
+  LEDGER_SHELL_PREVIEW_CELLS,
+  ledgerAction,
+  ledgerColumns,
+  ledgerShellPreview,
+  terminalAction,
+  terminalDuration,
+  terminalErrorExcerpt,
+  terminalStatus,
+} from "./terminalTool"
 
 export const MAX_TOOL_LINES = 1000
 
-export function ToolCard(props: { tool: ToolView; diff?: DiffBlock }) {
+export function ToolCard(props: { tool: ToolView; diff?: DiffBlock; alternate?: boolean }) {
   const store = useStore()
   const theme = useTheme()
   const dimensions = useDimensions()
@@ -32,7 +41,7 @@ export function ToolCard(props: { tool: ToolView; diff?: DiffBlock }) {
         : undefined
     return [cell, value].filter(Boolean).join(" · ")
   }
-  const label = () => [action(), target()].filter(Boolean).join(" ")
+  const displayAction = () => ledgerAction(action(), props.tool.name)
   let root: BoxRenderable | undefined
   const [measuredWidth, setMeasuredWidth] = createSignal(0)
   const width = () => measuredWidth() || Math.max(0, dimensions().width - 6)
@@ -42,13 +51,14 @@ export function ToolCard(props: { tool: ToolView; diff?: DiffBlock }) {
   const statusColor = () => theme[status().tone]
   const metadata = () => {
     const state = props.tool.status
+    const duration = terminalDuration(props.tool.durationMs, state)
     const value = [
-      state === "ok" ? (expanded() ? "done" : "") : state,
-      terminalDuration(props.tool.durationMs, state),
+      state === "ok" ? (expanded() || theme.name === "mono" ? "done" : "") : state,
+      duration,
     ]
       .filter(Boolean)
       .join(" · ")
-    return clipCells(value, Math.max(0, Math.min(26, width() - 10)))
+    return clipCells(value, Math.max(0, Math.min(26, width() - 12)))
   }
   const diffRows = createMemo(() => (props.diff ? parseUnifiedDiff(props.diff.patch) : []))
   const counts = createMemo(() => {
@@ -65,39 +75,41 @@ export function ToolCard(props: { tool: ToolView; diff?: DiffBlock }) {
     Boolean(props.diff) &&
     !expanded() &&
     width() >= 38 + Bun.stringWidth(metadata()) + Bun.stringWidth(diffLabel())
-  const labelWidth = () =>
-    Math.max(
-      0,
-      width() -
-        4 -
-        (metadata() ? Bun.stringWidth(metadata()) + 1 : 0) -
+  const columns = () =>
+    ledgerColumns(
+      width(),
+      Bun.stringWidth(displayAction()),
+      (metadata() ? Bun.stringWidth(metadata()) + 1 : 0) +
         (showCounts() ? Bun.stringWidth(diffLabel()) + 1 : 0),
     )
-  const flatTarget = () => target().replace(/[\r\n\t]/g, " ")
+  const flatTarget = () => {
+    const value = action() === "$" ? ledgerShellPreview(target(), store.session()?.cwd) : target()
+    return value.replace(/[\r\n\t]/g, " ")
+  }
   const fileTarget = () =>
     ["read_file", "write_file", "edit_file", "read_notebook", "edit_notebook", "list_dir"].includes(
       props.tool.name,
     )
-  const actionText = () => (expanded() ? action() : clipCells(action(), labelWidth()))
-  const targetText = () => {
-    if (expanded()) return target() ? ` ${target()}` : ""
-    const budget = labelWidth() - Bun.stringWidth(actionText()) - 1
-    return flatTarget() && budget > 0 ? ` ${clipCells(flatTarget(), budget, fileTarget())}` : ""
-  }
-  const labelTruncated = () => {
-    const prefix = clipCells(action(), labelWidth())
-    const budget = labelWidth() - Bun.stringWidth(prefix) - 1
-    const suffix =
-      flatTarget() && budget > 0 ? ` ${clipCells(flatTarget(), budget, fileTarget())}` : ""
-    return `${prefix}${suffix}` !== label()
-  }
+  const actionText = () => clipCells(displayAction(), columns().action)
+  const targetText = () =>
+    clipCells(
+      flatTarget(),
+      action() === "$" ? Math.min(columns().target, LEDGER_SHELL_PREVIEW_CELLS) : columns().target,
+      fileTarget(),
+    )
+  const labelTruncated = () => actionText() !== displayAction() || targetText() !== target()
+  const fullTargetVisible = () => expanded() && (action() === "$" || labelTruncated())
   const outputLines = createMemo(() => {
     const output = (props.tool.output || "").replace(/\r/g, "").replace(/\n+$/, "")
     return output ? output.split("\n") : []
   })
   const hasError = () => props.tool.status === "error" && Boolean(props.tool.error?.trim())
   const canExpand = () =>
-    labelTruncated() || Boolean(props.diff) || outputLines().length > 0 || hasError()
+    action() === "$" ||
+    labelTruncated() ||
+    Boolean(props.diff) ||
+    outputLines().length > 0 ||
+    hasError()
   const toggle = () => {
     if (canExpand() || expanded()) store.toggleTool(props.tool.id)
   }
@@ -110,13 +122,15 @@ export function ToolCard(props: { tool: ToolView; diff?: DiffBlock }) {
       ? outputLines().slice(0, MAX_TOOL_LINES)
       : [],
   )
-  // Some failed shell tools only supply output, not a separate error field.
-  const errorExcerpt = () => {
-    const error = props.tool.error?.split(/\r?\n/).find((line) => line.trim())
-    if (error) return error
+  const errorDetail = createMemo(() => {
+    if (props.tool.status !== "error") return ""
+    if (!expanded()) return terminalErrorExcerpt(props.tool.error, outputLines())
+    if (hasError()) return clipLines(props.tool.error ?? "", MAX_TOOL_LINES)
     const output = outputLines()
-    return props.tool.status === "error" ? (output[output.length - 1] ?? "") : ""
-  }
+    return output.length > MAX_TOOL_LINES
+      ? terminalErrorExcerpt(null, output.slice(Math.max(MAX_TOOL_LINES, output.length - 80)))
+      : ""
+  })
   const backgroundProgress = () => {
     const job = props.tool.backgroundJob
     if (!job) return ""
@@ -132,6 +146,8 @@ export function ToolCard(props: { tool: ToolView; diff?: DiffBlock }) {
       flexDirection="column"
       width="100%"
       minWidth={0}
+      flexGrow={0}
+      flexShrink={0}
       ref={(node) => {
         root = node
       }}
@@ -158,24 +174,32 @@ export function ToolCard(props: { tool: ToolView; diff?: DiffBlock }) {
           header = node
         }}
         flexDirection="row"
+        height={1}
+        flexShrink={0}
         gap={1}
         minWidth={0}
+        backgroundColor={props.alternate ? theme.panel : theme.background}
       >
         <text fg={statusColor()} width={1} flexShrink={0} wrapMode="none">
-          {status().symbol}
-        </text>
-        <text fg={theme.dim} width={1} flexShrink={0} wrapMode="none">
-          {expanded() ? "▾" : canExpand() ? "▸" : " "}
+          {Bun.stringWidth(status().symbol) === 1 ? status().symbol : "."}
         </text>
         <text
-          fg={theme.text}
-          wrapMode={expanded() ? "word" : "none"}
+          fg={theme.muted}
+          bg={theme.panelAlt}
+          width={columns().action}
+          flexShrink={0}
+          wrapMode="none"
+        >
+          {actionText()}
+        </text>
+        <text
+          fg={action() === "$" && props.tool.status === "ok" ? theme.muted : theme.text}
+          wrapMode="none"
           flexGrow={1}
           flexShrink={1}
           minWidth={0}
         >
-          <span style={{ fg: action() === "$" ? theme.accent : theme.muted }}>{actionText()}</span>
-          <span>{targetText()}</span>
+          {targetText()}
         </text>
         <Show when={showCounts()}>
           <text wrapMode="none" flexShrink={0}>
@@ -194,6 +218,23 @@ export function ToolCard(props: { tool: ToolView; diff?: DiffBlock }) {
           </text>
         </Show>
       </box>
+      <Show when={fullTargetVisible()}>
+        <box
+          id={`tool-command-${props.tool.id}`}
+          flexDirection="column"
+          backgroundColor={theme.panel}
+          marginLeft={4}
+          paddingLeft={1}
+          minWidth={0}
+        >
+          <text fg={theme.dim} wrapMode="none">
+            {action() === "$" ? "command" : displayAction()}
+          </text>
+          <text fg={theme.text} wrapMode="word">
+            {target() || " "}
+          </text>
+        </box>
+      </Show>
       <For each={props.tool.children ?? []}>
         {(child) => (
           <text
@@ -270,13 +311,14 @@ export function ToolCard(props: { tool: ToolView; diff?: DiffBlock }) {
           {`… ${outputLines().length - MAX_TOOL_LINES} lines omitted (display limit ${MAX_TOOL_LINES})`}
         </text>
       </Show>
-      <Show
-        when={props.tool.status === "error" && (expanded() ? props.tool.error : errorExcerpt())}
-      >
-        <text fg={theme.error} wrapMode="word" paddingLeft={4}>
-          {expanded()
-            ? clipLines(props.tool.error ?? "", MAX_TOOL_LINES)
-            : clipCells(errorExcerpt(), bodyWidth())}
+      <Show when={errorDetail()}>
+        <text
+          id={`tool-error-${props.tool.id}`}
+          fg={theme.error}
+          wrapMode={expanded() ? "word" : "none"}
+          paddingLeft={4}
+        >
+          {expanded() ? errorDetail() : clipCells(errorDetail(), bodyWidth())}
         </text>
       </Show>
     </box>

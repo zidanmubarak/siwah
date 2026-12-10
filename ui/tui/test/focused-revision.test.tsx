@@ -236,7 +236,7 @@ for (const name of ["bash", "edit_file"]) {
         await setup.renderOnce()
         const collapsed = setup.captureCharFrame()
         expect(collapsed).toContain("…")
-        expect(collapsed).toContain("▸")
+        expect(collapsed).toContain("●")
         if (name === "bash") expect(collapsed).not.toContain("last-value")
         else expect(collapsed).toContain("last-value")
         await setup.mockMouse.drag(3, 0, 20, 0)
@@ -276,10 +276,10 @@ test("ordinary command spacing uses a status icon without unnecessary expansion"
   try {
     await setup.renderOnce()
     const frame = setup.captureCharFrame()
-    expect(frame).toContain("Read main.py")
-    expect(frame).toContain("✓")
+    expect(frame).toMatch(/read\s+main\.py/)
+    expect(frame).toContain("●")
     expect(frame).not.toContain("click to expand")
-    expect(frame).not.toMatch(/[◇▾▸●]/)
+    expect(frame).not.toMatch(/[◇▾▸✓]/)
     expect(frame).not.toContain("done")
   } finally {
     setup.renderer.destroy()
@@ -337,7 +337,7 @@ for (const status of ["error", "cancelled"] as const) {
     try {
       await setup.renderOnce()
       expect(setup.captureCharFrame()).toContain(status)
-      expect(setup.captureCharFrame().split("\n")[0]).toContain("$ echo test")
+      expect(setup.captureCharFrame().split("\n")[0]).toMatch(/bash\s+echo test/)
       if (status === "error") expect(setup.captureCharFrame()).toContain("Command failed")
     } finally {
       setup.renderer.destroy()

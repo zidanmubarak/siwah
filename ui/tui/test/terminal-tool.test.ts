@@ -1,5 +1,13 @@
 import { expect, test } from "bun:test"
-import { terminalAction, terminalDuration, terminalStatus } from "../src/ui/terminalTool"
+import {
+  ledgerAction,
+  ledgerColumns,
+  ledgerShellPreview,
+  terminalAction,
+  terminalDuration,
+  terminalErrorExcerpt,
+  terminalStatus,
+} from "../src/ui/terminalTool"
 
 test("human readable labels preserve custom tools and distinguish file edits", () => {
   expect(terminalAction("read_file")).toBe("Read")
@@ -14,9 +22,10 @@ test("human readable labels preserve custom tools and distinguish file edits", (
   expect(terminalAction("toString")).toBe("toString")
 })
 
-test("status markers are distinct independently of colors", () => {
+test("all status markers use the same dot and distinct theme tones", () => {
   const states = ["running", "ok", "error", "cancelled", "skipped"] as const
-  expect(new Set(states.map((state) => terminalStatus(state).symbol)).size).toBe(5)
+  expect(new Set(states.map((state) => terminalStatus(state).symbol))).toEqual(new Set(["●"]))
+  expect(new Set(states.map((state) => terminalStatus(state).tone)).size).toBe(5)
   expect(terminalStatus("ok").tone).toBe("success")
   expect(terminalStatus("error").tone).toBe("error")
 })
@@ -31,4 +40,63 @@ test("duration uses measured values and never invents elapsed time", () => {
   }
   expect(terminalDuration(900, "running")).toBe("")
   expect(terminalDuration(900, "skipped")).toBe("")
+})
+
+test("ledger labels are compact without changing unknown tool names", () => {
+  expect(ledgerAction("$", "bash")).toBe("bash")
+  expect(ledgerAction("Read", "read_file")).toBe("read")
+  expect(ledgerAction("MCP_Custom", "MCP_Custom")).toBe("MCP_Custom")
+})
+
+test("ledger column budgets fit the available width", () => {
+  for (let width = 24; width <= 220; width++) {
+    for (let reserved = 0; reserved <= Math.min(30, width - 3); reserved++) {
+      const columns = ledgerColumns(width, 18, reserved)
+      expect(columns.action).toBeGreaterThanOrEqual(0)
+      expect(columns.target).toBeGreaterThanOrEqual(0)
+      expect(columns.action + columns.target + reserved + 3).toBeLessThanOrEqual(width)
+    }
+  }
+})
+
+test("collapsed errors choose an actual diagnostic from output", () => {
+  expect(
+    terminalErrorExcerpt(null, [
+      "Traceback",
+      "ModuleNotFoundError: No module named 'siwah'",
+      "",
+      "",
+    ]),
+  ).toBe("ModuleNotFoundError: No module named 'siwah'")
+  expect(terminalErrorExcerpt("Command failed", ["error: script exited", "summary"])).toBe(
+    "error: script exited",
+  )
+  expect(terminalErrorExcerpt("actual failure\nsecond line", [])).toBe("actual failure")
+  expect(terminalErrorExcerpt(null, [])).toBe("")
+})
+
+test("shell previews omit only a literal cd to the current workspace", () => {
+  const cwd = "D:/work/project"
+  expect(ledgerShellPreview("cd /d/work/project && ls -la", cwd)).toBe("ls -la")
+  expect(ledgerShellPreview('cd "D:/github/my repo" && bun test', "D:/github/my repo")).toBe(
+    "bun test",
+  )
+  expect(ledgerShellPreview("cd -- '/home/me/repo' && git status", "/home/me/repo")).toBe(
+    "git status",
+  )
+  expect(ledgerShellPreview("cd /other/project && pytest -q", cwd)).toBe(
+    "cd …/project && pytest -q",
+  )
+  expect(ledgerShellPreview("cd /other/project && pytest -q")).toBe("cd …/project && pytest -q")
+  for (const command of [
+    "cd $HOME && ls",
+    "cd .. && ls",
+    "cd /repo; ls",
+    "cd /repo || ls",
+    "cd /repo &&",
+    'cd "$(pwd)" && ls',
+    "echo cd /repo && ls",
+    "cd /repo/* && ls",
+  ])
+    expect(ledgerShellPreview(command, cwd)).toBe(command)
 })

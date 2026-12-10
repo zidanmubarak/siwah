@@ -44,7 +44,7 @@ exports[`next layout keeps tool cards outside the assistant rule: next-tools-120
                                                                                                                         
   I found the subtraction bug.                                                                                          
                                                                                                                         
-  ✓ ▸ Read math_utils.py                                                                                          12ms  
+  ● read    math_utils.py                                                                                         12ms  
                                                                                                                         
     math_utils.py                                                                            +1 -1 split · auto copy    
      Before                                                   After                                                     
