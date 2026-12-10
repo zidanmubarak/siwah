@@ -18,7 +18,7 @@
   <a href="https://bun.sh/"><img src="https://img.shields.io/badge/bun-1.3.14%2B-black.svg" alt="Bun 1.3.14+"></a>
 </p>
 
-> **Status:** `1.5.2` is the current public release. The source bootstrap is the
+> **Status:** `1.5.3` is the current public release. The source bootstrap is the
 > primary install; the same release is published to PyPI and verified from a
 > clean environment.
 
@@ -370,7 +370,7 @@ wall time. See [Evolution](docs/EVOLUTION.md).
 - The path guard is an **application-level guard**. A deliberately malicious
   `bash` command can still write outside the workspace unless the opt-in sandbox
   is configured. The local sandbox fallback is not isolation.
-- The 1.5.2 provider adapter is OpenAI Chat Completions-compatible only.
+- The 1.5.3 provider adapter is OpenAI Chat Completions-compatible only.
 - Evolution's canary and automatic rollback path is not end-to-end; production
   session sampling is not connected. Level 2 recovery from a delayed daemon boot
   failure is not fully journaled.
@@ -435,7 +435,7 @@ and [Releasing](docs/RELEASING.md).
 
 ## Status and roadmap
 
-`1.5.2` is the current public release. The source bootstrap is the supported
+`1.5.3` is the current public release. The source bootstrap is the supported
 install. Near-term work focuses on connecting production canary sampling and
 rollback, completing delayed-boot recovery for Level 2, broader provider
 families, stronger isolation, and macOS terminal verification. No dates are
