@@ -3,6 +3,17 @@
 All notable public changes are recorded here. The format follows Keep a
 Changelog, and the project uses semantic versioning.
 
+## [Unreleased]
+
+### Changed
+
+- Show tool calls in compact, single-line rows. Shell previews shorten leading directory changes and reveal the full command when expanded.
+
+### Fixed
+
+- Remove blank space between tool-only assistant messages in both TUI layouts.
+- Keep shell failure diagnostics visible when long output is collapsed or reaches the expanded display limit.
+
 ## [1.5.1] — 2026-12-07
 
 ### Added
