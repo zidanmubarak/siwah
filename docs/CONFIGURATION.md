@@ -604,7 +604,7 @@ guaranteed.
 ```toml
 [subagents]
 enabled = true
-max_steps = 24
+max_steps = 0
 max_allowance = 0.2
 max_depth = 1
 
@@ -632,9 +632,10 @@ enabled = true
 max_events = 2000
 ```
 
-- `subagents.max_steps` defaults to `24`; `0` means no step cap. The `task`
-  tool can override the budget for one task with `max_steps`, and batch items
-  accept the same field.
+- `subagents.max_steps` defaults to `0` (no step cap, with stall detection).
+  A positive user-configured value remains a hard limit. Legacy `max_steps`
+  arguments in `task` calls and batch items are accepted but cannot override
+  that policy. Existing config files with a positive value retain their cap.
 - `subagents.max_allowance` defaults to `0.2`; `0` means no cost cap. A positive
   value caps the child session independently. `max_steps = 0` and
   `max_allowance = 0` let a subagent run until it finishes, subject to the

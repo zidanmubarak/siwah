@@ -91,9 +91,12 @@ async def test_task_tool_returns_isolated_child_result(tmp_path: Path):
 
 
 @pytest.mark.asyncio
-async def test_agent_loop_runs_a_child_session(config, store: Store, sample_repo: Path):
+@pytest.mark.parametrize(("configured_limit", "requested_limit"), [(0, 1), (3, 1), (3, 0)])
+async def test_agent_loop_runs_a_child_session(
+    config, store: Store, sample_repo: Path, configured_limit: int, requested_limit: int
+):
     config = config.model_copy(
-        update={"subagents": config.subagents.model_copy(update={"max_steps": 3})}
+        update={"subagents": config.subagents.model_copy(update={"max_steps": configured_limit})}
     )
     adapter = ScriptedAdapter(
         [
@@ -105,10 +108,12 @@ async def test_agent_loop_runs_a_child_session(config, store: Store, sample_repo
                             "subagent_type": "explore",
                             "prompt": "inspect README",
                             "description": "readme",
+                            "max_steps": requested_limit,
                         },
                     )
                 ]
             ),
+            outcome(tool_calls=[tool_call("read_file", {"path": "README.md"})]),
             outcome(text="child found the README"),
             outcome(text="parent done"),
         ],

@@ -42,7 +42,7 @@ def test_add_default_providers_appends_netra_without_rewriting(tmp_path: Path, m
 
 
 def test_subagent_step_budget_default_and_unlimited_sentinel():
-    assert SubagentConfig().max_steps == 24
+    assert SubagentConfig().max_steps == 0
     assert SubagentConfig(max_steps=0).max_steps == 0
     assert SubagentConfig(max_allowance=0).max_allowance == 0
     assert AgentConfig().bash_timeout_s == 300

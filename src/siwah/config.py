@@ -175,7 +175,8 @@ class SubagentConfig(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     enabled: bool = True
-    max_steps: int = Field(default=24, ge=0)
+    # Zero lets the child finish naturally; spending and stall guards still apply.
+    max_steps: int = Field(default=0, ge=0)
     max_allowance: float = Field(default=0.2, ge=0, allow_inf_nan=False)
     max_depth: int = 1
 
@@ -422,7 +423,8 @@ cooldown_minutes = 60
 
 [subagents]
 enabled = true
-max_steps = 24
+# 0 means no step cap; set a positive value for an explicit hard limit.
+max_steps = 0
 max_allowance = 0.2
 max_depth = 1
 

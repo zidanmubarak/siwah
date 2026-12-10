@@ -290,9 +290,11 @@ class SubagentManager:
             raise ValueError(f"Unknown subagent: {name}")
         from .loop import AgentLoop
 
-        step_limit = self.config.subagents.max_steps if max_steps is None else max_steps
-        if step_limit < 0:
+        # Keep legacy task arguments valid, but never let model-generated
+        # budgets override the user's configured execution policy.
+        if max_steps is not None and max_steps < 0:
             raise ValueError("max_steps must be a non-negative integer")
+        step_limit = self.config.subagents.max_steps
         allowance_limit = self.config.subagents.max_allowance
         allowance_cap = None if allowance_limit == 0 else allowance_limit
         available = {tool.name for tool in self.tools}
@@ -373,6 +375,9 @@ class SubagentManager:
                         model_override=model,
                         role=spec.role,
                         max_steps=step_limit,
+                        # The unbounded loop enables the existing stall detector.
+                        # A positive user limit remains a hard cap, not extendable.
+                        extend_budget=step_limit == 0,
                         max_allowance=allowance_cap,
                         task_budget=self.task_budget,
                     )

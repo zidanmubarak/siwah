@@ -24,7 +24,8 @@ class TaskTool(Tool):
         "this run is usable immediately. Read-only tasks can be batched with "
         "`tasks` and run in parallel. Set background=true for one task to return "
         "immediately; its result is delivered as a background message. Subagents "
-        "cannot launch further subagents. Set max_steps=0 for an unbounded task."
+        "cannot launch further subagents. The user config controls the step budget; "
+        "do not pass max_steps. Delegate a complete task and let it finish."
     )
     kind = "read"
     parameters = object_schema(
@@ -38,7 +39,7 @@ class TaskTool(Tool):
             "max_steps": {
                 "type": "integer",
                 "minimum": 0,
-                "description": "Override this task's step budget; 0 means unlimited.",
+                "description": "Deprecated compatibility field; ignored in favor of subagents.max_steps.",
             },
             "tasks": {
                 "type": "array",
@@ -49,7 +50,11 @@ class TaskTool(Tool):
                         "subagent_type": {"type": "string"},
                         "prompt": {"type": "string"},
                         "description": {"type": "string"},
-                        "max_steps": {"type": "integer", "minimum": 0},
+                        "max_steps": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "description": "Deprecated; the user configuration controls the budget.",
+                        },
                     },
                     "required": ["subagent_type", "prompt"],
                 },
