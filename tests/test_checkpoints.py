@@ -99,7 +99,7 @@ async def test_loop_snapshots_writes_and_risky_bash(config, store: Store, sample
     result = await loop.run(session, "Change files", emit=emit, permission_resolver=approve)
     assert result.error is None
     labels = [item["label"] for item in store.list_checkpoints(session.id)]
-    assert "initial" in labels
+    assert any(label and label.startswith("initial:msg_") for label in labels)
     assert any(label and label.startswith("write_file:") for label in labels)
     assert "before risky bash" in labels
     assert (sample_repo / "note.txt").read_text() == "checkpointed\n"

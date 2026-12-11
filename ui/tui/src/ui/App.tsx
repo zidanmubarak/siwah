@@ -292,6 +292,7 @@ function Shell(props: { layout: TuiLayout }) {
         store.notify("New session", "success")
         return
       case "/turns":
+        await store.reloadCheckpoints()
         store.openDialog({ type: "turns" })
         return
       case "/fork":
@@ -439,6 +440,7 @@ function Shell(props: { layout: TuiLayout }) {
       case "/find":
         store.openDialog({ type: "find", query: raw.trim().slice(name.length).trim() })
         return true
+      case "/change":
       case "/changes": {
         const target = raw.trim().slice(name.length).trim()
         store.openDialog({
@@ -743,7 +745,26 @@ function Shell(props: { layout: TuiLayout }) {
               verticalScrollbarOptions={{ visible: false }}
             >
               <Index each={messages()}>
-                {(message) => <MessageView message={message()} document={next()} />}
+                {(message, index) => {
+                  const previous = () => messages()[index - 1]
+                  const separate = () => {
+                    const prior = previous()
+                    return Boolean(
+                      prior?.role === "assistant" &&
+                        prior.toolCalls.length > 0 &&
+                        !prior.content.trim() &&
+                        message().role === "assistant" &&
+                        message().content.trim(),
+                    )
+                  }
+                  return (
+                    <MessageView
+                      message={message()}
+                      document={next()}
+                      separateFromTools={separate()}
+                    />
+                  )
+                }}
               </Index>
               <RunNotice />
             </scrollbox>

@@ -1216,7 +1216,7 @@ test("checkpoint dialog lists a checkpoint", async () => {
   store.checkpoints([
     {
       id: "cp_1",
-      label: "before edit",
+      label: "initial",
       commit: "abc123",
       created_at: "2026-01-01T00:00:00Z",
     },
@@ -1228,7 +1228,7 @@ test("checkpoint dialog lists a checkpoint", async () => {
   })
   try {
     await setup.renderOnce()
-    expect(setup.captureCharFrame()).toContain("before edit")
+    expect(setup.captureCharFrame()).toContain("Initial checkpoint")
   } finally {
     setup.renderer.destroy()
   }
@@ -1253,8 +1253,48 @@ test("rewind dialog warns before restoring", async () => {
   try {
     await setup.renderOnce()
     const frame = setup.captureCharFrame()
-    expect(frame).toContain("Checkpoint: before edit")
-    expect(frame).toContain("Enter restores")
+    expect(frame).toContain("before edit")
+    expect(frame).toContain("Restore unavailable")
+    expect(frame).not.toContain("Enter restores")
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
+test("rewind requires a complete preview for the selected checkpoint", async () => {
+  const store = readyStore()
+  let truncated = true
+  const restored: (string | undefined)[] = []
+  store.reviewChanges = async (scope, id) => ({
+    scope,
+    base: id,
+    available: true,
+    truncated,
+    files: [{ path: "example.txt", status: "M", patch: "", truncated: false }],
+  })
+  store.rewind = async (id) => {
+    restored.push(id)
+  }
+  store.openDialog({
+    type: "rewind",
+    checkpoint: { id: "cp_1", label: "before edit", created_at: "2026-01-01T00:00:00Z" },
+  })
+  const setup = await testRender(() => <App store={store} initialize={false} />, {
+    width: 100,
+    height: 32,
+  })
+  try {
+    await setup.renderOnce()
+    expect(setup.captureCharFrame()).toContain("Preview incomplete")
+    setup.mockInput.pressEnter()
+    expect(restored).toEqual([])
+    truncated = false
+    setup.mockInput.pressKey("r")
+    await setup.renderOnce()
+    expect(setup.captureCharFrame()).toContain("example.txt")
+    expect(setup.captureCharFrame()).toContain("Enter restores")
+    setup.mockInput.pressEnter()
+    expect(restored).toEqual(["cp_1"])
   } finally {
     setup.renderer.destroy()
   }

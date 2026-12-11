@@ -7,6 +7,7 @@ import httpx
 from httpx import ASGITransport
 
 from siwah.config import Config, PermissionRule
+from siwah.core.checkpoints import CheckpointManager
 from siwah.core.storage import Store
 from siwah.server.app import create_app
 from siwah.server.runtime import DaemonRuntime
@@ -118,9 +119,43 @@ async def test_selected_file_undo_preserves_the_user_git_index(
             assert "No newline at end of file" in preview.json()["patch"]
             apply = await fixture.undo(client, name, "apply", token=preview.json()["token"])
             assert apply.status_code == 200, apply.text
+            remaining = fixture.runtime.changes(fixture.session.id, scope="turn")
+            assert name not in {entry["path"] for entry in remaining["files"]}
     assert initial.read_bytes() == b"tracked text without newline"
     assert not added.exists()
     assert index.read_bytes() == git_index
+    # A new edit should become visible again instead of being hidden forever.
+    initial.write_bytes(b"a later edit")
+    remaining = fixture.runtime.changes(fixture.session.id, scope="turn")
+    assert "existing.txt" in {entry["path"] for entry in remaining["files"]}
+
+
+async def test_restore_preview_reports_index_and_live_paths_without_rewinding(
+    config: Config, store: Store, sample_repo: Path
+):
+    fixture = UndoFixture(config, store, sample_repo)
+    target = sample_repo / "existing.txt"
+    target.write_bytes(b"base\n")
+    fixture.start()
+    target.write_bytes(b"indexed\n")
+    fixture.end()
+    shadow_index = CheckpointManager(sample_repo, fixture.session.id, store=store).git_dir / "index"
+    before = shadow_index.read_bytes()
+    target.write_bytes(b"base\n")
+    url = f"/v1/sessions/{fixture.session.id}/changes"
+    async with fixture.client() as client:
+        params = {"scope": "restore", "checkpoint_id": fixture.selection["base"]}
+        preview = await client.get(url, params=params)
+        assert preview.status_code == 200, preview.text
+        data = preview.json()
+        assert data["base"] == fixture.selection["base"]
+        assert data["available"] and not data["truncated"]
+        assert "existing.txt" in {entry["path"] for entry in data["files"]}
+        assert (
+            await client.get(url, params={**params, "file_path": "existing.txt"})
+        ).status_code == 400
+    assert target.read_bytes() == b"base\n"
+    assert shadow_index.read_bytes() == before
 
 
 async def test_selected_undo_rejects_mismatched_checkpoints_denial_and_busy_workspace(

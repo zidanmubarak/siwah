@@ -168,7 +168,7 @@ class DaemonRuntime:
         return session_id in self._waiter_sessions.values()
 
     def list_sessions(self, limit: int = 50) -> list[Session]:
-        return self.store.list_sessions(limit=limit)
+        return self.store.list_sessions(limit=limit, include_subagents=False)
 
     def bus(self, session_id: str) -> EventBus:
         return self._buses.setdefault(
@@ -984,7 +984,8 @@ class DaemonRuntime:
         if checkpoint is not None:
             manager = CheckpointManager(Path(forked.cwd), session_id, store=self.store)
             try:
-                manager.restore(checkpoint["commit_hash"])
+                if not manager.restore(checkpoint["commit_hash"]):
+                    raise CheckpointError("Checkpoint restore is unavailable.")
             except CheckpointError as exc:
                 self.store.delete_session(forked.id)
                 raise ValueError(str(exc)) from exc
@@ -1020,6 +1021,8 @@ class DaemonRuntime:
         workspace = Path(session.cwd)
         policy = PermissionPolicy(workspace, self.config.permissions)
         base = end_id = None
+        turn_base_commit = None
+        manager: CheckpointManager | None = None
 
         # Git reads GIT_DIR/GIT_WORK_TREE from the daemon environment and follows
         # a workspace .git file to its target. Review requests must stay inside
@@ -1037,6 +1040,7 @@ class DaemonRuntime:
                 "GIT_COMMON_DIR",
             }
         }
+        environment["GIT_OPTIONAL_LOCKS"] = "0"
 
         def git(*arguments: str) -> str:
             result = subprocess.run(
@@ -1055,12 +1059,26 @@ class DaemonRuntime:
                 raise ValueError("Changes are unavailable for this workspace or checkpoint.")
             return result.stdout
 
-        if scope == "turn":
+        if scope == "restore":
+            if file_path is not None or end_checkpoint_id is not None:
+                raise ValueError("Restore preview requires only a checkpoint ID.")
+            checkpoint = self.store.get_checkpoint(checkpoint_id) if checkpoint_id else None
+            if checkpoint is None or checkpoint["session_id"] != session_id:
+                raise ValueError("Checkpoint not found in this session.")
+            manager = CheckpointManager(workspace, session_id, store=self.store)
+            if not self.config.checkpoints.enabled or not manager.git_dir.is_dir():
+                return {"scope": scope, "files": [], "available": False, "truncated": False}
+            prefix = ["git", "--git-dir", str(manager.git_dir), "--work-tree", str(workspace)]
+            refs = [str(checkpoint["commit_hash"])]
+            base = checkpoint_id
+            untracked = []
+        elif scope == "turn":
             manager = CheckpointManager(workspace, session_id, store=self.store)
             turn = manager.turn_range(checkpoint_id, end_checkpoint_id)
             if turn is None:
                 return {"scope": scope, "files": [], "available": False, "truncated": False}
             start, end = turn
+            turn_base_commit = str(start["commit_hash"])
             base = start["id"]
             end_id = end["id"]
             if not manager.git_dir.is_dir():
@@ -1117,7 +1135,8 @@ class DaemonRuntime:
                 else [git("hash-object", "-t", "tree", "--stdin").strip()]
             )
             untracked = git("ls-files", "--others", "--exclude-standard", "-z").split("\0")[:-1]
-        diff = ["diff", "--no-ext-diff", "--no-textconv", "--find-renames", "--relative"]
+        renames = "--no-renames" if scope == "restore" else "--find-renames"
+        diff = ["diff", "--no-ext-diff", "--no-textconv", renames, "--relative"]
         entries = iter(git(*diff, "--name-status", "-z", *refs, "--").split("\0")[:-1])
         paths: list[tuple[str, str, str | None]] = []
         for status in entries:
@@ -1127,10 +1146,40 @@ class DaemonRuntime:
             else:
                 paths.append((status[0], first, None))
         paths.extend(("?", path, None) for path in untracked)
+        if scope == "restore":
+            # A reset also changes index entries that may not appear in the live diff.
+            indexed = git(
+                "diff",
+                "--cached",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--no-renames",
+                "--name-only",
+                "-z",
+                *refs,
+                "--",
+            ).split("\0")[:-1]
+            known = {name for _, path, old in paths for name in (path, old) if name}
+            paths.extend(("M", path, None) for path in indexed if path not in known)
         files = []
+        blocked = False
         for status, path, old_path in paths[:100]:
             if file_path is not None and path != file_path:
                 continue
+            if (
+                scope == "turn"
+                and manager is not None
+                and turn_base_commit is not None
+                and status in {"A", "D", "M"}
+                and file_path is None
+            ):
+                # Historical diffs are immutable. Hide only files whose live bytes/mode
+                # have actually returned to the selected turn's original snapshot.
+                try:
+                    if UndoSelection.is_restored(manager, policy, turn_base_commit, path):
+                        continue
+                except (UndoUnavailable, OSError, subprocess.SubprocessError):
+                    pass
             actual_paths = [path, old_path] if old_path else [path]
             if any(
                 policy.check(
@@ -1144,6 +1193,7 @@ class DaemonRuntime:
                 != "allow"
                 for name in actual_paths
             ):
+                blocked = True
                 continue
             patch = (
                 ""
@@ -1165,7 +1215,7 @@ class DaemonRuntime:
             "base": base,
             "end": end_id,
             "available": True,
-            "truncated": len(paths) > 100,
+            "truncated": len(paths) > 100 or (scope == "restore" and blocked),
         }
 
     def selected_undo(self, session_id: str, request: SelectedUndoRequest) -> dict[str, Any]:
@@ -1272,7 +1322,8 @@ class DaemonRuntime:
             raise ConfirmationRequired(checkpoint)
         manager = CheckpointManager(Path(session.cwd), session.id, store=self.store)
         try:
-            manager.restore(checkpoint["commit_hash"])
+            if not manager.restore(checkpoint["commit_hash"]):
+                raise ValueError("Checkpoint restore is unavailable.")
         except CheckpointError as exc:
             raise ValueError(str(exc)) from exc
         self.store.append_trajectory(

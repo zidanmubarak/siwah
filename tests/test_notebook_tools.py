@@ -253,7 +253,12 @@ async def test_notebook_diff_reaches_live_events_and_history_with_checkpoint(
         turn = checkpoint.turn_range()
         assert turn is not None
         before, after = turn
-        assert before["label"] == "initial"
+        [prompt_id] = [
+            data["message_id"]
+            for event, data in events
+            if event == "message.start" and data.get("role") == "user"
+        ]
+        assert before["label"] == f"initial:{prompt_id}"
         assert after["label"].startswith("edit_notebook:")
         checkpoint.restore(before["commit_hash"])
         assert notebook.read_bytes() == SAMPLE.encode()

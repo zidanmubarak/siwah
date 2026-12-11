@@ -1065,7 +1065,7 @@ def create_app(
         end_checkpoint_id: str | None = None,
         file_path: str | None = None,
     ) -> ChangesResponse:
-        if scope not in {"turn", "workspace"}:
+        if scope not in {"turn", "workspace", "restore"}:
             raise HTTPException(status_code=400, detail="Unknown changes scope")
         daemon = require_runtime()
         if daemon.store.get_session(session_id) is None:

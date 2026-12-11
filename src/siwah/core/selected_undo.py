@@ -233,6 +233,21 @@ class UndoSelection:
             for start, stop, new_start, new_stop in _hunks(before, after)
         ]
 
+    @staticmethod
+    def is_restored(
+        manager: CheckpointManager, policy: PermissionPolicy, base_commit: str, path: str
+    ) -> bool:
+        live = UndoTarget(manager.workspace, path, policy).live()
+        before = _snapshot_file(manager, base_commit, path)
+        if live is None or before is None:
+            return live is None and before is None
+        if os.name != "nt" and bool(live.mode & 0o100) != bool(before.mode & 0o100):
+            return False
+        data = live.data
+        if b"\r\n" in data and b"\n" not in data.replace(b"\r\n", b"") and b"\r" not in before.data:
+            data = data.replace(b"\r\n", b"\n")
+        return data == before.data
+
     def plan(self, hunk: int | None) -> UndoPlan:
         live = self.target.live()
         before, after = self.before, self.after

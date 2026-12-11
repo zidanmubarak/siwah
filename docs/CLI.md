@@ -149,6 +149,14 @@ checkpoint before writing. A hunk can preserve disjoint edits in the same
 file. Siwah rejects ambiguous or overlapping changes, protected paths, and
 unsupported file changes such as renames.
 
+Use `/turns` to jump to a previous chat or restore its linked checkpoint.
+Use `/checkpoints` to browse turn checkpoints or show all retained entries.
+The restore dialog previews tracked paths that differ from the checkpoint.
+Press R to refresh the preview after editing, Enter to restore, or F to fork
+the session and restore the same checkpoint in the shared workspace. Use
+Page Up and Page Down to review a long list. Restoring changes workspace files
+and can overwrite later edits or untracked files that are in the way.
+
 ## Command index
 
 | Command | Purpose |

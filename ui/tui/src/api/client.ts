@@ -287,7 +287,7 @@ export class SiwahApi {
 
   changes(
     sessionId: string,
-    scope: "turn" | "workspace",
+    scope: "turn" | "workspace" | "restore",
     checkpointId?: string,
     filePath?: string,
     end?: string,

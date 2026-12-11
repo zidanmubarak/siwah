@@ -204,13 +204,14 @@ class CheckpointManager:
         anchors = [
             index
             for index, row in enumerate(records)
-            if row["label"] == "initial" and (checkpoint_id is None or checkpoint_id == row["id"])
+            if is_turn_checkpoint(row["label"])
+            and (checkpoint_id is None or checkpoint_id == row["id"])
         ]
         if not anchors:
             return None
         anchor = anchors[-1]
         next_turn = next(
-            (i for i in range(anchor + 1, len(records)) if records[i]["label"] == "initial"),
+            (i for i in range(anchor + 1, len(records)) if is_turn_checkpoint(records[i]["label"])),
             len(records),
         )
         start = records[anchor]
@@ -252,8 +253,13 @@ class CheckpointManager:
             self._git("reset", "--hard", commit_hash, timeout=60)
         return True
 
-    def initial(self) -> str | None:
-        return self.snapshot("initial", allow_empty=True)
+    def initial(self, message_id: str | None = None) -> str | None:
+        label = f"initial:{message_id}" if message_id else "initial"
+        return self.snapshot(label, allow_empty=True)
 
 
-__all__ = ["CheckpointError", "CheckpointManager"]
+def is_turn_checkpoint(label: str | None) -> bool:
+    return label == "initial" or bool(label and label.startswith("initial:msg_"))
+
+
+__all__ = ["CheckpointError", "CheckpointManager", "is_turn_checkpoint"]

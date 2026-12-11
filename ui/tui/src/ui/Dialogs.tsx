@@ -30,6 +30,12 @@ import {
   relativeTime,
   windowStart,
 } from "../util"
+import {
+  checkpointCaption,
+  checkpointForTurn,
+  isTurnCheckpoint,
+  localCheckpointTime,
+} from "./checkpointLabels"
 import { useDimensions, useStore, useTheme } from "./context"
 import { DiffView } from "./DiffView"
 import { DockPalette } from "./DockPalette"
@@ -113,7 +119,12 @@ function ChangesDialog(props: {
         setPreview(null)
         setChoosing(false)
         await refetch()
-        setApplied(true)
+        if (!current()) {
+          setSelected(null)
+          store.notify("File restored; removed from changes", "success")
+        } else {
+          setApplied(true)
+        }
       }
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e)
@@ -1311,16 +1322,50 @@ export function turnAnchors(messages: UiMessage[]) {
 
 function TurnsDialog(props: { onClose: () => void }) {
   const store = useStore()
+  const [selected, setSelected] = createSignal<string | null>(null)
+  const turn = () => turnAnchors(store.messages()).find((item) => item.value === selected())
+  const checkpoint = () => checkpointForTurn(store.checkpoints(), selected())
   return (
-    <ListDialog
-      title="turns"
-      items={turnAnchors(store.messages())}
-      onSelect={(id) => {
-        store.focusMessage(id)
-        props.onClose()
-      }}
-      onClose={props.onClose}
-    />
+    <Show
+      when={turn()}
+      fallback={
+        <ListDialog
+          title="turns"
+          searchable
+          items={turnAnchors(store.messages())}
+          onSelect={setSelected}
+          onClose={props.onClose}
+        />
+      }
+    >
+      {(item) => (
+        <ListDialog
+          title={item().label}
+          items={[
+            { label: "Jump to this chat", value: "jump" },
+            ...(checkpoint()
+              ? [{ label: "Restore files to before this chat", value: "restore" }]
+              : [
+                  {
+                    label: "No linked checkpoint",
+                    detail: "Older or unavailable checkpoint",
+                    value: "unavailable",
+                  },
+                ]),
+          ]}
+          onSelect={(action) => {
+            if (action === "jump") {
+              store.focusMessage(item().value)
+              props.onClose()
+            } else if (action === "restore") {
+              const target = checkpoint()
+              if (target) store.openDialog({ type: "rewind", checkpoint: target })
+            } else store.notify("No verified checkpoint for this chat", "warning")
+          }}
+          onClose={() => setSelected(null)}
+        />
+      )}
+    </Show>
   )
 }
 
@@ -1981,22 +2026,28 @@ function SkillContentDialog(props: { name: string; onClose: () => void }) {
 
 function CheckpointsDialog(props: { onClose: () => void }) {
   const store = useStore()
-  const items = () =>
-    store.checkpoints().map((checkpoint) => ({
-      label: checkpoint.label ?? checkpoint.id,
-      detail: checkpoint.created_at,
-      value: checkpoint.id,
-    }))
+  const [showAll, setShowAll] = createSignal(false)
+  const items = () => [
+    {
+      label: showAll() ? "Show turn checkpoints only" : "Show all checkpoints",
+      value: "__toggle__",
+    },
+    ...store
+      .checkpoints()
+      .filter((checkpoint) => showAll() || isTurnCheckpoint(checkpoint.label))
+      .map((checkpoint) => ({
+        label: checkpointCaption(checkpoint, store.messages()),
+        detail: localCheckpointTime(checkpoint.created_at),
+        value: checkpoint.id,
+      })),
+  ]
   return (
     <Show
-      when={items().length > 0}
+      when={store.checkpoints().length > 0}
       fallback={
         <SimpleDialog
           title="checkpoints"
-          lines={[
-            "No checkpoints yet.",
-            "A checkpoint is created automatically before the first step and after file changes.",
-          ]}
+          lines={["No checkpoints yet.", "Checkpoints are created before runs and after changes."]}
           onClose={props.onClose}
         />
       }
@@ -2005,8 +2056,12 @@ function CheckpointsDialog(props: { onClose: () => void }) {
         title="checkpoints"
         items={items()}
         onSelect={(id) => {
+          if (id === "__toggle__") {
+            setShowAll((value) => !value)
+            return
+          }
           const checkpoint = store.checkpoints().find((item) => item.id === id)
-          store.openDialog({ type: "rewind", checkpoint })
+          if (checkpoint) store.openDialog({ type: "rewind", checkpoint })
         }}
         onClose={props.onClose}
       />
@@ -2022,42 +2077,96 @@ function RewindDialog(props: {
 }) {
   const store = useStore()
   const theme = useTheme()
+  const [loaded] = createResource(() => store.reloadCheckpoints().then(() => true))
+  const target = () =>
+    props.checkpoint ?? store.checkpoints().at(-1 - Math.max(1, props.steps ?? 1))
+  const [preview, { refetch }] = createResource(
+    () => loaded() && target()?.id,
+    (id) => store.reviewChanges("restore", id).catch(() => null),
+  )
+  const ready = () => {
+    const result = preview()
+    const session = store.session()
+    return (
+      !!session &&
+      !store.running() &&
+      session.mode !== "plan" &&
+      !preview.loading &&
+      result?.scope === "restore" &&
+      result.available &&
+      !result.truncated &&
+      result.base === target()?.id
+    )
+  }
   useKeyboard((key) => {
     if (key.name === "escape") {
       key.stopPropagation()
       props.onClose()
-    } else if (key.name === "return") {
+    } else if (key.name === "r") {
       key.stopPropagation()
-      const checkpoint = props.checkpoint
-      const steps = props.steps ?? 1
-      props.onClose()
-      void store.rewind(checkpoint?.id, steps)
-    } else if (key.name === "f" && props.checkpoint) {
+      void refetch()
+    } else if (key.name === "return" || key.name === "f") {
       key.stopPropagation()
-      const checkpoint = props.checkpoint
+      const checkpoint = target()
+      if (!checkpoint || !ready()) return
       props.onClose()
-      void store.forkCheckpoint(checkpoint.id)
+      if (key.name === "f") void store.forkCheckpoint(checkpoint.id)
+      else void store.rewind(checkpoint.id)
     }
   })
-  const undo = () => props.label === "undo"
   return (
-    <Modal title={undo() ? "undo" : "rewind"} width={78} height={14}>
-      <box flexDirection="column" flexGrow={1} gap={1}>
+    <Modal title={props.label === "undo" ? "undo" : "restore workspace"} width={86} height={26}>
+      <box flexDirection="column" gap={1}>
         <Notice warning>
-          <text fg={theme.warning}>
-            {undo()
-              ? "This undoes the latest checkpoint and restores workspace files."
-              : "This restores workspace files from a checkpoint."}
+          <text fg={theme.warning} wrapMode="word">
+            Restores files only, not chat history. Later edits and uncommitted work may be
+            overwritten.
           </text>
         </Notice>
-        <text fg={theme.text}>
-          {props.checkpoint
-            ? `Checkpoint: ${props.checkpoint.label ?? props.checkpoint.id} (${props.checkpoint.created_at})`
-            : `Target: the checkpoint ${props.steps ?? 1} step(s) before the latest.`}
+        <Show when={target()} fallback={<text fg={theme.muted}>No checkpoint available.</text>}>
+          {(checkpoint) => (
+            <>
+              <text fg={theme.text} wrapMode="word">
+                {checkpointCaption(checkpoint(), store.messages())}
+              </text>
+              <text fg={theme.muted}>{localCheckpointTime(checkpoint().created_at)}</text>
+              <Show
+                when={preview()?.available && !preview.loading}
+                fallback={
+                  <text fg={theme.warning}>
+                    {preview.loading || loaded.loading
+                      ? "Loading file preview…"
+                      : "Preview unavailable. Restore disabled."}
+                  </text>
+                }
+              >
+                <text
+                  fg={theme.accent}
+                >{`${preview()?.files.length ?? 0} tracked paths differ from this checkpoint`}</text>
+                <For each={preview()?.files ?? []}>
+                  {(file) => (
+                    <text fg={theme.text} wrapMode="word">
+                      {file.path}
+                    </text>
+                  )}
+                </For>
+                <Show when={preview()?.truncated}>
+                  <text fg={theme.warning} wrapMode="word">
+                    Preview incomplete or protected files omitted. Restore disabled.
+                  </text>
+                </Show>
+              </Show>
+            </>
+          )}
+        </Show>
+        <text fg={theme.dim} wrapMode="word">
+          Use Page Up and Page Down to review paths. Untracked files in the way may also be
+          affected. Refresh after editing.
         </text>
-        <text fg={theme.dim}>Uncommitted files are overwritten by the shadow-git reset.</text>
-        <text fg={theme.dim}>
-          Enter restores · f forks from this checkpoint (and restores the workspace) · Esc cancels.
+        <text fg={ready() ? theme.accent : theme.muted} wrapMode="word">
+          {ready()
+            ? "Enter restores · f forks and restores · r refresh · Esc cancels"
+            : "Restore unavailable · r refresh · Esc cancels"}
         </text>
       </box>
     </Modal>

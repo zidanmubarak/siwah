@@ -7,7 +7,11 @@ import { DiffView } from "./DiffView"
 import { MarkdownText } from "./MarkdownText"
 import { MAX_TOOL_LINES, ToolCard } from "./ToolCard"
 
-export function MessageView(props: { message: UiMessage; document?: boolean }) {
+export function MessageView(props: {
+  message: UiMessage
+  document?: boolean
+  separateFromTools?: boolean
+}) {
   const store = useStore()
   const theme = useTheme()
   const dimensions = useDimensions()
@@ -83,6 +87,7 @@ export function MessageView(props: { message: UiMessage; document?: boolean }) {
       width="100%"
       flexGrow={0}
       flexShrink={0}
+      marginTop={props.separateFromTools ? 1 : 0}
       marginBottom={toolOnly() ? 0 : 1}
     >
       <Show when={message().unapplied}>

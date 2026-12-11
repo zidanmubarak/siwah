@@ -82,7 +82,7 @@ supervisor and the request carries `X-Siwah-Challenge`, the response includes
 | `GET` | `/v1/sessions/{session_id}/question` | Read the pending question or null |
 | `POST` | `/v1/sessions/{session_id}/questions/{request_id}` | Answer or dismiss the pending question |
 | `GET` | `/v1/sessions/{session_id}/checkpoints` | List checkpoints |
-| `GET` | `/v1/sessions/{id}/changes` | List changes or load one patch with `file_path` |
+| `GET` | `/v1/sessions/{id}/changes` | List changes, load one patch with `file_path`, or preview a checkpoint restore |
 | `GET` | `/v1/sessions/{id}/timing` | Latest daemon task elapsed times in milliseconds |
 | `DELETE` | `/v1/sessions/{id}/corrections/{message_id}` | Dismiss a recovered unapplied correction |
 | `POST` | `/v1/sessions/{session_id}/checkpoints` | Create a manual checkpoint |
@@ -277,6 +277,14 @@ Workspace-changing operations (direct shell, checkpoints, rewind, restoring a
 fork) reserve overlapping workspaces until completion and return
 `409 session_busy` while a run or conflicting operation owns that workspace.
 Compaction is rejected while the session has an active run.
+
+Use `GET /v1/sessions/{id}/changes?scope=restore&checkpoint_id=...` for a
+read-only preview of paths affected by a checkpoint restore. The comparison
+uses the current workspace and the session's shadow Git index. The response
+is marked `truncated` when paths are omitted by limits or policy. Untracked
+files are outside this preview and can still obstruct or be affected by a
+restore. The session list omits subagent sessions. Their IDs remain usable
+with the session detail endpoint.
 
 The ACP bridge has no interactive permission RPC and denies requests that need
 approval. Configuring a shell sandbox never enables an unsandboxed background

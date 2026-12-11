@@ -677,7 +677,11 @@ export class TuiStore {
       const result = await api.sessions()
       if (api === this.api && revision > this.sessionListAppliedRevision) {
         this.sessionListAppliedRevision = revision
-        this.sessions(result.sessions)
+        this.sessions(
+          result.sessions.filter(
+            (session) => !session.metadata?.parent_session_id && !session.metadata?.subagent,
+          ),
+        )
       }
     } catch (error) {
       if (!options.quiet) this.notify(errorSuggestion(error), "error")
@@ -2039,7 +2043,7 @@ export class TuiStore {
   }
 
   async reviewChanges(
-    scope: "turn" | "workspace",
+    scope: "turn" | "workspace" | "restore",
     checkpointId?: string,
     filePath?: string,
     end?: string,

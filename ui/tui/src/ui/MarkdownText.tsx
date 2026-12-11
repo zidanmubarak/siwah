@@ -2,7 +2,8 @@ import { TextAttributes } from "@opentui/core"
 import { render as renderMermaid, sourceBox } from "lovely-mermaid"
 import { createMemo, Index, Match, Show, Switch } from "solid-js"
 import { CodeBlock as PrismCodeBlock } from "./CodeBlock"
-import { useDimensions, useLayout, useTheme } from "./context"
+import { useDimensions, useLayout, useStore, useTheme } from "./context"
+import { markdownHref } from "./markdownLink"
 import { tableNeedsStack, wrapMessageCells } from "./messageLayout"
 import { classifyMarkdown, type MarkdownRow } from "./prism"
 
@@ -176,7 +177,7 @@ export function markdownBlocks(rows: MarkdownRow[]): MarkdownBlock[] {
 function plainCell(value: string): string {
   return value
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]+)\]\(([^)]*)\)/g, "$1 ($2)")
     .replace(/<([^>]+)>/g, "$1")
     .replace(/`([^`]*)`/g, "$1")
     .replace(/\*\*\*([^*]+)\*\*\*/g, "$1")
@@ -374,15 +375,17 @@ function MermaidBlockView(props: { lines: string[]; width: number }) {
 
 function HeadingView(props: { text: string }) {
   const theme = useTheme()
+  const store = useStore()
   return (
     <text fg={theme.accent} attributes={TextAttributes.BOLD} wrapMode="word">
-      {inline(props.text, theme)}
+      {inline(props.text, theme, store.session()?.cwd ?? store.workspacePath())}
     </text>
   )
 }
 
 function LineView(props: { text: string; code: boolean; width: number }) {
   const theme = useTheme()
+  const store = useStore()
   // Parse data, not JSX: appending to a paragraph must update the same Text
   // renderable, preserving selection and the viewport's layout anchor.
   const line = createMemo(() => {
@@ -441,7 +444,9 @@ function LineView(props: { text: string; code: boolean; width: number }) {
       <span style={{ fg: line().tone === "quote" ? theme.dim : theme.accent }}>
         {line().prefix}
       </span>
-      {line().tone === "code" ? line().body || " " : inline(line().body || " ", theme)}
+      {line().tone === "code"
+        ? line().body || " "
+        : inline(line().body || " ", theme, store.session()?.cwd ?? store.workspacePath())}
     </text>
   )
 }
@@ -494,7 +499,7 @@ export function MarkdownText(props: { content: string; streaming: boolean }) {
   )
 }
 
-function inline(value: string | null | undefined, theme: ReturnType<typeof useTheme>) {
+function inline(value: string | null | undefined, theme: ReturnType<typeof useTheme>, cwd: string) {
   return parseInline(value ?? "").map((segment) => {
     switch (segment.kind) {
       case "code":
@@ -531,17 +536,18 @@ function inline(value: string | null | undefined, theme: ReturnType<typeof useTh
         )
       case "image":
         return <span style={{ fg: theme.accentAlt }}>{`▧ ${segment.text || "image"}`}</span>
-      case "link":
-        return (
-          <span
-            style={{
-              fg: theme.accent,
-              attributes: TextAttributes.UNDERLINE,
-            }}
-          >
-            {segment.text}
-          </span>
+      case "link": {
+        const href = markdownHref(segment.href ?? "", cwd)
+        const label =
+          segment.text === segment.href ? segment.text : `${segment.text} (${segment.href})`
+        return href ? (
+          <a href={href} style={{ fg: theme.accent, attributes: TextAttributes.UNDERLINE }}>
+            {label}
+          </a>
+        ) : (
+          <span style={{ fg: theme.muted }}>{label}</span>
         )
+      }
       default:
         return <span>{segment.text}</span>
     }

@@ -279,10 +279,16 @@ class Store:
             ).fetchone()
         return _session_from_row(row) if row else None
 
-    def list_sessions(self, limit: int = 50) -> list[Session]:
+    def list_sessions(self, limit: int = 50, *, include_subagents: bool = True) -> list[Session]:
+        query = "SELECT * FROM sessions"
+        if not include_subagents:
+            query += (
+                " WHERE json_extract(metadata, '$.parent_session_id') IS NULL"
+                " AND json_extract(metadata, '$.subagent') IS NULL"
+            )
         with self._lock:
             rows = self._connection.execute(
-                "SELECT * FROM sessions ORDER BY updated_at DESC LIMIT ?", (limit,)
+                query + " ORDER BY updated_at DESC LIMIT ?", (limit,)
             ).fetchall()
         return [_session_from_row(row) for row in rows]
 
@@ -862,7 +868,8 @@ class Store:
     def list_checkpoints(self, session_id: str, limit: int = 200) -> list[dict[str, Any]]:
         with self._lock:
             rows = self._connection.execute(
-                "SELECT * FROM checkpoints WHERE session_id = ? ORDER BY created_at, id LIMIT ?",
+                "SELECT * FROM (SELECT * FROM checkpoints WHERE session_id = ?"
+                " ORDER BY created_at DESC, id DESC LIMIT ?) ORDER BY created_at, id",
                 (session_id, limit),
             ).fetchall()
         return [dict(row) for row in rows]

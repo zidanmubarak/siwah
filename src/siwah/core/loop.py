@@ -498,6 +498,7 @@ class AgentLoop:
         if restored_todos:
             await emit("todo.update", {"items": self._todos_payload(restored_todos)})
 
+        user_message_id = None
         if not continuation:
             user_message_id = f"msg_{uuid.uuid4().hex}"
             user_message = Message(role="user", content=prompt, attachments=attachments or [])
@@ -521,7 +522,9 @@ class AgentLoop:
             )
 
         if checkpointer is not None:
-            initial = await timed("checkpoint", asyncio.to_thread(checkpointer.initial))
+            initial = await timed(
+                "checkpoint", asyncio.to_thread(checkpointer.initial, user_message_id)
+            )
             if initial:
                 await self._emit_checkpoint(initial, emit)
 
