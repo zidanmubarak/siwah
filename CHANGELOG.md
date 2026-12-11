@@ -3,6 +3,18 @@
 All notable public changes are recorded here. The format follows Keep a
 Changelog, and the project uses semantic versioning.
 
+## [Unreleased]
+
+### Added
+
+- Preview tracked workspace changes before restoring or forking from a checkpoint. Open a linked checkpoint from `/turns`, or browse recent checkpoints with `/checkpoints`.
+- Show Markdown link destinations and enable HTTP(S) and existing workspace-relative file links in terminals that support hyperlinks.
+
+### Fixed
+
+- Keep recent checkpoints available in chronological order, and hide selected-undo changes once the affected files match their starting snapshot.
+- Keep subagent sessions out of the main session list, and add spacing between tool-only messages and the assistant text that follows them.
+
 ## [1.5.3] — 2026-12-10
 
 ### Added
