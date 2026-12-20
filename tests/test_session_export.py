@@ -60,12 +60,23 @@ def test_export_omits_private_prompt_data_and_builds_handoff(store, sample_repo)
     assert result["schema_version"] == 1
     assert result["messages"][0]["attachment_count"] == 1
     assert result["messages"][1]["tools"] == [{"name": "bash", "status": "unknown"}]
-    formats: tuple[ExportFormat, ...] = ("json", "markdown", "handoff")
+    formats: tuple[ExportFormat, ...] = ("json", "markdown", "handoff", "html", "jsonl")
     for format_ in formats:
         content = render_session_export(store, session, format_, no_changes).content
         for private in (credential, "PRIVATE ", image.data, image_name, str(sample_repo)):
             assert private not in content
         assert "[REDACTED]" in content
+    html_export = render_session_export(store, session, "html", no_changes)
+    assert html_export.filename.endswith(".html")
+    assert "<!doctype html>" in html_export.content
+    assert "Prepared train.py." in html_export.content
+    assert "<script" not in html_export.content
+    jsonl_export = render_session_export(store, session, "jsonl", no_changes)
+    assert jsonl_export.filename.endswith(".jsonl")
+    lines = [json.loads(line) for line in jsonl_export.content.splitlines()]
+    assert lines[0]["type"] == "session"
+    assert lines[0]["session"]["title"] == "Notebook project"
+    assert [line["role"] for line in lines[1:]] == ["user", "assistant"]
     handoff = render_session_export(store, session, "handoff", no_changes).content
     assert "pytest: passed" in handoff
     assert "Compare metrics" in handoff

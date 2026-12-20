@@ -125,6 +125,7 @@ from ..plugins import (
     plugin_mcp_servers,
     remove_plugin,
     set_enabled,
+    update_plugin,
 )
 from ..providers.base import ProviderError
 from ..providers.chatgpt_auth import ChatGPTAuth, ChatGPTSignInPending
@@ -1662,7 +1663,9 @@ def trace(
 @app.command("export")
 def export_session(
     session_id: str,
-    format_: str = typer.Option("markdown", "--format", help="markdown, json, patch, or handoff."),
+    format_: str = typer.Option(
+        "markdown", "--format", help="markdown, json, jsonl, html, patch, or handoff."
+    ),
     output: Path | None = typer.Option(None, "--output", "-o", help="Create a new file."),
 ) -> None:
     """Export a stored session. Without --output, print its content."""
@@ -1670,7 +1673,9 @@ def export_session(
     from ..server.runtime import DaemonRuntime
 
     if format_ not in get_args(ExportFormat):
-        raise typer.BadParameter("Choose markdown, json, patch, or handoff", param_hint="--format")
+        raise typer.BadParameter(
+            "Choose markdown, json, jsonl, html, patch, or handoff", param_hint="--format"
+        )
 
     async def load_export():
         runtime = DaemonRuntime(load_config())
@@ -2139,7 +2144,9 @@ def plugin_info(name: str = typer.Argument(..., help="Plugin name.")) -> None:
 
 @plugin_app.command("install")
 def plugin_install(
-    source: Path = typer.Argument(..., help="Plugin directory or .zip file."),
+    source: str = typer.Argument(
+        ..., help="Plugin directory, .zip file, github:owner/repo[@branch], or URL."
+    ),
     force: bool = typer.Option(False, "--force", help="Replace an installed plugin."),
 ) -> None:
     """Install a declarative plugin bundle."""
@@ -2150,6 +2157,20 @@ def plugin_install(
         typer.echo(f"Plugin install failed: {exc}", err=True)
         raise typer.Exit(2) from exc
     typer.echo(f"Installed {info.name} {info.version} at {info.path}")
+    if info.checksum:
+        typer.echo(f"sha256 {info.checksum}")
+
+
+@plugin_app.command("update")
+def plugin_update(name: str = typer.Argument(..., help="Plugin name.")) -> None:
+    """Reinstall an installed plugin from its recorded source."""
+
+    try:
+        info = update_plugin(name)
+    except PluginError as exc:
+        typer.echo(f"Plugin update failed: {exc}", err=True)
+        raise typer.Exit(2) from exc
+    typer.echo(f"Updated {info.name} {info.version} at {info.path}")
 
 
 @plugin_app.command("remove")

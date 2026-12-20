@@ -18,7 +18,10 @@ export const commands: Command[] = [
   { name: "/checkpoints", description: "Browse workspace recovery checkpoints" },
   { name: "/find", description: "Find text, files, or tool output in this session" },
   { name: "/fork", description: "Fork the current session" },
-  { name: "/export", description: "Preview and save this session as Markdown, JSON, or a patch" },
+  {
+    name: "/export",
+    description: "Preview and save this session as Markdown, JSON, JSONL, HTML, or a patch",
+  },
   { name: "/handoff", description: "Prepare a summary to continue this task elsewhere" },
   { name: "/undo", description: "Restore the previous checkpoint" },
   {
@@ -44,6 +47,7 @@ export const commands: Command[] = [
   { name: "/execute-plan", description: "Read .siwah/plan.md and execute it" },
   { name: "/compact", description: "Compact the session context" },
   { name: "/cost", description: "Show session token and allowance usage" },
+  { name: "/context", description: "Break down the current context window by section" },
   { name: "/skills", description: "List harness skills" },
   { name: "/learned", description: "Show learned skills, lessons, and evolution state" },
   { name: "/memory", description: "Show layered memory" },
@@ -177,6 +181,7 @@ Prompt
   /review        review uncommitted changes, a commit, branch, or PR
   /permissions   cycle ask -> auto-edit -> yolo (AUTO badge in yolo)
   /reasoning     show or hide model reasoning
+  /context       break down the current context window
   /update        check GitHub and install a newer version
   /quit          exit siwah
 

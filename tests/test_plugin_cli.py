@@ -30,6 +30,14 @@ def test_plugin_cli_install_list_info_disable_remove(tmp_path: Path, monkeypatch
     assert "skills=1" in info.output
     assert "mcp_servers=1" in info.output
 
+    (source / "plugin.toml").write_text(
+        'name = "demo"\nversion = "1.2.4"\ndescription = "Demo bundle"\n',
+        encoding="utf-8",
+    )
+    updated = runner.invoke(app, ["plugin", "update", "demo"])
+    assert updated.exit_code == 0, updated.output
+    assert "Updated demo 1.2.4" in updated.output
+
     disabled = runner.invoke(app, ["plugin", "disable", "demo"])
     assert disabled.exit_code == 0, disabled.output
     assert "Disabled plugin demo" in disabled.output

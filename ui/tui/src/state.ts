@@ -11,6 +11,7 @@ import {
   type AuthStatus,
   type ChatMessage,
   type Checkpoint,
+  type ContextBreakdown,
   type EventEnvelope,
   type ExportFormat,
   errorSuggestion,
@@ -156,6 +157,7 @@ export type DialogState =
   | { type: "history" }
   | { type: "mcp" }
   | { type: "agents" }
+  | { type: "context" }
 
 export type ToastTone = "info" | "success" | "warning" | "error"
 
@@ -342,6 +344,9 @@ export class TuiStore {
   readonly teamBoard = callableSignal<TeamBoard | null>(null)
   readonly teamLoading = callableSignal(false)
   readonly teamError = callableSignal<string | null>(null)
+  readonly contextBreakdown = callableSignal<ContextBreakdown | null>(null)
+  readonly contextLoading = callableSignal(false)
+  readonly contextError = callableSignal<string | null>(null)
   private modelLoad: Promise<void> | null = null
   private modelReady: Promise<void> | null = null
   private startupAuth: Promise<void> | null = null
@@ -1019,6 +1024,24 @@ export class TuiStore {
       }
     } catch (error) {
       this.mcpError(errorSuggestion(error))
+    }
+  }
+
+  async reloadContext(): Promise<void> {
+    const api = this.api
+    const session = this.session()
+    if (!api || !session) {
+      this.contextBreakdown(null)
+      return
+    }
+    this.contextLoading(true)
+    this.contextError(null)
+    try {
+      this.contextBreakdown(await api.contextBreakdown(session.id))
+    } catch (error) {
+      this.contextError(errorSuggestion(error))
+    } finally {
+      this.contextLoading(false)
     }
   }
 

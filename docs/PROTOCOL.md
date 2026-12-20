@@ -74,6 +74,7 @@ supervisor and the request carries `X-Siwah-Challenge`, the response includes
 | `POST` | `/v1/sessions/{session_id}/changes/undo` | List selections, preview or apply a checkpoint-backed file or hunk undo |
 | `POST` | `/v1/sessions/{session_id}/messages` | Admit a user message and start a run |
 | `GET` | `/v1/sessions/{session_id}/usage` | Token, allowance, and context summary |
+| `GET` | `/v1/sessions/{session_id}/context` | Estimated context breakdown by section with cache and cost |
 | `POST` | `/v1/sessions/{session_id}/abort` | Cancel the active run |
 | `GET` | `/v1/sessions/{session_id}/events` | SSE stream (`after` / `Last-Event-ID`) |
 | `POST` | `/v1/sessions/{session_id}/fork` | Copy a session, optionally restore a checkpoint |

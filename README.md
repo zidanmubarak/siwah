@@ -40,7 +40,8 @@ telemetry, and no hardcoded model IDs, prices, or limits.
 
 - **Workflow:** streaming agent loop, file/edit/search/shell/web tools, verifier
   with repair loop, checkpoints, undo/rewind/fork, plan mode, compaction,
-  offload, queueing, memory, and recall.
+  offload, queueing, memory, recall, `/context` breakdown, and HTML/JSONL/JSON/
+  Markdown session export.
 - **Research tools:** `web_search` (Tavily, Brave, SearXNG, DuckDuckGo),
   `web_fetch`, `view_image` for vision models, `read_pdf` for text PDFs,
   `browser` for local Chrome automation, `execute_code` for programmatic tool
@@ -66,7 +67,10 @@ telemetry, and no hardcoded model IDs, prices, or limits.
   catastrophic-command denial, opt-in Docker/bubblewrap sandbox, kernel
   manifest, supervisor rollback, and dirty-repository refusal.
 - **Extensibility:** editable prompts, guidance, skills, commands, subagents,
-  profiles, hooks, and MCP; project overrides under `.siwah/`; background jobs.
+  profiles, hooks, and MCP; plugin installs from directories, zips, GitHub
+  repositories, or URLs with recorded source/checksum provenance, `plugin
+  update`, and Claude Code bundle conversion; project overrides under `.siwah/`;
+  background jobs.
 - **Third-party skills:** `siwah skills add owner/repo --skill NAME` installs
   a project skill with a provenance lockfile; `SIWAH_SKILLS_POLICY=locked` is
   an opt-in trust gate for unmanaged project skills.

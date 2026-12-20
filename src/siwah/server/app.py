@@ -64,6 +64,7 @@ from .schema import (
     CommandInfo,
     CommandListResponse,
     CompactResponse,
+    ContextBreakdownResponse,
     CreateSessionRequest,
     EffortRequest,
     EffortResponse,
@@ -407,6 +408,19 @@ def create_app(
         return MessageListResponse(
             messages=[MessageView.model_validate(item) for item in daemon.messages(session_id)]
         )
+
+    @app.get(
+        "/v1/sessions/{session_id}/context",
+        response_model=ContextBreakdownResponse,
+        dependencies=[dependency],
+        tags=["siwah"],
+    )
+    async def context_breakdown(session_id: str) -> ContextBreakdownResponse:
+        daemon = require_runtime()
+        session = daemon.get_session(session_id)
+        if session is None:
+            raise HTTPException(404, detail={"code": "session_not_found", "message": session_id})
+        return ContextBreakdownResponse.model_validate(daemon.context_breakdown(session))
 
     @app.get(
         "/v1/sessions/{session_id}/usage",

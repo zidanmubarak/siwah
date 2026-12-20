@@ -97,10 +97,16 @@ the selected message.
 ### Export or hand off a session
 
 Run `/export` for a Markdown transcript, `/export json` for a versioned
-archive, or `/export patch` for the latest checkpointed turn. Use `/handoff`
-to prepare a continuation note from the conversation, recorded changes, open
-tasks, and latest recorded verification. Review the preview before pressing
-Enter to save in the workspace or C to copy. Saving requires a new file name.
+archive, `/export jsonl` for one JSON object per message, `/export html` for a
+self-contained HTML transcript, or `/export patch` for the latest checkpointed
+turn. Use `/handoff` to prepare a continuation note from the conversation,
+recorded changes, open tasks, and latest recorded verification. Review the
+preview before pressing Enter to save in the workspace or C to copy. Saving
+requires a new file name.
+
+Use `/context` to inspect an estimated breakdown of the current context window:
+base system prompt, instructions, memory, skills, tool schemas, and messages,
+plus provider input tokens, cache read/write, cost, and allowance.
 
 Exports omit attachments, raw tool output, tool arguments, and private
 reasoning. Siwah redacts recognized credentials and skips patch files that
@@ -108,6 +114,8 @@ cannot be exported safely in full. Review the result before sharing it.
 
 ```text
 siwah export SESSION_ID --format json -o transcript.json
+siwah export SESSION_ID --format jsonl -o transcript.jsonl
+siwah export SESSION_ID --format html -o transcript.html
 siwah export SESSION_ID --format handoff
 ```
 
@@ -162,7 +170,7 @@ and can overwrite later edits or untracked files that are in the way.
 | Command | Purpose |
 |---|---|
 | [`run`](#run) | Run one task non-interactively |
-| `export` | Read a stored session as Markdown, JSON, a handoff, or a patch |
+| `export` | Read a stored session as Markdown, JSON, JSONL, HTML, a handoff, or a patch |
 | [`review`](#review) | Review a diff with a read-only agent |
 | [`worktree`](#worktree) | Manage isolated session worktrees |
 | [`workflow`](#workflow) | Run declarative multi-agent workflows |
@@ -876,7 +884,8 @@ require the normal network permission and their content is untrusted data.
 ## `plugin`
 
 ```text
-siwah plugin install PATH_OR_ZIP [--force]
+siwah plugin install PATH_OR_ZIP_OR_URL [--force]
+siwah plugin update NAME
 siwah plugin list
 siwah plugin info NAME
 siwah plugin enable NAME
@@ -886,10 +895,12 @@ siwah plugin remove NAME [--yes]
 
 Plugins are declarative bundles of skills, commands, subagents, hooks, and MCP
 servers. They are copied to `~/.siwah/plugins/<name>/`; no Python code is
-imported. `list` shows enabled/disabled/invalid status, `info` shows component
-counts, and `remove` asks for confirmation unless `--yes` is passed. Loaders read
-plugins at session start, so start a new session after changing one. See
-[Plugins](PLUGINS.md).
+imported. `install` accepts a directory, zip file, `github:owner/repo[@branch]`,
+or HTTP(S) URL, records the source and SHA-256 checksum, and converts Claude
+Code plugin bundles. `update` reinstalls from the recorded source. `list` shows
+enabled/disabled/invalid status, `info` shows component counts, and `remove`
+asks for confirmation unless `--yes` is passed. Loaders read plugins at session
+start, so start a new session after changing one. See [Plugins](PLUGINS.md).
 
 ## `kernel`
 

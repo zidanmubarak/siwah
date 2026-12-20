@@ -569,6 +569,23 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  "/v1/sessions/{session_id}/context": {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** Context Breakdown */
+    get: operations["context_breakdown_v1_sessions__session_id__context_get"]
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   "/v1/sessions/{session_id}/corrections/{message_id}": {
     parameters: {
       query?: never
@@ -1038,6 +1055,57 @@ export interface components {
       summary: string
       /** Through Seq */
       through_seq: number
+    }
+    /** ContextBreakdownResponse */
+    ContextBreakdownResponse: {
+      /**
+       * Allowance
+       * @default 0
+       */
+      allowance: number
+      /**
+       * Cache Read Tokens
+       * @default 0
+       */
+      cache_read_tokens: number
+      /**
+       * Cache Write Tokens
+       * @default 0
+       */
+      cache_write_tokens: number
+      /** Context Percent */
+      context_percent?: number | null
+      /** Context Window */
+      context_window?: number | null
+      /**
+       * Cost
+       * @default 0
+       */
+      cost: number
+      /** Provider Input Tokens */
+      provider_input_tokens?: number | null
+      /** Sections */
+      sections?: components["schemas"]["ContextSection"][]
+      /**
+       * Total
+       * @default 0
+       */
+      total: number
+    }
+    /** ContextSection */
+    ContextSection: {
+      /**
+       * Detail
+       * @default
+       */
+      detail: string
+      /** Name */
+      name: string
+      /**
+       * Tokens
+       * @default 0
+       */
+      tokens: number
     }
     /** CreateSessionRequest */
     CreateSessionRequest: {
@@ -3304,6 +3372,39 @@ export interface operations {
       }
     }
   }
+  context_breakdown_v1_sessions__session_id__context_get: {
+    parameters: {
+      query?: never
+      header?: {
+        Authorization?: string | null
+      }
+      path: {
+        session_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          "application/json": components["schemas"]["ContextBreakdownResponse"]
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"]
+        }
+      }
+    }
+  }
   resolve_correction_v1_sessions__session_id__corrections__message_id__delete: {
     parameters: {
       query?: never
@@ -3380,7 +3481,7 @@ export interface operations {
   export_session_v1_sessions__session_id__export_get: {
     parameters: {
       query?: {
-        format?: "handoff" | "json" | "markdown" | "patch"
+        format?: "handoff" | "html" | "json" | "jsonl" | "markdown" | "patch"
       }
       header?: {
         Authorization?: string | null

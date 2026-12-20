@@ -44,9 +44,10 @@ type EffortResponse = Schemas["EffortResponse"]
 export type McpServerStatus = Schemas["McpServerStatus"]
 export type McpStatus = Schemas["McpStatusResponse"]
 export type TeamBoard = Schemas["TeamBoardResponse"]
+export type ContextBreakdown = Schemas["ContextBreakdownResponse"]
 export type MessageAttachment = Schemas["MessageAttachment"]
 type SessionExport = Schemas["SessionExportResponse"]
-export type ExportFormat = "markdown" | "json" | "patch" | "handoff"
+export type ExportFormat = "markdown" | "json" | "jsonl" | "html" | "patch" | "handoff"
 
 export type RuntimeConfig = {
   baseUrl: string
@@ -268,6 +269,10 @@ export class SiwahApi {
 
   usage(sessionId: string) {
     return this.request<Usage>(`/v1/sessions/${encodeURIComponent(sessionId)}/usage`)
+  }
+
+  contextBreakdown(sessionId: string) {
+    return this.request<ContextBreakdown>(`/v1/sessions/${encodeURIComponent(sessionId)}/context`)
   }
 
   updateSession(sessionId: string, body: UpdateSession) {

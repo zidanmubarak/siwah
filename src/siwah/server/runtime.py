@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import os
 import subprocess
 import threading
@@ -994,6 +995,112 @@ class DaemonRuntime:
             "context_window": context_window,
             "context_tokens": context_tokens,
             "context_percent": context_percent,
+        }
+
+    def context_breakdown(self, session: Session) -> dict[str, Any]:
+        from ..core.context import context_tokens, estimate_tokens
+        from ..harness.lessons import lessons_context
+        from ..harness.memory import agents_context, memory_context
+        from ..harness.prompt import (
+            append_system_text,
+            build_system_prompt,
+            mcp_context,
+            model_overlay_text,
+            profile_context,
+            skill_index_text,
+            sticky_rules_text,
+            tool_guidance_text,
+        )
+        from ..tools.base import ToolRegistry
+        from ..tools.runtime import default_tools
+
+        workspace = Path(session.cwd)
+        mode = session.mode or "build"
+        full_prompt = build_system_prompt(workspace, session.model, mode=mode)
+        instructions_text = "\n".join(
+            (
+                agents_context(workspace),
+                append_system_text(workspace),
+                sticky_rules_text(workspace),
+            )
+        )
+        memory_text = "\n".join(
+            (
+                memory_context(workspace),
+                profile_context(),
+                lessons_context(workspace),
+                model_overlay_text(session.model),
+                mcp_context(),
+            )
+        )
+        skills_text = "\n".join((skill_index_text(workspace), tool_guidance_text()))
+        system_tokens = max(
+            0,
+            estimate_tokens(full_prompt)
+            - estimate_tokens(instructions_text)
+            - estimate_tokens(memory_text)
+            - estimate_tokens(skills_text),
+        )
+        specs = ToolRegistry(default_tools()).specs()
+        tools_tokens = sum(
+            estimate_tokens(
+                json.dumps(
+                    spec.model_dump(mode="json"),
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                )
+            )
+            for spec in specs
+        )
+        messages = self.store.get_messages(session.id)
+        messages_tokens = context_tokens(messages, system_prompt="", tools=[])
+        summary = session.metadata.get("context_summary")
+        if isinstance(summary, str) and summary.strip():
+            messages_tokens += estimate_tokens(summary)
+        sections = [
+            {
+                "name": "system",
+                "tokens": system_tokens,
+                "detail": "base template, language lock, plan mode",
+            },
+            {
+                "name": "instructions",
+                "tokens": estimate_tokens(instructions_text),
+                "detail": "AGENTS.md, append prompt, sticky rules",
+            },
+            {
+                "name": "memory",
+                "tokens": estimate_tokens(memory_text),
+                "detail": "memory, profile, lessons, model overlay, MCP",
+            },
+            {
+                "name": "skills",
+                "tokens": estimate_tokens(skills_text),
+                "detail": "skill index and tool guidance",
+            },
+            {
+                "name": "tools",
+                "tokens": tools_tokens,
+                "detail": f"{len(specs)} built-in tool schemas",
+            },
+            {
+                "name": "messages",
+                "tokens": messages_tokens,
+                "detail": f"{len(messages)} messages"
+                + (" plus context summary" if isinstance(summary, str) and summary.strip() else ""),
+            },
+        ]
+        usage = self.usage(session)
+        return {
+            "sections": sections,
+            "total": sum(int(item["tokens"]) for item in sections),
+            "context_window": usage.get("context_window"),
+            "context_percent": usage.get("context_percent"),
+            "provider_input_tokens": usage.get("context_tokens"),
+            "cache_read_tokens": usage.get("cache_read_tokens", 0),
+            "cache_write_tokens": usage.get("cache_write_tokens", 0),
+            "cost": usage.get("cost", 0.0),
+            "allowance": usage.get("allowance", 0.0),
         }
 
     def _context_window(self, model: str | None) -> int | None:

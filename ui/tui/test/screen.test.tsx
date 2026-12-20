@@ -942,6 +942,41 @@ test("connect wizard lists configured providers", async () => {
   }
 })
 
+test("context dialog shows a section breakdown", async () => {
+  const store = readyStore()
+  store.messages([])
+  store.contextBreakdown({
+    sections: [
+      { name: "system", tokens: 1200, detail: "base template" },
+      { name: "tools", tokens: 800, detail: "20 built-in tool schemas" },
+      { name: "messages", tokens: 400, detail: "3 messages" },
+    ],
+    total: 2400,
+    context_window: 128000,
+    context_percent: 1.88,
+    provider_input_tokens: 2300,
+    cache_read_tokens: 100,
+    cache_write_tokens: 50,
+    cost: 0.01,
+    allowance: 0.02,
+  })
+  store.openDialog({ type: "context" })
+  const setup = await testRender(() => <App store={store} initialize={false} />, {
+    width: 100,
+    height: 30,
+  })
+  try {
+    await setup.renderOnce()
+    const frame = setup.captureCharFrame()
+    expect(frame).toContain("context breakdown")
+    expect(frame).toContain("system")
+    expect(frame).toContain("20 built-in tool schemas")
+    expect(frame).toContain("Provider input")
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
 test("agents dialog shows team tasks, members, and messages", async () => {
   const store = readyStore()
   store.messages([])

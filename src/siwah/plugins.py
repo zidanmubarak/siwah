@@ -18,15 +18,20 @@ Example::
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import shutil
 import tempfile
 import tomllib
+import urllib.error
+import urllib.request
 import zipfile
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from .paths import siwah_home
 
@@ -51,6 +56,8 @@ class PluginInfo:
     enabled: bool = True
     valid: bool = True
     error: str | None = None
+    source: str | None = None
+    checksum: str | None = None
 
 
 def plugins_dir() -> Path:
@@ -87,12 +94,15 @@ def _manifest_info(path: Path) -> PluginInfo:
     name = _validate_name(str(payload.get("name", fallback)))
     version = str(payload.get("version", "0.0.0")).strip() or "0.0.0"
     description = str(payload.get("description", "")).strip()
+    source, checksum = _read_provenance(path)
     return PluginInfo(
         name=name,
         version=version,
         description=description,
         path=path,
         enabled=not (path / ".disabled").exists(),
+        source=source,
+        checksum=checksum,
     )
 
 
@@ -166,6 +176,52 @@ def plugin_mcp_servers() -> dict[str, Any]:
     return servers
 
 
+def _read_provenance(path: Path) -> tuple[str | None, str | None]:
+    provenance = path / ".source.json"
+    try:
+        payload = json.loads(provenance.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None, None
+    if not isinstance(payload, dict):
+        return None, None
+    source = payload.get("source")
+    checksum = payload.get("checksum")
+    return (
+        source if isinstance(source, str) and source else None,
+        checksum if isinstance(checksum, str) and checksum else None,
+    )
+
+
+def plugin_checksum(path: Path) -> str:
+    root = path.resolve()
+    digest = hashlib.sha256()
+    for item in sorted(root.rglob("*"), key=lambda value: value.relative_to(root).as_posix()):
+        relative = item.relative_to(root)
+        if item.is_symlink() or _ignored(relative):
+            continue
+        if relative.as_posix() in {".source.json", ".disabled"}:
+            continue
+        if item.is_file():
+            digest.update(relative.as_posix().encode("utf-8"))
+            digest.update(b"\0")
+            digest.update(item.read_bytes())
+            digest.update(b"\0")
+    return digest.hexdigest()
+
+
+def _write_provenance(path: Path, source: str) -> str:
+    checksum = plugin_checksum(path)
+    payload = {
+        "source": source,
+        "checksum": checksum,
+        "installed_at": datetime.now(UTC).isoformat(timespec="seconds"),
+    }
+    (path / ".source.json").write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+    return checksum
+
+
 def _ignored(relative: Path) -> bool:
     return any(part in _IGNORED_NAMES for part in relative.parts) or relative.suffix in (
         _IGNORED_SUFFIXES
@@ -222,22 +278,148 @@ def _extract_zip(source: Path) -> tuple[Path, Path]:
         raise
 
 
+def _is_remote(source: str) -> bool:
+    return source.startswith(("http://", "https://", "github:"))
+
+
+def _github_archive_url(source: str) -> str | None:
+    if source.startswith("github:"):
+        spec = source[len("github:") :].strip()
+        repo, _, branch = spec.partition("@")
+        if repo.count("/") != 1 or not all(part.strip() for part in repo.split("/")):
+            raise PluginError("GitHub source must look like github:owner/repo[@branch]")
+        return f"https://github.com/{repo}/archive/refs/heads/{branch or 'main'}.zip"
+    parsed = urlparse(source)
+    if parsed.netloc.lower() not in {"github.com", "www.github.com"}:
+        return None
+    parts = [part for part in parsed.path.split("/") if part]
+    if len(parts) < 2:
+        return None
+    owner, repo = parts[0], parts[1].removesuffix(".git")
+    branch = "main"
+    if len(parts) >= 4 and parts[2] == "tree":
+        branch = "/".join(parts[3:])
+    return f"https://github.com/{owner}/{repo}/archive/refs/heads/{branch}.zip"
+
+
+def _download(url: str, destination: Path) -> None:
+    request = urllib.request.Request(url, headers={"User-Agent": "siwah-plugin"})
+    try:
+        with (
+            urllib.request.urlopen(request, timeout=30) as response,
+            destination.open("wb") as output,
+        ):
+            total = 0
+            while True:
+                chunk = response.read(64 * 1024)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > MAX_PLUGIN_BYTES:
+                    raise PluginError(f"plugin download exceeds {MAX_PLUGIN_BYTES} bytes")
+                output.write(chunk)
+    except (urllib.error.URLError, OSError, TimeoutError) as exc:
+        raise PluginError(f"cannot download plugin: {exc}") from exc
+
+
+def _fetch_remote(source: str) -> tuple[Path, Path]:
+    directory = Path(tempfile.mkdtemp(prefix="siwah-plugin-download-"))
+    destination = directory / "plugin.zip"
+    url = _github_archive_url(source) or source
+    try:
+        _download(url, destination)
+    except Exception:
+        shutil.rmtree(directory, ignore_errors=True)
+        raise
+    return destination, directory
+
+
+def _toml_string(value: str) -> str:
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _convert_claude_bundle(source: Path) -> Path:
+    manifest = source / ".claude-plugin" / "plugin.json"
+    try:
+        payload = json.loads(manifest.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise PluginError(f"cannot read Claude Code plugin manifest: {exc}") from exc
+    if not isinstance(payload, dict):
+        raise PluginError("Claude Code plugin manifest must be a JSON object")
+    name = _validate_name(str(payload.get("name") or source.name))
+    version = str(payload.get("version") or "0.0.0").strip() or "0.0.0"
+    description = str(payload.get("description") or "").strip()
+    staging = Path(tempfile.mkdtemp(prefix="siwah-plugin-convert-"))
+    try:
+        for source_name, target_name in (
+            ("skills", "skills"),
+            ("commands", "commands"),
+            ("agents", "subagents"),
+            ("hooks", "hooks"),
+        ):
+            directory = source / source_name
+            if directory.is_dir():
+                shutil.copytree(
+                    directory,
+                    staging / target_name,
+                    ignore=shutil.ignore_patterns(*_IGNORED_NAMES, "*.pyc", "*.pyo"),
+                )
+        mcp_path = source / ".mcp.json"
+        if mcp_path.is_file():
+            try:
+                mcp_payload = json.loads(mcp_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                raise PluginError(f"cannot read Claude Code .mcp.json: {exc}") from exc
+            servers = mcp_payload.get("mcpServers") if isinstance(mcp_payload, dict) else None
+            if isinstance(servers, dict):
+                (staging / "mcp.json").write_text(
+                    json.dumps({"servers": servers}, ensure_ascii=False, indent=2) + "\n",
+                    encoding="utf-8",
+                )
+        (staging / PLUGIN_MANIFEST).write_text(
+            f"name = {_toml_string(name)}\n"
+            f"version = {_toml_string(version)}\n"
+            f"description = {_toml_string(description)}\n",
+            encoding="utf-8",
+        )
+        return staging
+    except Exception:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+
+
 def install_plugin(
     source: Path | str,
     *,
     force: bool = False,
 ) -> PluginInfo:
-    raw = Path(source).expanduser().resolve()
-    if not raw.exists():
-        raise PluginError(f"plugin source not found: {raw}")
+    source_text = str(source).strip()
+    if not source_text:
+        raise PluginError("plugin source must not be empty")
+    downloaded: Path | None = None
     extracted: Path | None = None
+    converted: Path | None = None
     try:
+        if _is_remote(source_text):
+            raw, downloaded = _fetch_remote(source_text)
+            recorded_source = source_text
+        else:
+            raw = Path(source_text).expanduser().resolve()
+            recorded_source = str(raw)
+            if not raw.exists():
+                raise PluginError(f"plugin source not found: {raw}")
         if raw.is_file() and raw.suffix.lower() == ".zip":
             root, extracted = _extract_zip(raw)
         else:
             root = raw
         if not root.is_dir():
-            raise PluginError("plugin source must be a directory or a .zip file")
+            raise PluginError("plugin source must be a directory, .zip file, GitHub repo, or URL")
+        if (
+            not (root / PLUGIN_MANIFEST).is_file()
+            and (root / ".claude-plugin" / "plugin.json").is_file()
+        ):
+            converted = _convert_claude_bundle(root)
+            root = converted
         info = load_plugin(root)
         target_name = _validate_name(info.name)
         target = plugins_dir() / target_name
@@ -251,10 +433,29 @@ def install_plugin(
             target,
             ignore=shutil.ignore_patterns(*_IGNORED_NAMES, "*.pyc", "*.pyo"),
         )
+        _write_provenance(target, recorded_source)
         return load_plugin(target)
     finally:
-        if extracted is not None:
-            shutil.rmtree(extracted, ignore_errors=True)
+        for path in (converted, extracted, downloaded):
+            if path is not None:
+                shutil.rmtree(path, ignore_errors=True)
+
+
+def update_plugin(name: str) -> PluginInfo:
+    clean = _validate_name(name)
+    path = plugins_dir() / clean
+    if not (path / PLUGIN_MANIFEST).is_file():
+        raise PluginError(f"plugin not installed: {clean}")
+    source, _ = _read_provenance(path)
+    if not source:
+        raise PluginError(
+            f"plugin {clean} has no recorded source; reinstall it with --force to enable updates"
+        )
+    was_enabled = not (path / ".disabled").exists()
+    info = install_plugin(source, force=True)
+    if not was_enabled:
+        info = set_enabled(clean, False)
+    return info
 
 
 def set_enabled(name: str, enabled: bool) -> PluginInfo:
@@ -290,6 +491,7 @@ __all__ = [
     "list_plugins",
     "load_plugin",
     "plugin_command_roots",
+    "plugin_checksum",
     "plugin_hook_roots",
     "plugin_mcp_servers",
     "plugin_skill_roots",
@@ -297,4 +499,5 @@ __all__ = [
     "plugins_dir",
     "remove_plugin",
     "set_enabled",
+    "update_plugin",
 ]

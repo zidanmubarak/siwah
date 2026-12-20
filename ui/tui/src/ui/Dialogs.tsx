@@ -575,6 +575,8 @@ export function DialogHost(
         return <McpDialog onClose={close} />
       case "agents":
         return <AgentsDialog onClose={close} />
+      case "context":
+        return <ContextDialog onClose={close} />
       case "skill":
         return <SkillContentDialog name={current.name} onClose={close} />
       case "memory":
@@ -1896,6 +1898,71 @@ function McpDialog(props: { onClose: () => void }) {
       onSelect={(name) => void store.restartMcp(name)}
       onClose={props.onClose}
     />
+  )
+}
+
+function ContextDialog(props: { onClose: () => void }) {
+  const store = useStore()
+  const theme = useTheme()
+  const data = () => store.contextBreakdown()
+  return (
+    <>
+      <Modal title="context breakdown" width={88} height={25} onDismiss={props.onClose}>
+        <box flexDirection="column">
+          <Show
+            when={!store.contextLoading()}
+            fallback={<text fg={theme.dim}>Calculating context…</text>}
+          >
+            <Show
+              when={data()}
+              fallback={
+                <text fg={theme.error}>
+                  {store.contextError() ?? "Open a session to inspect context."}
+                </text>
+              }
+            >
+              {(current) => (
+                <box flexDirection="column">
+                  <For each={current().sections ?? []}>
+                    {(section) => (
+                      <box flexDirection="column">
+                        <box flexDirection="row" justifyContent="space-between">
+                          <text fg={theme.text}>{section.name ?? ""}</text>
+                          <text fg={theme.accent}>
+                            {`${formatTokens(section.tokens ?? 0)} tok`}
+                          </text>
+                        </box>
+                        <Show when={section.detail}>
+                          <text fg={theme.dim} wrapMode="word">
+                            {section.detail}
+                          </text>
+                        </Show>
+                      </box>
+                    )}
+                  </For>
+                  <text fg={theme.muted}>
+                    {`Total ${formatTokens(current().total ?? 0)} tok${
+                      current().context_window
+                        ? ` · ${current().context_percent ?? 0}% of ${formatTokens(current().context_window ?? 0)}`
+                        : ""
+                    }`}
+                  </text>
+                  <Show when={current().provider_input_tokens !== null}>
+                    <text fg={theme.muted}>
+                      {`Provider input ${formatTokens(current().provider_input_tokens ?? 0)} tok · cache read ${formatTokens(current().cache_read_tokens ?? 0)} · write ${formatTokens(current().cache_write_tokens ?? 0)}`}
+                    </text>
+                  </Show>
+                  <text fg={theme.muted}>
+                    {`Cost ${current().cost ?? 0} · allowance ${current().allowance ?? 0}`}
+                  </text>
+                </box>
+              )}
+            </Show>
+          </Show>
+        </box>
+      </Modal>
+      <EscapeHint onClose={props.onClose} />
+    </>
   )
 }
 

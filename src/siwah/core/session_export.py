@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import json
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -11,7 +12,7 @@ from typing import Any, Literal
 from ..kernel.secrets import redact_secrets
 from .storage import Session, Store
 
-ExportFormat = Literal["markdown", "json", "patch", "handoff"]
+ExportFormat = Literal["markdown", "json", "jsonl", "html", "patch", "handoff"]
 ChangeReader = Callable[..., dict[str, Any]]
 MAX_EXPORT_BYTES = 8 * 1024 * 1024
 
@@ -62,6 +63,12 @@ def render_session_export(
         elif format_ == "handoff":
             content = _handoff(store, session, title, rows, messages)
             extension = "handoff.md"
+        elif format_ == "jsonl":
+            content = _jsonl(session, title, messages)
+            extension = "jsonl"
+        elif format_ == "html":
+            content = _html(title, messages)
+            extension = "html"
         else:
             content = _markdown(title, messages)
             extension = "md"
@@ -103,6 +110,68 @@ def _markdown(title: str, messages: list[dict[str, Any]]) -> str:
             tools = ", ".join(f"{tool['name']} ({tool['status']})" for tool in message["tools"])
             parts += ["", f"Tools: {tools}"]
     return "\n".join(parts).rstrip() + "\n"
+
+
+def _jsonl(session: Session, title: str, messages: list[dict[str, Any]]) -> str:
+    lines = [
+        json.dumps(
+            {
+                "type": "session",
+                "schema_version": 1,
+                "session": {
+                    "id": session.id,
+                    "title": title,
+                    "model": redact_secrets(session.model or "") or None,
+                    "mode": session.mode,
+                    "created_at": session.created_at,
+                    "updated_at": session.updated_at,
+                },
+            },
+            ensure_ascii=False,
+        )
+    ]
+    for message in messages:
+        lines.append(json.dumps({"type": "message", **message}, ensure_ascii=False))
+    return "\n".join(lines) + "\n"
+
+
+def _html(title: str, messages: list[dict[str, Any]]) -> str:
+    parts = [
+        "<!doctype html>",
+        '<html lang="en">',
+        "<head>",
+        '<meta charset="utf-8">',
+        '<meta name="viewport" content="width=device-width, initial-scale=1">',
+        f"<title>{html.escape(title)}</title>",
+        "<style>",
+        "body{font-family:system-ui,-apple-system,Segoe UI,sans-serif;line-height:1.55;"
+        "max-width:860px;margin:2rem auto;padding:0 1rem;color:#1f2328;background:#fff}",
+        "h1{font-size:1.5rem}section{border-top:1px solid #d0d7de;padding:1rem 0}",
+        ".role{font-weight:600;text-transform:uppercase;font-size:.78rem;letter-spacing:.04em;"
+        "color:#57606a}.meta{font-size:.82rem;color:#57606a}.content{white-space:pre-wrap;"
+        "overflow-wrap:anywhere}",
+        "</style>",
+        "</head>",
+        "<body>",
+        f"<h1>{html.escape(title)}</h1>",
+        '<p class="meta">Attachments, raw tool data, and reasoning are omitted.</p>',
+    ]
+    for message in messages:
+        marker = " (unapplied correction)" if message["unapplied"] else ""
+        role = html.escape(message["role"].capitalize() + marker)
+        parts.append("<section>")
+        parts.append(f'<div class="role">{role}</div>')
+        if message.get("created_at"):
+            parts.append(f'<div class="meta">{html.escape(str(message["created_at"]))}</div>')
+        parts.append(f'<div class="content">{html.escape(message["content"])}</div>')
+        if message["attachment_count"]:
+            parts.append(f'<p class="meta">Attachments omitted: {message["attachment_count"]}</p>')
+        if message["tools"]:
+            tools = ", ".join(f"{tool['name']} ({tool['status']})" for tool in message["tools"])
+            parts.append(f'<p class="meta">Tools: {html.escape(tools)}</p>')
+        parts.append("</section>")
+    parts += ["</body>", "</html>"]
+    return "\n".join(parts) + "\n"
 
 
 def _handoff(

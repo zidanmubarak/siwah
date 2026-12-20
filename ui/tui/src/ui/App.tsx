@@ -358,6 +358,14 @@ function Shell(props: { layout: TuiLayout }) {
         store.openDialog({ type: "agents" })
         void store.reloadTeam()
         return
+      case "/context":
+        if (!store.session()) {
+          store.notify("Open a session to inspect context", "warning")
+          return false
+        }
+        store.openDialog({ type: "context" })
+        void store.reloadContext()
+        return
       case "/memory":
         store.openDialog({ type: "memory" })
         return
@@ -429,10 +437,12 @@ function Shell(props: { layout: TuiLayout }) {
         if (
           format !== "markdown" &&
           format !== "json" &&
+          format !== "jsonl" &&
+          format !== "html" &&
           format !== "patch" &&
           format !== "handoff"
         ) {
-          store.notify("Use /export [markdown|json|patch]", "warning")
+          store.notify("Use /export [markdown|json|jsonl|html|patch|handoff]", "warning")
           return false
         }
         store.openDialog({ type: "export", format })

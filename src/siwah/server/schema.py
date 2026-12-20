@@ -114,6 +114,24 @@ class MessageListResponse(BaseModel):
     messages: list[MessageView]
 
 
+class ContextSection(BaseModel):
+    name: str
+    tokens: int = 0
+    detail: str = ""
+
+
+class ContextBreakdownResponse(BaseModel):
+    sections: list[ContextSection] = Field(default_factory=list)
+    total: int = 0
+    context_window: int | None = None
+    context_percent: float | None = None
+    provider_input_tokens: int | None = None
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
+    cost: float = 0.0
+    allowance: float = 0.0
+
+
 class UsageResponse(BaseModel):
     input_tokens: int = 0
     output_tokens: int = 0
