@@ -58,3 +58,9 @@ class ProviderAdapter(ABC):
 
     async def aclose(self) -> None:
         return None
+
+    def cached_model(self, model: str) -> ModelInfo | None:
+        return None
+
+    def clear_catalog(self) -> None:
+        return None

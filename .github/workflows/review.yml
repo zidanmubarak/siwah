@@ -1,0 +1,53 @@
+name: review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  review:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Sync Python dependencies
+        run: uv sync --extra dev
+
+      - name: Configure siwah
+        env:
+          SIWAH_CONFIG_TOML: ${{ secrets.SIWAH_CONFIG_TOML }}
+        run: |
+          if [ -z "$SIWAH_CONFIG_TOML" ]; then
+            echo "SIWAH_CONFIG_TOML secret is not configured; skipping review."
+            exit 0
+          fi
+          mkdir -p "$HOME/.siwah/harness"
+          printf '%s\n' "$SIWAH_CONFIG_TOML" > "$HOME/.siwah/harness/config.toml"
+
+      - name: Review pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          if [ -z "${{ secrets.SIWAH_CONFIG_TOML }}" ]; then
+            exit 0
+          fi
+          set +e
+          uv run siwah review --base "origin/${{ github.base_ref }}" --format markdown --fail-on P1 > review.md
+          status=$?
+          gh pr comment "${{ github.event.pull_request.number }}" --body-file review.md
+          exit $status

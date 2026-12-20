@@ -260,6 +260,11 @@ def test_first_run_creates_default_provider_catalog(
     assert set(config.providers) == {
         "opencode-go",
         "openai",
+        "openai-responses",
+        "anthropic",
+        "gemini",
+        "ollama",
+        "lmstudio",
         "openrouter",
         "deepseek",
         "commandcode",

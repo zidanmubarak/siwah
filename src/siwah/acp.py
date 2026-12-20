@@ -1,8 +1,9 @@
 """Agent Client Protocol (ACP) stdio bridge.
 
-Implements the v1 baseline subset used by editors: initialize, session/new,
-session/prompt, session/cancel, and session/update notifications. Requests that
-need interactive approval fail closed until client permission RPC is supported.
+Implements the v1 editor surface: initialize, session/new, session/load,
+session/prompt, session/cancel, image and embedded-context prompt blocks, and
+bidirectional session/request_permission RPC. Tool execution stays local to
+the agent; permission requests are sent to the editor when connected.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from .auth import AuthStore
 from .config import Config
 from .core.loop import AgentLoop, RunResult
 from .core.storage import Session, Store
+from .core.types import MessageAttachment
 from .providers.registry import ProviderRegistry, RoleRouter
 from .tools.base import ToolRegistry
 from .tools.runtime import default_tools
@@ -49,6 +51,10 @@ class AcpServer:
         self._sessions: dict[str, Session] = {}
         self._tasks: dict[str, asyncio.Task[Any]] = {}
         self._replies: set[asyncio.Task[Any]] = set()
+        self._pending: dict[int, asyncio.Future[dict[str, Any]]] = {}
+        self._next_request_id = 1
+        self._client_connected = False
+        self._client_capabilities: dict[str, Any] = {}
         self._initialized = False
 
     async def handle(self, message: dict[str, Any]) -> dict[str, Any] | None:
@@ -58,16 +64,18 @@ class AcpServer:
         params: dict[str, Any] = raw_params if isinstance(raw_params, dict) else {}
         if method == "initialize":
             self._initialized = True
+            capabilities = params.get("clientCapabilities")
+            self._client_capabilities = capabilities if isinstance(capabilities, dict) else {}
             return self._result(
                 request_id,
                 {
                     "protocolVersion": 1,
                     "agentCapabilities": {
-                        "loadSession": False,
+                        "loadSession": True,
                         "promptCapabilities": {
-                            "image": False,
+                            "image": True,
                             "audio": False,
-                            "embeddedContext": False,
+                            "embeddedContext": True,
                         },
                         "mcpCapabilities": {"http": False, "sse": False},
                     },
@@ -92,10 +100,10 @@ class AcpServer:
             session = self._sessions.get(session_id) or self.store.get_session(session_id)
             if session is None:
                 return self._error(request_id, -32002, "unknown session")
-            text = _prompt_text(params.get("prompt"))
-            if not text:
-                return self._error(request_id, -32602, "prompt must contain text")
-            return await self._prompt(session, text, request_id)
+            text, attachments = _prompt_parts(params.get("prompt"))
+            if not text and not attachments:
+                return self._error(request_id, -32602, "prompt must contain text or an image")
+            return await self._prompt(session, text, request_id, attachments=attachments)
         if method == "session/cancel":
             session_id = str(params.get("sessionId", ""))
             task = self._tasks.get(session_id)
@@ -103,7 +111,15 @@ class AcpServer:
                 task.cancel()
             return None
         if method == "session/load":
-            return self._error(request_id, -32601, "session/load is not supported")
+            if not self._initialized:
+                return self._error(request_id, -32000, "initialize required")
+            session_id = str(params.get("sessionId", ""))
+            session = self._sessions.get(session_id) or self.store.get_session(session_id)
+            if session is None:
+                return self._error(request_id, -32002, "unknown session")
+            self._sessions[session.id] = session
+            self._replay(session)
+            return self._result(request_id, {})
         if method in {"shutdown", "exit"}:
             return self._result(request_id, {})
         return self._error(request_id, -32601, f"unknown method: {method}")
@@ -111,30 +127,41 @@ class AcpServer:
     async def serve(self, *, stdin: Any = None, stdout: Any = None) -> None:
         input_stream = stdin or sys.stdin
         output_stream = stdout or sys.stdout
-        while True:
-            line = await asyncio.to_thread(input_stream.readline)
-            if not line:
-                break
-            try:
-                message = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if not isinstance(message, dict):
-                continue
-            if message.get("method") == "session/prompt":
-                # Keep reading stdin while the turn runs so session/cancel can
-                # reach the task that is actually executing it.
-                task = asyncio.create_task(self._reply_to(message, output_stream))
-                self._replies.add(task)
-                task.add_done_callback(self._replies.discard)
-                continue
-            response = await self.handle(message)
-            if response is not None:
-                output_stream.write(json.dumps(response, ensure_ascii=False) + "\n")
-                output_stream.flush()
-        # EOF must not discard responses for prompts already admitted.
-        if self._replies:
-            await asyncio.gather(*self._replies)
+        self._client_connected = True
+        try:
+            while True:
+                line = await asyncio.to_thread(input_stream.readline)
+                if not line:
+                    break
+                try:
+                    message = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(message, dict):
+                    continue
+                if "method" not in message and "id" in message:
+                    self._resolve_client_response(message)
+                    continue
+                if message.get("method") == "session/prompt":
+                    # Keep reading stdin while the turn runs so session/cancel
+                    # and client RPC responses can reach the active task.
+                    task = asyncio.create_task(self._reply_to(message, output_stream))
+                    self._replies.add(task)
+                    task.add_done_callback(self._replies.discard)
+                    continue
+                response = await self.handle(message)
+                if response is not None:
+                    output_stream.write(json.dumps(response, ensure_ascii=False) + "\n")
+                    output_stream.flush()
+            # EOF must not discard responses for prompts already admitted.
+            if self._replies:
+                await asyncio.gather(*self._replies)
+        finally:
+            self._client_connected = False
+            for future in self._pending.values():
+                if not future.done():
+                    future.set_exception(AcpError(-32000, "ACP client disconnected"))
+            self._pending.clear()
 
     async def _reply_to(self, message: dict[str, Any], output_stream: Any) -> None:
         response: dict[str, Any] | None = None
@@ -149,7 +176,14 @@ class AcpServer:
             output_stream.write(json.dumps(response, ensure_ascii=False) + "\n")
             output_stream.flush()
 
-    async def _prompt(self, session: Session, text: str, request_id: Any) -> dict[str, Any] | None:
+    async def _prompt(
+        self,
+        session: Session,
+        text: str,
+        request_id: Any,
+        *,
+        attachments: list[MessageAttachment] | None = None,
+    ) -> dict[str, Any] | None:
         existing = self._tasks.get(session.id)
         if existing is not None and not existing.done():
             return self._error(request_id, -32000, "A prompt is already active for this session")
@@ -165,7 +199,7 @@ class AcpServer:
                     }
                 )
 
-        task = asyncio.create_task(self._run(session, text, emit))
+        task = asyncio.create_task(self._run(session, text, emit, attachments=attachments))
         self._tasks[session.id] = task
         try:
             result = await task
@@ -178,7 +212,14 @@ class AcpServer:
             return self._error(request_id, -32603, f"prompt failed: {result.error}")
         return self._result(request_id, {"stopReason": "end_turn"})
 
-    async def _run(self, session: Session, text: str, emit: EventSink) -> RunResult:
+    async def _run(
+        self,
+        session: Session,
+        text: str,
+        emit: EventSink,
+        *,
+        attachments: list[MessageAttachment] | None = None,
+    ) -> RunResult:
         if self._runner is not None:
             return await self._runner(session, text, emit)
         registry = ProviderRegistry(self.config, AuthStore())
@@ -190,13 +231,21 @@ class AcpServer:
             tools=ToolRegistry(default_tools()),
         )
 
-        async def approve(_request, _request_id):
+        async def approve(request, request_id):
             from .permissions.policy import Approval
 
-            return Approval(
-                decision="deny",
-                reason="ACP client permission requests are not supported; use the TUI to approve",
-            )
+            if not self._client_connected:
+                return Approval(
+                    decision="deny",
+                    reason="ACP client permission requests are not supported; use the TUI to approve",
+                )
+            try:
+                return await self._approve(request, request_id, session.id)
+            except (AcpError, TimeoutError):
+                return Approval(
+                    decision="deny",
+                    reason="ACP client did not answer the permission request",
+                )
 
         try:
             return await loop.run(
@@ -206,10 +255,95 @@ class AcpServer:
                 permission_resolver=approve,
                 model_override=session.model,
                 extend_budget=True,
+                attachments=attachments,
             )
         finally:
             await loop.close_jobs()
             await registry.aclose()
+
+    async def _approve(self, request: Any, request_id: str, session_id: str):
+        from .permissions.policy import Approval
+
+        kinds = {"read": "read", "write": "edit", "bash": "execute", "network": "fetch"}
+        tool_call: dict[str, Any] = {
+            "toolCallId": request_id,
+            "title": request.preview,
+            "kind": kinds.get(request.kind, "other"),
+            "status": "pending",
+        }
+        if request.path:
+            tool_call["locations"] = [{"path": request.path}]
+        options = [
+            {"optionId": "allow_once", "name": "Allow once", "kind": "allow_once"},
+            {"optionId": "allow_always", "name": "Always allow", "kind": "allow_always"},
+            {"optionId": "reject_once", "name": "Reject", "kind": "reject_once"},
+        ]
+        result = await self._client_request(
+            "session/request_permission",
+            {"sessionId": session_id, "toolCall": tool_call, "options": options},
+        )
+        outcome = result.get("outcome") if isinstance(result, dict) else None
+        if not isinstance(outcome, dict) or outcome.get("outcome") != "selected":
+            return Approval(decision="deny", reason="Permission request cancelled")
+        option_id = str(outcome.get("optionId") or "")
+        if option_id == "allow_once":
+            return Approval(decision="once")
+        if option_id == "allow_always":
+            return Approval(decision="always")
+        return Approval(decision="deny", reason="Permission denied in editor")
+
+    async def _client_request(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        if not self._client_connected:
+            raise AcpError(-32000, "ACP client is not connected")
+        request_id = self._next_request_id
+        self._next_request_id += 1
+        loop = asyncio.get_running_loop()
+        future: asyncio.Future[dict[str, Any]] = loop.create_future()
+        self._pending[request_id] = future
+        self._write({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params})
+        try:
+            response = await asyncio.wait_for(future, timeout=300.0)
+        finally:
+            self._pending.pop(request_id, None)
+        if isinstance(response, dict) and response.get("error"):
+            error = response["error"]
+            message = error.get("message") if isinstance(error, dict) else str(error)
+            raise AcpError(-32000, str(message))
+        result = response.get("result") if isinstance(response, dict) else {}
+        return result if isinstance(result, dict) else {}
+
+    def _resolve_client_response(self, message: dict[str, Any]) -> None:
+        request_id = message.get("id")
+        if not isinstance(request_id, int):
+            return
+        future = self._pending.get(request_id)
+        if future is None or future.done():
+            return
+        future.set_result(message)
+
+    def _replay(self, session: Session) -> None:
+        for message in self.store.get_messages(session.id):
+            if not message.content:
+                continue
+            if message.role == "user":
+                update = {
+                    "sessionUpdate": "user_message_chunk",
+                    "content": {"type": "text", "text": message.content},
+                }
+            elif message.role == "assistant":
+                update = {
+                    "sessionUpdate": "agent_message_chunk",
+                    "content": {"type": "text", "text": message.content},
+                }
+            else:
+                continue
+            self._write(
+                {
+                    "jsonrpc": "2.0",
+                    "method": "session/update",
+                    "params": {"sessionId": session.id, "update": update},
+                }
+            )
 
     def _result(self, request_id: Any, result: dict[str, Any]) -> dict[str, Any]:
         return {"jsonrpc": "2.0", "id": request_id, "result": result}
@@ -223,14 +357,39 @@ class AcpServer:
         sys.stdout.flush()
 
 
-def _prompt_text(prompt: Any) -> str:
+def _prompt_parts(prompt: Any) -> tuple[str, list[MessageAttachment]]:
     if not isinstance(prompt, list):
-        return ""
+        return "", []
     parts: list[str] = []
+    attachments: list[MessageAttachment] = []
     for block in prompt:
-        if isinstance(block, dict) and block.get("type") == "text":
+        if not isinstance(block, dict):
+            continue
+        kind = block.get("type")
+        if kind == "text":
             parts.append(str(block.get("text", "")))
-    return "\n".join(part for part in parts if part)
+        elif kind == "resource_link":
+            name = str(block.get("name") or block.get("title") or "resource")
+            uri = str(block.get("uri") or "")
+            parts.append(f"[{name}]({uri})" if uri else name)
+        elif kind == "resource":
+            resource = block.get("resource")
+            if isinstance(resource, dict):
+                text = resource.get("text")
+                if isinstance(text, str):
+                    parts.append(text)
+                elif resource.get("uri"):
+                    parts.append(str(resource["uri"]))
+        elif kind == "image":
+            data = block.get("data")
+            mime = block.get("mimeType")
+            if isinstance(data, str) and isinstance(mime, str) and data:
+                attachments.append(MessageAttachment(mime=mime, data=data))
+    return "\n".join(part for part in parts if part), attachments
+
+
+def _prompt_text(prompt: Any) -> str:
+    return _prompt_parts(prompt)[0]
 
 
 def _acp_update(event: str, data: dict[str, Any]) -> dict[str, Any] | None:

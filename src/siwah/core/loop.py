@@ -128,6 +128,30 @@ class RunResult(BaseModel):
     error: str | None = None
 
 
+async def _post_edit_diagnostics(context: ToolContext, call: ToolCall, result: ToolResult) -> str:
+    if call.name not in {"edit_file", "write_file"} or not result.ok:
+        return ""
+    raw = call.arguments.get("path")
+    if not isinstance(raw, str) or not raw:
+        return ""
+    try:
+        path = context.policy.resolve(raw, write=False)
+    except Exception:
+        return ""
+    if not path.is_file():
+        return ""
+    try:
+        from ..repo.lsp import auto_diagnostics, format_diagnostics
+
+        values = await auto_diagnostics(path, context.workspace, timeout=3.0)
+    except Exception:
+        return ""
+    if not values:
+        return ""
+    formatted = format_diagnostics(context.workspace, path, values)
+    return f"[LSP diagnostics for {path.name}]\n{formatted}" if formatted else ""
+
+
 def _has_compaction_usage(usage: Usage) -> bool:
     return bool(
         usage.input_tokens
@@ -425,6 +449,7 @@ class AgentLoop:
             edit_format=profile.edit_format if profile else "search_replace",
             emit=emit,
             permission_resolver=permission_resolver,
+            web_config=self.config.web,
         )
         restored_todos = self._load_todos(session)
         context.todos = restored_todos
@@ -1353,7 +1378,7 @@ class AgentLoop:
                 message_id=assistant_message_id,
                 name=call.name,
                 arguments=call.arguments,
-                result=result.model_dump(mode="json"),
+                result=result.model_dump(mode="json", exclude={"attachments"}),
                 status="skipped",
             )
             self.store.append_message(
@@ -1365,7 +1390,7 @@ class AgentLoop:
                     "type": "tool",
                     "tool_call_id": call.id,
                     "name": call.name,
-                    "result": result.model_dump(mode="json"),
+                    "result": result.model_dump(mode="json", exclude={"attachments"}),
                 },
             )
             await emit(
@@ -1899,7 +1924,7 @@ class AgentLoop:
             message_id=assistant_message_id,
             name=call.name,
             arguments=call.arguments,
-            result=result.model_dump(mode="json"),
+            result=result.model_dump(mode="json", exclude={"attachments"}),
             status=status,
             duration_ms=duration_ms,
         )
@@ -1910,16 +1935,27 @@ class AgentLoop:
                 "tool_call_id": call.id,
                 "name": call.name,
                 "arguments": call.arguments,
-                "result": result.model_dump(mode="json"),
+                "result": result.model_dump(mode="json", exclude={"attachments"}),
                 "duration_ms": duration_ms,
             },
         )
         content = result.output
         if not result.ok and result.error and result.error not in content:
             content = f"{content}\n\n[error] {result.error}".strip()
+        diagnostics = await _post_edit_diagnostics(context, call, result)
+        if diagnostics:
+            content = f"{content}\n\n{diagnostics}".strip()
         tool_message = Message(role="tool", content=redact_secrets(content), tool_call_id=call.id)
         self.store.append_message(session.id, tool_message)
         messages.append(tool_message)
+        if result.attachments:
+            attachment_message = Message(
+                role="user",
+                content=f"[{call.name}] attached media for {call.id}",
+                attachments=result.attachments,
+            )
+            self.store.append_message(session.id, attachment_message)
+            messages.append(attachment_message)
         data = result.data or {}
         full_output = data.get("full_output") if isinstance(data, dict) else None
         output_for_client = full_output if isinstance(full_output, str) else result.output

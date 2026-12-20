@@ -20,8 +20,10 @@ from ..core.types import (
     StreamOutcome,
     ToolSpec,
 )
+from .anthropic import AnthropicAdapter
 from .base import EventSink, ProviderAdapter, ProviderError, bounded_retry_delay
 from .chatgpt_auth import ChatGPTAuth
+from .gemini import GeminiAdapter
 from .openai_chat import OpenAIChatAdapter
 from .openai_responses import OpenAIResponsesAdapter, supports_chatgpt_login
 from .profiles import load_profile
@@ -62,21 +64,47 @@ class ProviderRegistry:
             )
             self._adapters[provider] = adapter
             return adapter
-        if provider_config.api != "openai_chat":
-            raise ConfigError(
-                f"Provider '{provider}' uses '{provider_config.api}', which is not implemented "
-                "yet. Use an openai_chat provider."
-            )
         record_path = None
         if self.record_dir is not None:
             record_path = self.record_dir / f"{provider}__{len(self._adapters)}.json"
-        adapter = OpenAIChatAdapter(
-            provider,
-            provider_config,
-            self.auth,
-            transport=self.transport,
-            record_path=record_path,
-        )
+        api = provider_config.api
+        if api == "anthropic_messages":
+            adapter = AnthropicAdapter(
+                provider,
+                provider_config,
+                self.auth,
+                transport=self.transport,
+                record_path=record_path,
+            )
+        elif api == "gemini":
+            adapter = GeminiAdapter(
+                provider,
+                provider_config,
+                self.auth,
+                transport=self.transport,
+                record_path=record_path,
+            )
+        elif api == "openai_responses":
+            adapter = OpenAIResponsesAdapter(
+                provider,
+                provider_config,
+                auth=self.auth,
+                chatgpt=False,
+                transport=self.transport,
+            )
+        elif api == "openai_chat":
+            adapter = OpenAIChatAdapter(
+                provider,
+                provider_config,
+                self.auth,
+                transport=self.transport,
+                record_path=record_path,
+            )
+        else:
+            raise ConfigError(
+                f"Provider '{provider}' uses '{api}', which is not implemented. "
+                "Use openai_chat, openai_responses, anthropic_messages, or gemini."
+            )
         self._adapters[provider] = adapter
         return adapter
 
@@ -91,7 +119,7 @@ class ProviderRegistry:
             models = await adapter.list_models()
             if version == self._catalog_versions.get(provider, 0):
                 self._catalog[provider] = (time.monotonic() + MODEL_CATALOG_TTL_S, models)
-            elif isinstance(adapter, (OpenAIChatAdapter, OpenAIResponsesAdapter)):
+            else:
                 adapter.clear_catalog()
             return models
 
@@ -99,12 +127,12 @@ class ProviderRegistry:
         self._catalog.pop(provider, None)
         self._catalog_versions[provider] = self._catalog_versions.get(provider, 0) + 1
         adapter = self._adapters.get(provider)
-        if isinstance(adapter, (OpenAIChatAdapter, OpenAIResponsesAdapter)):
+        if adapter is not None:
             adapter.clear_catalog()
 
     def cached_model(self, provider: str, model: str) -> ModelInfo | None:
         adapter = self._adapters.get(provider)
-        if isinstance(adapter, (OpenAIChatAdapter, OpenAIResponsesAdapter)):
+        if adapter is not None:
             return adapter.cached_model(model)
         return None
 

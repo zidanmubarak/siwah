@@ -163,6 +163,9 @@ and can overwrite later edits or untracked files that are in the way.
 |---|---|
 | [`run`](#run) | Run one task non-interactively |
 | `export` | Read a stored session as Markdown, JSON, a handoff, or a patch |
+| [`review`](#review) | Review a diff with a read-only agent |
+| [`worktree`](#worktree) | Manage isolated session worktrees |
+| [`workflow`](#workflow) | Run declarative multi-agent workflows |
 | [`cron`](#cron) | Schedule local agent jobs |
 | [`serve`](#serve) | Start the daemon and local HTTP + SSE API |
 | [`acp`](#acp) | Serve the Agent Client Protocol over stdio |
@@ -204,6 +207,8 @@ emits newline-delimited JSON events instead of human-readable output.
 | `--max-steps` | config | Hard model-step limit; `0` disables the cap for this run. |
 | `--max-allowance` | config | Cap provider-reported allowance or USD cost for this run; overrides `agent.interactive_max_spend`. |
 | `--ultra` | off | Run 2–5 best-of-N attempts in git worktrees. Requires a clean repository. |
+| `--worktree` | off | Run the session in a fresh persistent git worktree. |
+| `--worktree-name` | auto | Branch name suffix for `--worktree`. |
 | `--show-reasoning` | off | Print reasoning deltas in plain mode. |
 | `--ui` | `plain` | `plain` or `json`. |
 
@@ -216,6 +221,7 @@ siwah run "Summarize the project" --json
 siwah run "..." --ui plain
 siwah run "..." --model opencode-go/<model-id>
 siwah run "..." --ultra 3
+siwah run "..." --worktree --worktree-name fix-auth
 ```
 
 `--ultra` creates parallel worktrees, applies the first passing attempt to the
@@ -225,6 +231,78 @@ labeled heading after the race, so concurrent transcripts do not interleave;
 permission prompts are serialized with an attempt label. In JSON mode every
 event carries `attempt` and `attempt_session_id`. A shared budget from
 `--max-allowance` or `agent.interactive_max_spend` caps all attempts together.
+
+`--worktree` creates a persistent worktree under
+`~/.siwah/harness/worktrees/` on a `siwah/<name>` branch and runs the session
+there. The worktree is kept after the run so you can inspect, commit, merge, or
+remove it with `siwah worktree`. It cannot be combined with `--ultra`.
+
+## `review`
+
+```text
+siwah review [--base REV | --staged | --commit REV | --pr N] [OPTIONS]
+```
+
+Review a diff with a read-only agent. The command collects the diff, excludes
+write/edit/bash tools, asks the model for structured findings, and prints
+Markdown by default. `--format json` and `--format sarif` emit machine-readable
+reports for CI. Use `--fail-on P1` to exit 1 when a finding at or above that
+severity exists.
+
+| Option | Meaning |
+|---|---|
+| `--base REV` | Review changes since `REV` (includes working-tree changes). |
+| `--staged` | Review staged changes only. |
+| `--commit REV` | Review one commit. |
+| `--pr N` | Review a GitHub PR using the `gh` CLI. |
+| `--format` | `markdown`, `json`, or `sarif`. `--json` is a shortcut. |
+| `--fail-on` | `none`, `P0`, `P1`, `P2`, or `P3`. |
+| `--max-allowance` | Cap spending for the review. |
+
+The repository includes `.github/workflows/review.yml`: configure the
+`SIWAH_CONFIG_TOML` secret and a provider key secret to post review comments on
+pull requests.
+
+## `worktree`
+
+```text
+siwah worktree create [--cwd PATH] [--name NAME]
+siwah worktree list [--cwd PATH]
+siwah worktree merge NAME [--cwd PATH]
+siwah worktree remove NAME [--cwd PATH] [--force]
+```
+
+Session worktrees live under `~/.siwah/harness/worktrees/` and use
+`siwah/<name>` branches. `merge` requires the worktree to be clean and merges
+its branch into the repository's current branch; resolve conflicts manually.
+
+## `workflow`
+
+```text
+siwah workflow validate FILE
+siwah workflow run FILE [--cwd PATH] [--model MODEL] [--permission MODE]
+                         [--max-allowance N] [--json] [--dry-run]
+```
+
+Workflows are JSON or TOML files with a list of steps. Each step has an `id`,
+`prompt`, and optional `role`, `model`, `read_only`, `worktree`, `needs`,
+`max_steps`, and `max_allowance`. Steps run in dependency layers; independent
+steps run in parallel up to `max_parallel` (default 4). Dependency output is
+included in downstream prompts. Read-only steps receive only read tools;
+`worktree` steps run in a fresh session worktree.
+
+```json
+{
+  "name": "review-and-fix",
+  "steps": [
+    {"id": "explore", "prompt": "Map the failing area", "read_only": true},
+    {"id": "fix", "prompt": "Implement the smallest fix", "needs": ["explore"], "worktree": true}
+  ]
+}
+```
+
+`workflow run` defaults to `--permission auto-edit`; pass `--permission yolo`
+for fully unattended steps that need shell commands.
 
 ## `cron`
 

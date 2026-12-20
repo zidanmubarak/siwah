@@ -1600,6 +1600,7 @@ class DaemonRuntime:
             result.append(
                 {
                     "provider": name,
+                    "api": provider.api,
                     "scheme": provider.auth.scheme,
                     "env": env_name,
                     "env_set": bool(env_name and os.environ.get(env_name)),

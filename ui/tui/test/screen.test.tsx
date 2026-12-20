@@ -40,6 +40,7 @@ function readyStore(): TuiStore {
     providers: [
       {
         provider: "mock",
+        api: "openai_chat",
         scheme: "bearer",
         env: "MOCK_API_KEY",
         env_set: false,
@@ -119,6 +120,7 @@ test("welcome labels a no-auth provider as no key required", async () => {
     providers: [
       {
         provider: "local",
+        api: "openai_chat",
         scheme: "none",
         env: "LOCAL_API_KEY",
         env_set: false,
@@ -916,6 +918,7 @@ test("connect wizard lists configured providers", async () => {
     providers: [
       {
         provider: "opencode-go",
+        api: "openai_chat",
         scheme: "bearer",
         env: "OPENCODE_API_KEY",
         env_set: false,
@@ -945,6 +948,7 @@ test("OpenRouter browser sign-in masks the one-time code and completes through t
     providers: [
       {
         provider: "openrouter",
+        api: "openai_chat",
         scheme: "bearer",
         browser_login: true,
         browser_method: "openrouter",
@@ -989,6 +993,7 @@ test("ChatGPT browser sign-in waits for callback confirmation without asking for
     providers: [
       {
         provider: "chatgpt",
+        api: "openai_responses",
         scheme: "bearer",
         browser_login: true,
         browser_method: "chatgpt",

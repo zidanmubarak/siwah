@@ -7,6 +7,12 @@ Changelog, and the project uses semantic versioning.
 
 ### Added
 
+- Add native `anthropic_messages` and `gemini` provider adapters with streaming, tool calls, vision input, usage/cache accounting, reasoning replay, and model catalogs. Generalize `openai_responses` to API-key providers and add `openai-responses`, `ollama`, and `lmstudio` presets. `/connect` now shows the provider API family.
+- Add `web_search` (Tavily, Brave, SearXNG, DuckDuckGo), `view_image`, and `read_pdf` tools. Tool results can carry image attachments that the loop injects into the next model turn.
+- Add `siwah review` with working-tree, staged, commit, base, and GitHub PR diffs; Markdown, JSON, and SARIF output; read-only tool enforcement; and `--fail-on`. Add a pull-request review workflow.
+- Add persistent session worktrees (`siwah run --worktree`, `siwah worktree`) and declarative parallel multi-agent workflows (`siwah workflow`).
+- ACP now advertises `loadSession`, supports image and embedded-context prompt blocks, replays history on `session/load`, and sends bidirectional `session/request_permission` requests to the editor.
+- Expand managed LSP discovery to 25+ language/file types and run best-effort post-edit diagnostics inside the tool feedback loop.
 - Add `siwah run --max-allowance` and enforce `agent.interactive_max_spend` in headless runs. `--ultra` now shares one budget across all attempts.
 - Stream redacted `tool.progress` events from foreground shell commands, and return example envelopes for every event type from `/v1/events/schema`.
 - Feed daemon run observations into the canary monitor for active Level 0/1 promotions and roll the harness repository back when configured thresholds are exceeded.

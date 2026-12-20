@@ -1,4 +1,4 @@
-"""OpenAI Responses API adapter for the official ChatGPT plan flow."""
+"""OpenAI Responses API adapter for ChatGPT plan and API-key providers."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from typing import Any
 
 import httpx
 
-from ..auth import AuthError
+from ..auth import AuthError, AuthStore
 from ..config import EFFORT_VALUES, ProviderConfig
 from ..core.types import ChatRequest, ModelInfo, ProviderEvent, StreamOutcome
 from ..version import __version__
@@ -44,13 +44,21 @@ class OpenAIResponsesAdapter(ProviderAdapter):
         self,
         provider_name: str,
         config: ProviderConfig,
-        access_token: Callable[[], Awaitable[str]],
+        access_token: Callable[[], Awaitable[str]] | None = None,
         *,
+        auth: AuthStore | None = None,
+        chatgpt: bool = True,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
+        if chatgpt and access_token is None:
+            raise ValueError("ChatGPT Responses adapter requires an access token provider")
+        if not chatgpt and auth is None:
+            raise ValueError("Generic Responses adapter requires an AuthStore")
         self.provider_name = provider_name
         self.config = config
         self._access_token = access_token
+        self._auth = auth
+        self._chatgpt = chatgpt
         self._models: dict[str, ModelInfo] = {}
         self._client = httpx.AsyncClient(
             timeout=httpx.Timeout(config.timeout_s, connect=config.connect_timeout_s),
@@ -60,15 +68,38 @@ class OpenAIResponsesAdapter(ProviderAdapter):
     async def aclose(self) -> None:
         await self._client.aclose()
 
+    def _base_url(self) -> str:
+        if self._chatgpt:
+            return BASE_URL
+        return self.config.base_url.rstrip("/")
+
+    def _models_url(self) -> str:
+        if self._chatgpt:
+            return MODELS_URL
+        return self.config.models_url or f"{self._base_url()}/models"
+
+    def _label(self) -> str:
+        return "ChatGPT" if self._chatgpt else self.provider_name
+
     async def _headers(self) -> tuple[str, dict[str, str]]:
-        try:
-            token = await self._access_token()
-        except AuthError as exc:
-            raise ProviderError(str(exc), code="provider_auth") from None
-        return token, {
-            "Authorization": f"Bearer {token}",
-            "User-Agent": f"siwah/{__version__}",
+        if self._access_token is not None:
+            try:
+                token = await self._access_token()
+            except AuthError as exc:
+                raise ProviderError(str(exc), code="provider_auth") from None
+        else:
+            assert self._auth is not None
+            try:
+                token = self._auth.require_key(self.provider_name, self.config.auth)
+            except AuthError as exc:
+                raise ProviderError(str(exc), code="provider_auth") from None
+        headers = {
+            key: value.format(version=__version__, session_id="responses")
+            for key, value in self.config.headers.items()
         }
+        headers.setdefault("User-Agent", f"siwah/{__version__}")
+        headers["Authorization"] = f"Bearer {token}"
+        return token, headers
 
     def cached_model(self, model: str) -> ModelInfo | None:
         return self._models.get(model)
@@ -78,8 +109,9 @@ class OpenAIResponsesAdapter(ProviderAdapter):
 
     async def list_models(self) -> list[ModelInfo]:
         token, headers = await self._headers()
+        label = self._label()
         try:
-            response = await self._client.get(MODELS_URL, headers=headers)
+            response = await self._client.get(self._models_url(), headers=headers)
             response.raise_for_status()
             payload = response.json()
         except httpx.HTTPStatusError as exc:
@@ -88,36 +120,46 @@ class OpenAIResponsesAdapter(ProviderAdapter):
             ) from None
         except (httpx.HTTPError, ValueError):
             raise ProviderError(
-                "ChatGPT model catalog unavailable", code="models_unavailable"
+                f"{label} model catalog unavailable", code="models_unavailable"
             ) from None
-        entries = payload.get("models") if isinstance(payload, dict) else None
-        if not isinstance(entries, list):
-            raise ProviderError("ChatGPT model catalog is missing", code="models_bad_response")
-        models = [
-            _model_info(
-                {
-                    **item,
-                    "id": item["slug"],
-                    "name": item.get("display_name"),
-                    "limit": {
-                        "context": item.get("context_window"),
-                        "output": item.get("max_output_tokens"),
-                    },
-                    "capabilities": {
-                        "reasoning": {
-                            "effort": [
-                                value.get("effort") if isinstance(value, dict) else value
-                                for value in item.get("supported_reasoning_levels") or []
-                            ],
+        if self._chatgpt:
+            entries = payload.get("models") if isinstance(payload, dict) else None
+            if not isinstance(entries, list):
+                raise ProviderError(f"{label} model catalog is missing", code="models_bad_response")
+            models = [
+                _model_info(
+                    {
+                        **item,
+                        "id": item["slug"],
+                        "name": item.get("display_name"),
+                        "limit": {
+                            "context": item.get("context_window"),
+                            "output": item.get("max_output_tokens"),
                         },
-                    },
-                }
-            )
-            for item in entries
-            if isinstance(item, dict)
-            and item.get("visibility") == "list"
-            and isinstance(item.get("slug"), str)
-        ]
+                        "capabilities": {
+                            "reasoning": {
+                                "effort": [
+                                    value.get("effort") if isinstance(value, dict) else value
+                                    for value in item.get("supported_reasoning_levels") or []
+                                ],
+                            },
+                        },
+                    }
+                )
+                for item in entries
+                if isinstance(item, dict)
+                and item.get("visibility") == "list"
+                and isinstance(item.get("slug"), str)
+            ]
+        else:
+            entries = payload.get("data") if isinstance(payload, dict) else None
+            if not isinstance(entries, list):
+                raise ProviderError(f"{label} model catalog is missing", code="models_bad_response")
+            models = [
+                _model_info(item).model_copy(update={"native_api": self.api})
+                for item in entries
+                if isinstance(item, dict) and isinstance(item.get("id"), str)
+            ]
         self._models = {model.id: model for model in models}
         return models
 
@@ -125,6 +167,7 @@ class OpenAIResponsesAdapter(ProviderAdapter):
         self, request: ChatRequest, *, session_id: str, emit: EventSink
     ) -> StreamOutcome:
         token, headers = await self._headers()
+        label = self._label()
         model = self.cached_model(request.model)
         if model and request.effort not in model.efforts:
             request = request.model_copy(update={"effort": None})
@@ -136,9 +179,9 @@ class OpenAIResponsesAdapter(ProviderAdapter):
         try:
             async with self._client.stream(
                 "POST",
-                f"{BASE_URL}/responses",
+                f"{self._base_url()}/responses",
                 headers={**headers, "Accept": "text/event-stream"},
-                json=_payload(request),
+                json=_payload(request, chatgpt=self._chatgpt),
             ) as response:
                 if response.status_code >= 400:
                     body = (await response.aread()).decode("utf-8", errors="replace")
@@ -146,7 +189,11 @@ class OpenAIResponsesAdapter(ProviderAdapter):
                         payload = json.loads(body)
                     except ValueError:
                         payload = None
-                    error = _plan_error(payload.get("error")) if isinstance(payload, dict) else None
+                    error = (
+                        _plan_error(payload.get("error"))
+                        if isinstance(payload, dict) and self._chatgpt
+                        else None
+                    )
                     if error:
                         raise error
                     raise _http_error(
@@ -183,35 +230,46 @@ class OpenAIResponsesAdapter(ProviderAdapter):
                             )
                         )
                     elif kind == "response.output_item.done":
-                        _add_call(partials, event.get("item"), event.get("output_index"))
+                        _add_call(
+                            partials,
+                            event.get("item"),
+                            event.get("output_index"),
+                            chatgpt=self._chatgpt,
+                        )
                         _add_reasoning(provider_items, event.get("item"))
                     elif kind == "response.completed":
                         completed = event.get("response")
                         break
                     elif kind == "response.incomplete":
                         raise ProviderError(
-                            "ChatGPT response was incomplete", code="provider_incomplete"
+                            f"{label} response was incomplete", code="provider_incomplete"
                         )
                     elif kind in {"response.failed", "error"}:
                         response_item = event.get("response")
                         detail = (
                             response_item.get("error") if isinstance(response_item, dict) else None
                         ) or event
-                        raise _plan_error(detail) or _stream_error(detail, secrets=(token,))
+                        if self._chatgpt:
+                            error = _plan_error(detail)
+                            if error:
+                                raise error
+                        raise _stream_error(detail, secrets=(token,))
         except httpx.TimeoutException:
             raise ProviderError(
-                "ChatGPT stream timed out", code="provider_timeout", retryable=True
+                f"{label} stream timed out", code="provider_timeout", retryable=True
             ) from None
         except (httpx.HTTPError, ValueError):
             raise ProviderError(
-                "ChatGPT stream was interrupted", code="provider_bad_stream", retryable=True
+                f"{label} stream was interrupted", code="provider_bad_stream", retryable=True
             ) from None
         if not isinstance(completed, dict):
             raise ProviderError(
-                "ChatGPT stream ended before completing", code="provider_bad_stream", retryable=True
+                f"{label} stream ended before completing",
+                code="provider_bad_stream",
+                retryable=True,
             )
         for index, item in enumerate(completed.get("output") or []):
-            _add_call(partials, item, index)
+            _add_call(partials, item, index, chatgpt=self._chatgpt)
             _add_reasoning(provider_items, item)
         usage = normalize_usage(completed.get("usage"), self.config.cost_field)
         calls = _assemble_tool_calls(partials)
@@ -266,7 +324,13 @@ def _add_reasoning(items: list[dict[str, Any]], item: Any) -> None:
         items.append(item)
 
 
-def _add_call(partials: dict[int, dict[str, str]], item: Any, index: Any) -> None:
+def _add_call(
+    partials: dict[int, dict[str, str]],
+    item: Any,
+    index: Any,
+    *,
+    chatgpt: bool = True,
+) -> None:
     if (
         not isinstance(index, int)
         or not isinstance(item, dict)
@@ -275,8 +339,9 @@ def _add_call(partials: dict[int, dict[str, str]], item: Any, index: Any) -> Non
         return
     namespace, name = item.get("namespace"), item.get("name")
     call_id, arguments = item.get("call_id"), item.get("arguments")
+    allowed_namespaces = (None, NAMESPACE) if chatgpt else (None,)
     if (
-        namespace not in (None, NAMESPACE)
+        namespace not in allowed_namespaces
         or not isinstance(name, str)
         or not isinstance(call_id, str)
         or not isinstance(arguments, str)
@@ -285,7 +350,7 @@ def _add_call(partials: dict[int, dict[str, str]], item: Any, index: Any) -> Non
     partials[index] = {"id": call_id, "name": name, "arguments": arguments}
 
 
-def _payload(request: ChatRequest) -> dict[str, Any]:
+def _payload(request: ChatRequest, *, chatgpt: bool = True) -> dict[str, Any]:
     input_items: list[dict[str, Any]] = []
     for message in request.messages:
         if message.role == "assistant" and message.provider_items:
@@ -316,18 +381,18 @@ def _payload(request: ChatRequest) -> dict[str, Any]:
                     if image.mime.startswith("image/")
                 )
             input_items.append({"role": role, "content": content})
-        input_items.extend(
-            {
+        for call in message.tool_calls:
+            item: dict[str, Any] = {
                 "type": "function_call",
                 "call_id": call.id,
                 "name": call.name,
-                "namespace": NAMESPACE,
                 "arguments": call.raw_arguments
                 if call.raw_arguments is not None
                 else json.dumps(call.arguments),
             }
-            for call in message.tool_calls
-        )
+            if chatgpt:
+                item["namespace"] = NAMESPACE
+            input_items.append(item)
     payload: dict[str, Any] = {
         "model": request.model,
         "input": input_items,
@@ -335,17 +400,23 @@ def _payload(request: ChatRequest) -> dict[str, Any]:
         "stream": True,
     }
     if request.tools:
-        payload["tools"] = [
-            {
-                "type": "namespace",
-                "name": NAMESPACE,
-                "description": "Tools available in the local Siwah workspace.",
-                "tools": [
-                    {"type": "function", "strict": False, **tool.to_openai()["function"]}
-                    for tool in request.tools
-                ],
-            }
-        ]
+        if chatgpt:
+            payload["tools"] = [
+                {
+                    "type": "namespace",
+                    "name": NAMESPACE,
+                    "description": "Tools available in the local Siwah workspace.",
+                    "tools": [
+                        {"type": "function", "strict": False, **tool.to_openai()["function"]}
+                        for tool in request.tools
+                    ],
+                }
+            ]
+        else:
+            payload["tools"] = [
+                {"type": "function", "strict": False, **tool.to_openai()["function"]}
+                for tool in request.tools
+            ]
     if request.effort in EFFORT_VALUES:
         payload["reasoning"] = {"effort": request.effort}
     return payload

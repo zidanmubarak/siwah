@@ -11,6 +11,9 @@ const actions: Record<string, string> = {
   glob: "Find",
   list_dir: "List",
   repo_map: "Explore",
+  web_search: "Search web",
+  view_image: "View image",
+  read_pdf: "Read PDF",
 }
 
 export function terminalAction(name: string, edited = false, shell = false): string {

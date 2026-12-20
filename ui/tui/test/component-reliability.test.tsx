@@ -35,7 +35,14 @@ function readyStore(): TuiStore {
   store.models({ providers: [], roles: { main: "mock/model-a" } })
   store.auth({
     providers: [
-      { provider: "mock", scheme: "bearer", env: "MOCK_KEY", env_set: false, file_set: false },
+      {
+        provider: "mock",
+        api: "openai_chat",
+        scheme: "bearer",
+        env: "MOCK_KEY",
+        env_set: false,
+        file_set: false,
+      },
     ],
   })
   store.evolution({ tag: "evo-0", status: "idle", events: [] })

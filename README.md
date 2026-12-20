@@ -41,13 +41,22 @@ telemetry, and no hardcoded model IDs, prices, or limits.
 - **Workflow:** streaming agent loop, file/edit/search/shell/web tools, verifier
   with repair loop, checkpoints, undo/rewind/fork, plan mode, compaction,
   offload, queueing, memory, and recall.
+- **Research tools:** `web_search` (Tavily, Brave, SearXNG, DuckDuckGo),
+  `web_fetch`, `view_image` for vision models, `read_pdf` for text PDFs, and
+  optional post-edit LSP diagnostics.
+- **Review and isolation:** `siwah review` with Markdown/JSON/SARIF output,
+  read-only review tools, GitHub PR workflow, persistent session worktrees
+  (`siwah run --worktree`, `siwah worktree`), and declarative parallel
+  multi-agent workflows (`siwah workflow`).
 - **Terminal:** OpenTUI + Solid document layout, flowing Markdown transcript,
   compact tool cards, semantic diffs, inline permission, adaptive composer,
   two-line status footer, Mermaid art, session tree, image paste, custom themes,
   `NO_COLOR`, and persisted history. `--ui plain` is the no-Bun fallback.
-- **Providers:** OpenAI Chat Completions-compatible endpoints, live model
-  discovery, `/connect`, capability probes, role routing, fallback, effort, and
-  per-step allowance accounting.
+- **Providers:** OpenAI Chat Completions-compatible endpoints, native Anthropic
+  Messages, native Gemini, OpenAI Responses (ChatGPT plan or API key), and
+  local Ollama/LM Studio presets; live model discovery, `/connect`, capability
+  probes, role routing, fallback, effort, prompt caching, and per-step
+  allowance accounting.
 - **Safety:** `ask`/`auto-edit`/`yolo`, path guard, secret deny list,
   catastrophic-command denial, opt-in Docker/bubblewrap sandbox, kernel
   manifest, supervisor rollback, and dirty-repository refusal.
@@ -87,7 +96,8 @@ left rule and expandable output, and permission requests appear inline.
 - [Bun](https://bun.sh/) 1.3.14+ for the TUI from source (a compiled binary does
   not need Bun)
 - Git for checkouts, checkpoints, and updates
-- An OpenAI Chat Completions-compatible provider
+- A provider supported by one of the built-in adapter families (or an
+  OpenAI Chat Completions-compatible endpoint)
 
 ## Install
 
@@ -376,14 +386,20 @@ wall time. See [Evolution](docs/EVOLUTION.md).
 - The path guard is an **application-level guard**. A deliberately malicious
   `bash` command can still write outside the workspace unless the opt-in sandbox
   is configured. The local sandbox fallback is not isolation.
-- The built-in provider adapter families are OpenAI Chat Completions-compatible
-  providers and the ChatGPT-plan Responses adapter. Other Responses API
-  providers are not implemented yet.
+- The built-in provider adapter families are `openai_chat`,
+  `openai_responses` (ChatGPT plan or API key), `anthropic_messages`, and
+  `gemini`, with local Ollama/LM Studio presets. Native Bedrock, Vertex,
+  GitHub Copilot, and Azure OpenAI adapters are not implemented yet.
 - Canary sampling covers level 0/1 promotions from daemon sessions; headless
   `siwah run` sessions and Level 2 cycles do not feed it. Level 2 recovery from
   a delayed daemon boot failure is not fully journaled.
-- ACP is minimal: text prompts only, no client permission dialogs, no
-  `loadSession`, and no filesystem/terminal methods.
+- ACP supports text, image, resource, and resource-link prompts, `loadSession`
+  replay, and client permission dialogs. Filesystem and terminal operations are
+  not yet delegated to the editor client; audio prompts are unsupported.
+- Browser automation (`browser` tool), agent teams with a shared task board and
+  inter-agent messaging, a dedicated agent-view dashboard, and cross-session
+  messaging are not implemented yet. `siwah workflow` provides declarative
+  parallel multi-agent steps with worktree isolation in the meantime.
 - macOS Terminal and iTerm2 were not verified for 1.5.1. Windows Terminal, tmux,
   SSH, and Windows/WSL environments were verified. See
   [Terminal support](docs/TERMINAL-SUPPORT.md).
@@ -407,11 +423,13 @@ siwah (launcher)
 - `src/siwah/kernel/` — protected guard, manifest, audit, snapshot, budget,
   gate, canary, supervisor, and evolution orchestration.
 - `src/siwah/core/` — agent loop, SQLite sessions, checkpoints, context,
-  verifier, plan mode, subagents, and trajectories.
-- `src/siwah/providers/` — configuration-driven adapter, streaming, tool calls,
-  usage and allowance accounting, profiles, and repair.
-- `src/siwah/tools/` — filesystem, edit, search, shell, todo, web, memory,
-  skill, recall, repo-map, tool-output, task, jobs, MCP, and syntax tools.
+  verifier, plan mode, subagents, workflows, worktrees, and trajectories.
+- `src/siwah/providers/` — OpenAI Chat/Responses, Anthropic Messages, and Gemini
+  adapters, streaming, tool calls, usage and allowance accounting, profiles,
+  and repair.
+- `src/siwah/tools/` — filesystem, edit, search, shell, todo, web search/fetch,
+  image/PDF, memory, skill, recall, repo-map, tool-output, task, jobs, MCP, and
+  syntax tools.
 - `src/siwah/server/` — local HTTP + SSE protocol and OpenAPI.
 - `src/siwah/adapt/` — evolution candidates, probing, promotion, canary,
   Level 2 worktrees, and best-of-N.

@@ -48,36 +48,123 @@ def _candidate(name: str) -> str | None:
     return None
 
 
+# extension set -> (language id, candidate command variants)
+_SERVER_SPECS: tuple[
+    tuple[frozenset[str], str, tuple[tuple[tuple[str, ...], tuple[str, ...]], ...]], ...
+] = (
+    (
+        frozenset({".py", ".pyi"}),
+        "python",
+        ((("pyright-langserver", "pyright-python-langserver"), ("--stdio",)),),
+    ),
+    (
+        frozenset({".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"}),
+        "typescript",
+        ((("typescript-language-server",), ("--stdio",)),),
+    ),
+    (frozenset({".go"}), "go", ((("gopls",), ()),)),
+    (frozenset({".rs"}), "rust", ((("rust-analyzer",), ()),)),
+    (frozenset({".c", ".h"}), "c", ((("clangd",), ()),)),
+    (frozenset({".cc", ".cpp", ".cxx", ".hpp", ".hh"}), "cpp", ((("clangd",), ()),)),
+    (frozenset({".java"}), "java", ((("jdtls",), ()),)),
+    (frozenset({".kt", ".kts"}), "kotlin", ((("kotlin-language-server",), ()),)),
+    (frozenset({".rb"}), "ruby", ((("solargraph",), ("stdio",)),)),
+    (frozenset({".php"}), "php", ((("intelephense",), ("--stdio",)),)),
+    (frozenset({".cs"}), "csharp", ((("csharp-ls",), ()),)),
+    (frozenset({".lua"}), "lua", ((("lua-language-server",), ()),)),
+    (frozenset({".swift"}), "swift", ((("sourcekit-lsp",), ()),)),
+    (frozenset({".yaml", ".yml"}), "yaml", ((("yaml-language-server",), ("--stdio",)),)),
+    (frozenset({".json", ".jsonc"}), "json", ((("vscode-json-language-server",), ("--stdio",)),)),
+    (
+        frozenset({".sh", ".bash", ".zsh"}),
+        "shellscript",
+        ((("bash-language-server",), ("start",)),),
+    ),
+    (frozenset({".tf", ".tfvars"}), "terraform", ((("terraform-ls",), ("serve",)),)),
+    (frozenset({".vue"}), "vue", ((("vue-language-server",), ("--stdio",)),)),
+    (frozenset({".svelte"}), "svelte", ((("svelte-language-server",), ("--stdio",)),)),
+    (frozenset({".html", ".htm"}), "html", ((("vscode-html-language-server",), ("--stdio",)),)),
+    (
+        frozenset({".css", ".scss", ".less"}),
+        "css",
+        ((("vscode-css-language-server",), ("--stdio",)),),
+    ),
+    (frozenset({".sql"}), "sql", ((("sqls",), ()),)),
+    (frozenset({".dart"}), "dart", ((("dart",), ("language-server",)),)),
+    (frozenset({".ex", ".exs"}), "elixir", ((("elixir-ls",), ()),)),
+    (frozenset({".zig"}), "zig", ((("zls",), ()),)),
+    (frozenset({".toml"}), "toml", ((("taplo",), ("lsp", "stdio")),)),
+    (frozenset({".md", ".markdown"}), "markdown", ((("marksman",), ("server",)),)),
+)
+
+_LANGUAGE_BY_EXT = {
+    ".ts": "typescript",
+    ".tsx": "typescriptreact",
+    ".js": "javascript",
+    ".jsx": "javascriptreact",
+    ".mjs": "javascript",
+    ".cjs": "javascript",
+}
+
+
 def server_for(path: Path) -> ServerSpec | None:
     suffix = path.suffix.lower()
-    if suffix in {".py", ".pyi"}:
-        executable = _candidate("pyright-langserver") or _candidate("pyright-python-langserver")
-        return ServerSpec((executable, "--stdio"), "python") if executable else None
-    if suffix in {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"}:
-        executable = _candidate("typescript-language-server")
-        language = {
-            ".ts": "typescript",
-            ".tsx": "typescriptreact",
-            ".js": "javascript",
-            ".jsx": "javascriptreact",
-            ".mjs": "javascript",
-            ".cjs": "javascript",
-        }[suffix]
-        return ServerSpec((executable, "--stdio"), language) if executable else None
-    if suffix == ".go":
-        executable = _candidate("gopls")
-        return ServerSpec((executable,), "go") if executable else None
-    if suffix == ".rs":
-        executable = _candidate("rust-analyzer")
-        return ServerSpec((executable,), "rust") if executable else None
-    if suffix in {".c", ".h", ".cc", ".cpp", ".hpp"}:
-        executable = _candidate("clangd")
-        return (
-            ServerSpec((executable,), "c" if suffix in {".c", ".h"} else "cpp")
-            if executable
-            else None
-        )
+    for extensions, language_id, candidates in _SERVER_SPECS:
+        if suffix not in extensions:
+            continue
+        for names, args in candidates:
+            for name in names:
+                executable = _candidate(name)
+                if executable:
+                    return ServerSpec(
+                        (executable, *args),
+                        _LANGUAGE_BY_EXT.get(suffix, language_id),
+                    )
+        return None
     return None
+
+
+async def auto_diagnostics(
+    path: Path, workspace: Path, *, timeout: float = 3.0
+) -> list[dict[str, Any]] | None:
+    """Best-effort diagnostics after an edit; None when no server is available."""
+    if os.environ.get("SIWAH_LSP", "auto").lower() == "off":
+        return None
+    if os.environ.get("SIWAH_LSP_DIAGNOSTICS", "1").lower() in {"0", "false", "off"}:
+        return None
+    if not path.is_file():
+        return None
+    spec = server_for(path)
+    if spec is None:
+        return None
+    try:
+        async with LspSession(workspace, spec) as session:
+            return await session.diagnostics(path, timeout=timeout)
+    except (LspError, OSError, TimeoutError):
+        return None
+
+
+def format_diagnostics(
+    workspace: Path,
+    path: Path,
+    values: list[dict[str, Any]],
+    *,
+    limit: int = 20,
+) -> str:
+    severity_names = {1: "error", 2: "warning", 3: "info", 4: "hint"}
+    try:
+        relative = path.resolve().relative_to(workspace.resolve()).as_posix()
+    except (OSError, ValueError):
+        relative = str(path)
+    rows: list[str] = []
+    for item in values[:limit]:
+        start = (item.get("range") or {}).get("start") or {}
+        line = int(start.get("line", 0)) + 1
+        character = int(start.get("character", 0)) + 1
+        severity = severity_names.get(int(item.get("severity", 1)), "info")
+        source = f" [{item.get('source')}]" if item.get("source") else ""
+        rows.append(f"{relative}:{line}:{character}: {severity}{source}: {item.get('message', '')}")
+    return "\n".join(rows)
 
 
 class LspSession:

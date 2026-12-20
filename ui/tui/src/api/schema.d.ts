@@ -875,6 +875,11 @@ export interface components {
     }
     /** AuthProviderStatus */
     AuthProviderStatus: {
+      /**
+       * Api
+       * @default openai_chat
+       */
+      api: string
       /** Browser Login */
       browser_login?: boolean | null
       /** Browser Method */

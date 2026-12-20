@@ -1769,6 +1769,7 @@ function ConnectDialog(props: { onClose: () => void }) {
                 >
                   <box flexDirection="column">
                     <SectionLabel>{`Provider: ${current()?.provider ?? ""}`}</SectionLabel>
+                    <text fg={theme.dim}>{`API: ${current()?.api ?? "openai_chat"}`}</text>
                     <Show
                       when={stage() === "browser"}
                       fallback={

@@ -438,6 +438,11 @@ async def test_provider_defaults_endpoint_creates_config(
         assert names == {
             "opencode-go",
             "openai",
+            "openai-responses",
+            "anthropic",
+            "gemini",
+            "ollama",
+            "lmstudio",
             "chatgpt",
             "openrouter",
             "deepseek",

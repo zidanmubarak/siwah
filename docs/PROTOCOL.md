@@ -101,7 +101,7 @@ supervisor and the request carries `X-Siwah-Challenge`, the response includes
 | `GET` | `/v1/permissions/mode` | Current daemon permission mode |
 | `POST` | `/v1/permissions/mode` | Set `ask`, `auto-edit`, or `yolo` |
 | `POST` | `/v1/agent/effort` | Persist the default reasoning effort |
-| `GET` | `/v1/auth/status` | Credential presence, never values |
+| `GET` | `/v1/auth/status` | Credential presence and adapter family (`api`), never values |
 | `POST` | `/v1/auth/login` | Store a provider key |
 | `POST` | `/v1/auth/browser/{provider}` | Start ChatGPT or OpenRouter browser sign-in |
 | `POST` | `/v1/auth/browser/{provider}/complete` | Finish browser sign-in |

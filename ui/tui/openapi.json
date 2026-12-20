@@ -90,6 +90,11 @@
       },
       "AuthProviderStatus": {
         "properties": {
+          "api": {
+            "default": "openai_chat",
+            "title": "Api",
+            "type": "string"
+          },
           "browser_login": {
             "anyOf": [
               {

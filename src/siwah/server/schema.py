@@ -265,6 +265,7 @@ class QuickNoteResponse(BaseModel):
 
 class AuthProviderStatus(BaseModel):
     provider: str
+    api: str = "openai_chat"
     scheme: str = "bearer"
     env: str | None = None
     env_set: bool = False

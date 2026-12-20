@@ -45,6 +45,7 @@ class ProviderConfig(BaseModel):
     cost_field: str = "usage.opencode.allowance"
     reasoning_format: Literal["flat", "openrouter"] = "flat"
     replay_reasoning: bool = False
+    prompt_cache: bool = True
     max_retries: int = 2
     timeout_s: float = 120.0
     connect_timeout_s: float = 15.0
@@ -223,6 +224,17 @@ class SandboxConfig(BaseModel):
     network: bool = False
 
 
+class WebConfig(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    # `auto` picks Tavily, Brave, or SearXNG from the available environment
+    # configuration and falls back to DuckDuckGo's HTML endpoint.
+    search_backend: Literal["auto", "tavily", "brave", "searxng", "duckduckgo"] = "auto"
+    max_results: int = Field(default=5, ge=1, le=10)
+    searxng_url: str | None = None
+    timeout_s: float = Field(default=20.0, gt=0, allow_inf_nan=False)
+
+
 class Config(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -244,6 +256,7 @@ class Config(BaseModel):
     escalation: EscalationConfig = Field(default_factory=EscalationConfig)
     trace: TraceConfig = Field(default_factory=TraceConfig)
     sandbox: SandboxConfig = Field(default_factory=SandboxConfig)
+    web: WebConfig = Field(default_factory=WebConfig)
 
     def model_for_role(self, role: str, override: str | None = None) -> ModelRef:
         reference = override or getattr(self.roles, role, None)
@@ -322,6 +335,37 @@ base_url = "https://api.openai.com/v1"
 models_url = "https://api.openai.com/v1/models"
 auth = { scheme = "bearer", browser = "chatgpt" }
 
+[providers.openai-responses]
+api = "openai_responses"
+base_url = "https://api.openai.com/v1"
+models_url = "https://api.openai.com/v1/models"
+auth = { scheme = "bearer", env = "OPENAI_API_KEY" }
+
+[providers.anthropic]
+api = "anthropic_messages"
+base_url = "https://api.anthropic.com"
+models_url = "https://api.anthropic.com/v1/models"
+auth = { scheme = "bearer", env = "ANTHROPIC_API_KEY" }
+prompt_cache = true
+
+[providers.gemini]
+api = "gemini"
+base_url = "https://generativelanguage.googleapis.com"
+models_url = "https://generativelanguage.googleapis.com/v1beta/models"
+auth = { scheme = "bearer", env = "GEMINI_API_KEY" }
+
+[providers.ollama]
+api = "openai_chat"
+base_url = "http://localhost:11434/v1"
+models_url = "http://localhost:11434/v1/models"
+auth = { scheme = "none" }
+
+[providers.lmstudio]
+api = "openai_chat"
+base_url = "http://localhost:1234/v1"
+models_url = "http://localhost:1234/v1/models"
+auth = { scheme = "none" }
+
 [providers.openrouter]
 api = "openai_chat"
 base_url = "https://openrouter.ai/api/v1"
@@ -357,6 +401,12 @@ cost_field = "usage.cost"
 # plan = "opencode-go/<model-id>"
 # fast = "opencode-go/<model-id>"
 # fallback = ["opencode-go/<model-id>"]
+
+[web]
+# auto uses TAVILY_API_KEY, BRAVE_API_KEY, or SEARXNG_URL when set and falls
+# back to DuckDuckGo. Override the backend explicitly if you prefer.
+search_backend = "auto"
+max_results = 5
 
 [permissions]
 mode = "ask"

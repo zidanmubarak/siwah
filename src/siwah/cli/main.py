@@ -171,6 +171,8 @@ kernel_app = typer.Typer(help="Inspect and verify the protected kernel.", no_arg
 mcp_app = typer.Typer(help="Manage MCP servers and tools.", no_args_is_help=True)
 plugin_app = typer.Typer(help="Manage declarative plugin bundles.", no_args_is_help=True)
 cron_app = typer.Typer(help="Schedule local agent jobs.", no_args_is_help=True)
+worktree_app = typer.Typer(help="Manage isolated session worktrees.", no_args_is_help=True)
+workflow_app = typer.Typer(help="Run declarative multi-agent workflows.", no_args_is_help=True)
 app.add_typer(auth_app, name="auth")
 app.add_typer(models_app, name="models")
 app.add_typer(skills_app, name="skills")
@@ -179,6 +181,8 @@ app.add_typer(kernel_app, name="kernel")
 app.add_typer(mcp_app, name="mcp")
 app.add_typer(plugin_app, name="plugin")
 app.add_typer(cron_app, name="cron")
+app.add_typer(worktree_app, name="worktree")
+app.add_typer(workflow_app, name="workflow")
 console = Console()
 
 
@@ -241,6 +245,12 @@ def run(
     ultra: int | None = typer.Option(
         None, "--ultra", min=2, max=5, help="Run N best-of-N attempts in git worktrees."
     ),
+    worktree: bool = typer.Option(
+        False, "--worktree", help="Run the session in a fresh git worktree."
+    ),
+    worktree_name: str | None = typer.Option(
+        None, "--worktree-name", help="Name for the new worktree branch."
+    ),
     show_reasoning: bool = typer.Option(
         False, "--show-reasoning", help="Print reasoning deltas in plain mode."
     ),
@@ -296,6 +306,19 @@ def run(
             err=True,
         )
         raise typer.Exit(2)
+    session_worktree = None
+    if worktree:
+        if ultra is not None:
+            typer.echo("--worktree cannot be combined with --ultra", err=True)
+            raise typer.Exit(2)
+        from ..core.worktrees import SessionWorktree, SessionWorktreeError
+
+        try:
+            session_worktree = SessionWorktree.create(workspace, worktree_name)
+        except SessionWorktreeError as exc:
+            typer.echo(f"Cannot create worktree: {exc}", err=True)
+            raise typer.Exit(2) from exc
+        workspace = session_worktree.path
 
     ensure_home()
     store = Store()
@@ -444,6 +467,8 @@ def run(
     except KeyboardInterrupt:
         typer.echo("Aborted.", err=True)
         raise typer.Exit(130) from None
+    if session_worktree is not None and not json_output:
+        typer.echo(f"[siwah] worktree: {session_worktree.path} (branch {session_worktree.branch})")
     if ultra is not None:
         assert isinstance(result, BestOfNResult)
         if not json_output:
@@ -470,6 +495,344 @@ def run(
     if result.error:
         if not json_output:
             typer.echo(f"[siwah] {result.error}", err=True)
+        raise typer.Exit(1)
+
+
+@app.command("review")
+def review(
+    base: str | None = typer.Option(None, "--base", help="Review changes since this git revision."),
+    staged: bool = typer.Option(False, "--staged", help="Review staged changes only."),
+    commit: str | None = typer.Option(None, "--commit", help="Review one commit."),
+    pr: int | None = typer.Option(None, "--pr", help="Review a GitHub pull request (needs gh)."),
+    model: str | None = typer.Option(None, "--model", help="provider/model-id override."),
+    cwd: Path | None = typer.Option(None, "--cwd", help="Workspace directory."),
+    output_format: str = typer.Option("markdown", "--format", help="markdown | json | sarif."),
+    json_output: bool = typer.Option(False, "--json", help="Shortcut for --format json."),
+    fail_on: str = typer.Option(
+        "none", "--fail-on", help="Exit 1 on findings at or above this severity: P0-P3."
+    ),
+    max_steps: int = typer.Option(20, "--max-steps", help="Hard model-step limit."),
+    max_allowance: float | None = typer.Option(
+        None, "--max-allowance", help="Cap provider-reported allowance or USD cost."
+    ),
+) -> None:
+    """Review a diff with a read-only agent and report findings."""
+
+    from ..core.code_review import (
+        ReviewError,
+        build_review_prompt,
+        collect_diff,
+        exceeds_fail_on,
+        parse_review_output,
+        render_markdown,
+        render_sarif,
+    )
+    from ..core.loop import AgentLoop
+    from ..tools.base import ToolRegistry
+    from ..tools.runtime import default_tools
+
+    try:
+        config = load_config()
+    except ConfigError as exc:
+        typer.echo(f"Config error: {exc}", err=True)
+        raise typer.Exit(2) from exc
+    if json_output:
+        output_format = "json"
+    if output_format not in {"markdown", "json", "sarif"}:
+        typer.echo("--format must be markdown, json, or sarif", err=True)
+        raise typer.Exit(2)
+    if fail_on.lower() not in {"none", "p0", "p1", "p2", "p3"}:
+        typer.echo("--fail-on must be none, P0, P1, P2, or P3", err=True)
+        raise typer.Exit(2)
+    if max_allowance is not None and max_allowance <= 0:
+        typer.echo("--max-allowance must be greater than 0", err=True)
+        raise typer.Exit(2)
+    if model is None and config.roles.main is None:
+        typer.echo(
+            "No model configured. Pass --model provider/model-id or set [roles].main "
+            f"in {config_path()}.",
+            err=True,
+        )
+        raise typer.Exit(2)
+    workspace = cwd.expanduser().resolve() if cwd is not None else Path.cwd().resolve()
+    try:
+        diff = collect_diff(workspace, base=base, staged=staged, commit=commit, pr=pr)
+    except ReviewError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(2) from exc
+    if not diff.text.strip():
+        if output_format == "json":
+            typer.echo(json.dumps({"summary": "No changes to review.", "findings": []}))
+        elif output_format == "sarif":
+            typer.echo(json.dumps(render_sarif(parse_review_output(""))))
+        else:
+            typer.echo("No changes to review.")
+        return
+
+    read_only_names = {
+        "read_file",
+        "read_notebook",
+        "glob",
+        "grep",
+        "repo_map",
+        "symbols",
+        "refs",
+        "lsp_diagnostics",
+        "lsp_definition",
+        "lsp_hover",
+        "view_image",
+        "read_pdf",
+        "tool_output",
+        "recall",
+        "lesson_search",
+        "skill_list",
+        "skill_view",
+        "self_status",
+        "memory_review",
+    }
+    tools = [tool for tool in default_tools() if tool.name in read_only_names]
+    config = config.model_copy(
+        update={
+            "permissions": config.permissions.model_copy(update={"mode": "yolo"}),
+            "agent": config.agent.model_copy(update={"effort": config.agent.effort}),
+        }
+    )
+    ensure_home()
+    store = Store()
+    registry = ProviderRegistry(config, AuthStore())
+    router = RoleRouter(config, registry)
+    agent = AgentLoop(
+        config=config,
+        store=store,
+        router=router,
+        tools=ToolRegistry(tools),
+    )
+    session = store.create_session(
+        cwd=str(workspace),
+        model=model or config.roles.main,
+        title=f"review: {diff.source}",
+    )
+    prompt = build_review_prompt(diff, workspace)
+
+    async def execute():
+        try:
+            return await agent.run(
+                session,
+                prompt,
+                emit=lambda _event, _data: asyncio.sleep(0),
+                permission_resolver=None,
+                ask_user=None,
+                model_override=model,
+                max_steps=max_steps,
+                max_allowance=max_allowance,
+            )
+        finally:
+            close_jobs = getattr(agent, "close_jobs", None)
+            if close_jobs is not None:
+                await close_jobs()
+            await registry.aclose()
+            store.close()
+
+    try:
+        result = asyncio.run(execute())
+    except KeyboardInterrupt:
+        typer.echo("Aborted.", err=True)
+        raise typer.Exit(130) from None
+    if result.aborted:
+        typer.echo("Review aborted.", err=True)
+        raise typer.Exit(130)
+    if result.error:
+        typer.echo(f"Review failed: {result.error}", err=True)
+        raise typer.Exit(1)
+    report = parse_review_output(result.text)
+    if output_format == "json":
+        typer.echo(json.dumps(report.to_dict(), ensure_ascii=False))
+    elif output_format == "sarif":
+        typer.echo(json.dumps(render_sarif(report), ensure_ascii=False))
+    else:
+        typer.echo(render_markdown(report))
+    if exceeds_fail_on(report, fail_on):
+        raise typer.Exit(1)
+
+
+@worktree_app.command("create")
+def worktree_create(
+    cwd: Path | None = typer.Option(None, "--cwd", help="Repository directory."),
+    name: str | None = typer.Option(None, "--name", help="Short worktree name."),
+) -> None:
+    """Create a persistent worktree and print its path."""
+
+    from ..core.worktrees import SessionWorktree, SessionWorktreeError
+
+    workspace = cwd.expanduser().resolve() if cwd is not None else Path.cwd().resolve()
+    try:
+        worktree = SessionWorktree.create(workspace, name)
+    except SessionWorktreeError as exc:
+        typer.echo(f"Cannot create worktree: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(f"{worktree.path}\t{worktree.branch}")
+
+
+@worktree_app.command("list")
+def worktree_list(
+    cwd: Path | None = typer.Option(None, "--cwd", help="Repository directory."),
+) -> None:
+    """List siwah session worktrees."""
+
+    from ..core.worktrees import SessionWorktreeError, list_worktrees
+
+    workspace = cwd.expanduser().resolve() if cwd is not None else Path.cwd().resolve()
+    try:
+        worktrees = list_worktrees(workspace)
+    except SessionWorktreeError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
+    if not worktrees:
+        typer.echo("No siwah worktrees.")
+        return
+    for worktree in worktrees:
+        typer.echo(f"{worktree.branch}\t{worktree.path}")
+
+
+@worktree_app.command("remove")
+def worktree_remove(
+    name: str = typer.Argument(..., help="Worktree name or branch."),
+    cwd: Path | None = typer.Option(None, "--cwd", help="Repository directory."),
+    force: bool = typer.Option(False, "--force", help="Remove even with uncommitted changes."),
+) -> None:
+    """Remove a siwah session worktree."""
+
+    from ..core.worktrees import SessionWorktreeError, find_worktree
+
+    workspace = cwd.expanduser().resolve() if cwd is not None else Path.cwd().resolve()
+    try:
+        worktree = find_worktree(workspace, name)
+        worktree.remove(force=force)
+    except SessionWorktreeError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(f"Removed {worktree.branch}")
+
+
+@worktree_app.command("merge")
+def worktree_merge(
+    name: str = typer.Argument(..., help="Worktree name or branch."),
+    cwd: Path | None = typer.Option(None, "--cwd", help="Repository directory."),
+) -> None:
+    """Merge a committed siwah worktree branch into the current branch."""
+
+    from ..core.worktrees import SessionWorktreeError, find_worktree
+
+    workspace = cwd.expanduser().resolve() if cwd is not None else Path.cwd().resolve()
+    try:
+        worktree = find_worktree(workspace, name)
+        output = worktree.merge()
+    except SessionWorktreeError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(output)
+
+
+@workflow_app.command("validate")
+def workflow_validate(file: Path = typer.Argument(..., help="Workflow JSON or TOML file.")) -> None:
+    """Validate a workflow and print its execution layers."""
+
+    from ..core.workflows import WorkflowError, load_workflow, workflow_plan
+
+    try:
+        workflow = load_workflow(file)
+        layers = workflow_plan(workflow)
+    except WorkflowError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(f"{workflow.name}: {len(workflow.steps)} step(s)")
+    for index, layer in enumerate(layers, 1):
+        typer.echo(f"  layer {index}: {', '.join(layer)}")
+
+
+@workflow_app.command("run")
+def workflow_run(
+    file: Path = typer.Argument(..., help="Workflow JSON or TOML file."),
+    cwd: Path | None = typer.Option(None, "--cwd", help="Workspace directory."),
+    model: str | None = typer.Option(None, "--model", help="provider/model-id override."),
+    permission: str = typer.Option("auto-edit", "--permission", help="ask | auto-edit | yolo."),
+    max_allowance: float | None = typer.Option(
+        None, "--max-allowance", help="Shared spending cap for all workflow steps."
+    ),
+    json_output: bool = typer.Option(False, "--json", help="Print the final result as JSON."),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Print the plan without running."),
+) -> None:
+    """Run a declarative workflow with parallel DAG steps."""
+
+    from ..core.workflows import WorkflowError, load_workflow, run_workflow, workflow_plan
+
+    try:
+        workflow = load_workflow(file)
+        layers = workflow_plan(workflow)
+    except WorkflowError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(2) from exc
+    if dry_run:
+        if json_output:
+            typer.echo(json.dumps({"name": workflow.name, "layers": layers}))
+        else:
+            typer.echo(f"{workflow.name}: {len(workflow.steps)} step(s)")
+            for index, layer in enumerate(layers, 1):
+                typer.echo(f"  layer {index}: {', '.join(layer)}")
+        return
+    if permission not in {"ask", "auto-edit", "yolo"}:
+        typer.echo("--permission must be ask, auto-edit, or yolo", err=True)
+        raise typer.Exit(2)
+    if max_allowance is not None and max_allowance <= 0:
+        typer.echo("--max-allowance must be greater than 0", err=True)
+        raise typer.Exit(2)
+    try:
+        config = load_config()
+    except ConfigError as exc:
+        typer.echo(f"Config error: {exc}", err=True)
+        raise typer.Exit(2) from exc
+    if model is None and config.roles.main is None:
+        typer.echo(
+            "No model configured. Pass --model provider/model-id or set [roles].main "
+            f"in {config_path()}.",
+            err=True,
+        )
+        raise typer.Exit(2)
+    workspace = cwd.expanduser().resolve() if cwd is not None else Path.cwd().resolve()
+    if not workspace.is_dir():
+        typer.echo(f"Workspace does not exist: {workspace}", err=True)
+        raise typer.Exit(2)
+    config = config.model_copy(
+        update={
+            "permissions": config.permissions.model_copy(update={"mode": permission}),
+        }
+    )
+    ensure_home()
+    try:
+        result = asyncio.run(
+            run_workflow(
+                workflow,
+                workspace=workspace,
+                config=config,
+                model_override=model,
+                max_allowance=max_allowance,
+            )
+        )
+    except WorkflowError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
+    if json_output:
+        typer.echo(json.dumps(result.model_dump(mode="json"), ensure_ascii=False))
+    else:
+        for item in result.steps:
+            typer.echo(f"[{item.id}] {item.status}")
+            if item.text:
+                typer.echo(item.text)
+            if item.error:
+                typer.echo(f"error: {item.error}", err=True)
+            if item.worktree_path:
+                typer.echo(f"worktree: {item.worktree_path} ({item.worktree_branch})")
+    if result.status != "completed":
         raise typer.Exit(1)
 
 
@@ -1527,6 +1890,11 @@ def models_list(
         typer.echo(f"No providers configured in {config_path()}.", err=True)
         raise typer.Exit(2)
     names = [provider] if provider else list(config.providers)
+    if provider is None:
+        # Local presets need no credential but may not be running. Only probe
+        # them when explicitly requested so an offline Ollama/LM Studio server
+        # does not break the catalog for credentialed providers.
+        names = [name for name in names if config.providers[name].auth.scheme != "none"]
     auth_store = AuthStore()
 
     def has_credential(name: str) -> bool:
@@ -1558,22 +1926,33 @@ def models_list(
     table.add_column("tools")
     table.add_column("reasoning")
 
-    async def fetch() -> list[tuple[str, ModelInfo]]:
+    async def fetch() -> tuple[list[tuple[str, ModelInfo]], list[str]]:
         registry = ProviderRegistry(config, AuthStore())
         rows: list[tuple[str, ModelInfo]] = []
+        failures: list[str] = []
         try:
             for name in names:
-                for model in await registry.list_models(name):
+                try:
+                    models = await registry.list_models(name)
+                except (ProviderError, AuthError, ConfigError) as exc:
+                    failures.append(f"{name}: {exc}")
+                    continue
+                for model in models:
                     rows.append((f"{name}/{model.id}", model))
-            return rows
+            return rows, failures
         finally:
             await registry.aclose()
 
     try:
-        rows = asyncio.run(fetch())
+        rows, failures = asyncio.run(fetch())
     except (ProviderError, AuthError, ConfigError) as exc:
         typer.echo(f"Model list failed: {exc}", err=True)
         raise typer.Exit(1) from exc
+    if failures and not rows:
+        typer.echo(f"Model list failed: {failures[0]}", err=True)
+        raise typer.Exit(1)
+    for failure in failures:
+        typer.echo(f"warning: {failure}", err=True)
     for label, model in rows:
         provider_name, _, model_name = label.partition("/")
         table.add_row(
@@ -2930,7 +3309,9 @@ def doctor() -> None:
         env_name = provider.auth.env
         env_set = bool(env_name and os.environ.get(env_name))
         credential = (
-            "chatgpt"
+            "none"
+            if provider.auth.scheme == "none"
+            else "chatgpt"
             if supports_chatgpt_login(provider) and _chatgpt_connected()
             else "missing"
             if supports_chatgpt_login(provider)

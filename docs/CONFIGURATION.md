@@ -176,9 +176,12 @@ reported cost and allowance separately.
 
 ## Providers
 
-Use `openai_chat` for Chat Completions-compatible endpoints. The ChatGPT plan
-preset uses the streaming `openai_responses` adapter against OpenAI's official
-Responses API.
+Siwah ships four adapter families: `openai_chat` for Chat Completions-compatible
+endpoints, `openai_responses` for the Responses API (ChatGPT plan or API key),
+`anthropic_messages` for Anthropic's native Messages API, and `gemini` for
+Google's native Gemini API. Presets include `anthropic`, `gemini`,
+`openai-responses`, `ollama`, and `lmstudio`; local presets use
+`auth = { scheme = "none" }`.
 
 ```toml
 [providers.example]
@@ -199,7 +202,7 @@ reconnect_max_delay_s = 30
 
 | Field | Default | Meaning |
 |---|---|---|
-| `api` | `openai_chat` | Adapter family. `openai_responses` is used by the ChatGPT plan preset. |
+| `api` | `openai_chat` | Adapter family: `openai_chat`, `openai_responses`, `anthropic_messages`, or `gemini`. |
 | `base_url` | required | Inference base URL. Trailing slashes are stripped. |
 | `models_url` | `null` | Models catalog endpoint. Without it, the provider cannot be listed or probed. |
 | `auth.scheme` | `bearer` | `bearer` sends `Authorization: Bearer <key>`; `none` sends no auth. |
@@ -210,12 +213,29 @@ reconnect_max_delay_s = 30
 | `cost_field` | `usage.opencode.allowance` | Dotted path to the allowance value in the usage object. |
 | `reasoning_format` | `flat` | `flat` sends `reasoning_effort`; `openrouter` sends `reasoning.effort`. |
 | `replay_reasoning` | `false` | Replay assistant `reasoning_content` for providers that require it. |
+| `prompt_cache` | `true` | Add provider prompt-cache markers where supported (Anthropic `cache_control`). |
 | `max_retries` | `2` | Provider retry budget before surfacing an error. |
 | `timeout_s` | `120` | Request timeout in seconds. |
 | `connect_timeout_s` | `15` | Connection timeout in seconds. |
 | `reconnect` | `true` | Wait and retry after a transport disconnect during a run. |
 | `reconnect_max_attempts` | `0` | Transport reconnect limit. `0` waits until the provider returns; `1` disables retries. |
 | `reconnect_max_delay_s` | `30` | Maximum backoff between transport reconnect attempts. |
+
+### Web search
+
+```toml
+[web]
+search_backend = "auto"   # auto | tavily | brave | searxng | duckduckgo
+max_results = 5
+# searxng_url = "http://127.0.0.1:8888"
+# timeout_s = 20
+```
+
+`web_search` uses `TAVILY_API_KEY`, `BRAVE_API_KEY`, or `SEARXNG_URL` when
+`search_backend = "auto"` and falls back to DuckDuckGo's HTML endpoint. Search
+results are returned as untrusted data and require the `network` permission.
+`view_image` attaches PNG, JPEG, GIF, or WebP files for vision models, and
+`read_pdf` extracts text from text-based PDFs.
 
 ### Credentials
 
@@ -734,7 +754,13 @@ footer. Set `"layout": "classic"` to return to the previous shell.
 | `SIWAH_EVOLVE_AUTO` | Set to `0` to disable the automatic post-session trigger |
 | `SIWAH_WEEKLY_ALLOWANCE` | Weekly allowance budget for evolution |
 | `SIWAH_SUPERVISOR_KEY` | HMAC key path override; default `~/.siwah/supervisor.key` |
-| `SIWAH_LSP` | Set to `off` to force the grep/ripgrep fallback for `refs` |
+| `SIWAH_LSP` | Set to `off` to force the grep/ripgrep fallback and disable post-edit diagnostics |
+| `SIWAH_LSP_DIAGNOSTICS` | Set to `0` to disable automatic post-edit LSP diagnostics |
+| `TAVILY_API_KEY` | Web search backend key when `[web].search_backend` resolves to Tavily |
+| `BRAVE_API_KEY` | Web search backend key when `[web].search_backend` resolves to Brave |
+| `SEARXNG_URL` | Self-hosted SearXNG base URL for web search |
+| `ANTHROPIC_API_KEY` | Native Anthropic provider key |
+| `GEMINI_API_KEY` | Native Gemini provider key |
 | `SIWAH_EVAL_DIR` | Complete evaluation tree (`golden/`, `heldout/`, `traps/`) |
 | `SIWAH_HELDOUT_DIR` | Separately distributed heldout suite directory |
 | `SIWAH_TEST_DOCKER` | Set to `1` to run Docker sandbox tests |

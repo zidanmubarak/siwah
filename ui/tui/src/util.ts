@@ -111,10 +111,13 @@ export function toolCallSummary(name: string, summary: string): string {
         "read_notebook",
         "edit_notebook",
         "list_dir",
+        "view_image",
+        "read_pdf",
       ].includes(name) &&
       path
     )
       return path
+    if (name === "web_search" && typeof value.query === "string") return value.query
     const pattern = typeof value.pattern === "string" ? value.pattern : ""
     if ((name === "glob" || name === "grep") && pattern) return pattern
     if (name === "repo_map" && typeof value.query === "string") return value.query

@@ -543,12 +543,14 @@ def default_tools() -> list[Tool]:
     from .lessons import LessonSearchTool, LessonWriteTool
     from .lsp import LspDefinitionTool, LspDiagnosticsTool, LspHoverTool, LspRenameTool
     from .mcp import McpPromptsTool, McpResourcesTool, McpTool
+    from .media import ReadPdfTool, ViewImageTool
     from .notebook import EditNotebookTool, ReadNotebookTool
     from .output import ToolOutputTool
     from .repo import RefsTool, RepoMapTool, SymbolsTool
     from .status import SelfStatusTool
     from .task import TaskTool
     from .verify import VerifyTool
+    from .web import WebSearchTool
 
     return [
         ReadFileTool(),
@@ -565,6 +567,9 @@ def default_tools() -> list[Tool]:
         SelfStatusTool(),
         VerifyTool(),
         WebFetchTool(),
+        WebSearchTool(),
+        ViewImageTool(),
+        ReadPdfTool(),
         MemoryWriteTool(),
         MemoryReviewTool(),
         ProfileReadTool(),

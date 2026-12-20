@@ -7,11 +7,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from ..config import AgentConfig
 from ..core.questions import AskUser
-from ..core.types import ToolSpec
+from ..core.types import MessageAttachment, ToolSpec
 from ..kernel.secrets import redact_data
 from ..permissions.policy import Approval, Approver, PermissionPolicy, PermissionRequest
 
@@ -27,10 +27,20 @@ class ToolResult(BaseModel):
     error: str | None = None
     error_kind: str | None = None
     data: dict[str, Any] | None = None
+    # Binary attachments are kept out of model_dump output so tool history
+    # and trajectory logs stay small; the loop re-injects them as a user
+    # message immediately after the tool result.
+    attachments: list[MessageAttachment] = Field(default_factory=list)
 
     @classmethod
-    def success(cls, output: str, data: dict[str, Any] | None = None) -> ToolResult:
-        return cls(ok=True, output=output, data=data)
+    def success(
+        cls,
+        output: str,
+        data: dict[str, Any] | None = None,
+        *,
+        attachments: list[MessageAttachment] | None = None,
+    ) -> ToolResult:
+        return cls(ok=True, output=output, data=data, attachments=attachments or [])
 
     @classmethod
     def failure(
@@ -87,6 +97,7 @@ class ToolContext:
     mcp: Any = None
     sandbox: Any = None
     router: Any = None
+    web_config: Any = None
 
     async def authorize(self, request: PermissionRequest) -> tuple[bool, str | None]:
         decision = self.policy.check(request)
@@ -146,7 +157,7 @@ class ToolRegistry:
             result = ToolResult.failure(f"Invalid arguments for {name}: {exc}")
         except Exception as exc:  # tools must never crash the loop
             result = ToolResult.failure(f"{name} failed: {exc}")
-        result = result.model_copy(update=redact_data(result.model_dump()))
+        result = result.model_copy(update=redact_data(result.model_dump(exclude={"attachments"})))
         limit = context.agent_config.tool_output_limit
         if len(result.output) > limit:
             from ..core.context import summarize_text, write_tool_output

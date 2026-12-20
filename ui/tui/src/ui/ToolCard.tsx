@@ -88,9 +88,16 @@ export function ToolCard(props: { tool: ToolView; diff?: DiffBlock; alternate?: 
     return value.replace(/[\r\n\t]/g, " ")
   }
   const fileTarget = () =>
-    ["read_file", "write_file", "edit_file", "read_notebook", "edit_notebook", "list_dir"].includes(
-      props.tool.name,
-    )
+    [
+      "read_file",
+      "write_file",
+      "edit_file",
+      "read_notebook",
+      "edit_notebook",
+      "list_dir",
+      "view_image",
+      "read_pdf",
+    ].includes(props.tool.name)
   const actionText = () => clipCells(displayAction(), columns().action)
   const targetText = () =>
     clipCells(
