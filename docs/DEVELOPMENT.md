@@ -154,11 +154,18 @@ See [Releasing](RELEASING.md) before publishing anything.
 Do not change these without explicit maintainer approval and a deliberate review:
 
 - `src/siwah/kernel/`
+- `src/siwah/eval/`
+- `src/siwah/cli/`
 - `evals/`
 - `tests/kernel/`
 - `kernel.manifest.json`
-- the protected bootstrap, config, auth, and profile loaders enforced by the
-  kernel boundary
+- `src/siwah/__init__.py`, `__main__.py`, `version.py`, `config.py`, `auth.py`,
+  `paths.py`, `process.py`, `providers/profiles.py`, `providers/__init__.py`,
+  and `pyproject.toml`
+- the protected `src/siwah/adapt/*.py` modules listed in
+  `src/siwah/kernel/boundary.py` (`best_of_n.py` is not protected)
+
+`src/siwah/kernel/boundary.py` is the authoritative inventory.
 
 The kernel manifest is regenerated only by a maintainer:
 

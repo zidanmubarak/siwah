@@ -37,6 +37,7 @@ from ..providers.openrouter_auth import OpenRouterLogin, supports_browser_login
 from ..update import apply_update, check_for_update
 from ..version import __version__
 from .auth import require_token
+from .event_schema import event_examples
 from .events import sse_frame
 from .runtime import (
     ConfirmationRequired,
@@ -1305,7 +1306,7 @@ def create_app(
         tags=["siwah"],
     )
     async def event_schema() -> EventSchemaResponse:
-        return EventSchemaResponse()
+        return EventSchemaResponse(events=event_examples())
 
     @app.get(
         "/v1/models",

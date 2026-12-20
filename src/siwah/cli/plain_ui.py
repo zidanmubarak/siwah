@@ -42,8 +42,10 @@ async def _read_input(prompt: str) -> str:
 
 
 class PlainRenderer:
-    def __init__(self, *, show_reasoning: bool = False) -> None:
+    def __init__(self, *, show_reasoning: bool = False, stream=None, label: str = "") -> None:
         self.show_reasoning = show_reasoning
+        self.stream = stream
+        self.label = label
         self._line_open = False
 
     async def emit(self, event_type: str, data: dict[str, Any]) -> None:
@@ -73,7 +75,9 @@ class PlainRenderer:
             self._newline()
 
     async def ask_permission(self, request: PermissionRequest, request_id: str) -> Approval:
-        prompt = f"Allow {request.tool}? [o]nce/[s]ession/[a]lways/[d]eny [default: deny]: "
+        prompt = (
+            f"{self.label}Allow {request.tool}? [o]nce/[s]ession/[a]lways/[d]eny [default: deny]: "
+        )
         try:
             answer = (await _read_input(prompt)).strip().lower()
         except EOFError:
@@ -88,15 +92,15 @@ class PlainRenderer:
         if isinstance(question, Question):
             return await self._ask_question(question)
         try:
-            return await _read_input(f"{question}\n> ")
+            return await _read_input(f"{self.label}{question}\n> ")
         except EOFError:
             return ""
 
     async def _ask_question(self, question: Question) -> str | None:
         self._newline()
         if question.header:
-            self._write(f"[{question.header}]\n")
-        self._write(f"{question.question}\n")
+            self._write(f"{self.label}[{question.header}]\n")
+        self._write(f"{self.label}{question.question}\n")
         choices = {str(index): option.label for index, option in enumerate(question.options, 1)}
         for index, option in enumerate(question.options, 1):
             suffix = f" — {option.description}" if option.description else ""
@@ -130,7 +134,7 @@ class PlainRenderer:
                 self._write(f"{exc}\n")
 
     def _write(self, value: str, *, stream=None) -> None:
-        target = stream or sys.stdout
+        target = stream or self.stream or sys.stdout
         try:
             target.write(value)
             target.flush()

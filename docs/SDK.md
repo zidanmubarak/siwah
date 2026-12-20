@@ -40,6 +40,10 @@ checkpoint
 context
 verifier
 plan
+budget.warning
+budget.extended
+completion.check
+escalation
 error
 run.end
 ```
@@ -47,6 +51,9 @@ run.end
 Properties:
 
 - One line is one complete JSON object; flush happens per line.
+- `tool.progress` carries redacted output chunks from a foreground shell command while it runs.
+- With `--ultra`, every event's `data` also includes `attempt` (1-based) and
+  `attempt_session_id` so concurrent attempts can be separated.
 - `run.end` carries the terminal reason and is the last event.
 - The process exit code is authoritative: `0` success, `1` run error, `2` usage
   or configuration error, `130` interrupted.

@@ -2745,7 +2745,23 @@ export class TuiStore {
         break
       }
       case "evolution.event": {
-        this.notify(`siwah learned: ${text(data.kind, "update")}`, "info")
+        const kind = text(data.kind, "update")
+        const tag = text(data.tag)
+        if (kind === "canary_rollback") {
+          const reasons = Array.isArray(data.reasons)
+            ? data.reasons.map((item) => text(item)).join("; ")
+            : text(data.reasons, "canary threshold exceeded")
+          this.notify(`Harness rolled back${tag ? ` from ${tag}` : ""}: ${reasons}`, "warning")
+        } else if (kind === "canary_error") {
+          this.notify(`Canary check failed: ${text(data.error, "unknown error")}`, "warning")
+        } else if (kind === "canary") {
+          const sessions = number(data.sessions)
+          this.notify(`Canary sample recorded${tag ? ` for ${tag}` : ""} (${sessions})`, "info")
+        } else if (kind === "triggered") {
+          this.notify("Automatic evolution cycle started", "info")
+        } else {
+          this.notify(`siwah learned: ${kind}`, "info")
+        }
         void this.reloadEvolution()
         break
       }

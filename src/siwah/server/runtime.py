@@ -14,8 +14,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from ..adapt.engine import EvolutionEngine
 from ..adapt.observer import _CORRECTION_HINTS
-from ..adapt.state import load_state
+from ..adapt.promoter import HarnessRepository, Promoter
+from ..adapt.state import load_state, state_path
+from ..adapt.synthetic import SeedProposer, SeedReflector, seed_prober
 from ..adapt.trigger import EvolutionTrigger
 from ..auth import AuthError, AuthStore
 from ..config import Config, ConfigError, update_agent_effort
@@ -45,6 +48,9 @@ from ..harness.memory import (
 )
 from ..harness.skill_usage import load_usage
 from ..harness.skills import list_skills, read_skill
+from ..kernel.budget import BudgetGovernor
+from ..kernel.candidates import CanaryDecision, CanarySample
+from ..paths import harness_dir
 from ..permissions.policy import Approval, PermissionPolicy, PermissionRequest
 from ..providers.base import ProviderError
 from ..providers.openai_responses import supports_chatgpt_login
@@ -116,6 +122,7 @@ class DaemonRuntime:
         self.evolution_trigger = EvolutionTrigger(
             config.evolution,
             enabled=bool(config.evolution.auto and (config.roles.reflector or config.roles.main)),
+            max_allowance=config.budget.max_allowance_per_cycle,
         )
         self.cron = CronScheduler(config, self.store, self.router)
         self.started_at = datetime.now(UTC).isoformat()
@@ -659,6 +666,8 @@ class DaemonRuntime:
             active_timing.reset(timing_token)
             self.store.record_run_timing(session.id, run_id, timing.snapshot())
             latest_evolution = load_state()
+            corrected = any(hint in content.casefold() for hint in _CORRECTION_HINTS)
+            allowance = max(0.0, self.store.usage_totals(session.id).allowance - allowance_before)
             if matches_pinned_tag and len(models) == 1 and latest_evolution.tag == evolution.tag:
                 self.store.record_run_observation(
                     run_id=run_id,
@@ -667,12 +676,20 @@ class DaemonRuntime:
                     tag=tag,
                     tools=tools,
                     errors=errors,
-                    corrected=any(hint in content.casefold() for hint in _CORRECTION_HINTS),
+                    corrected=corrected,
                     aborted=cancelled,
-                    allowance=max(
-                        0, self.store.usage_totals(session.id).allowance - allowance_before
-                    ),
+                    allowance=allowance,
                 )
+                if latest_evolution.status == "canary" and latest_evolution.canary_tag == tag:
+                    await self._record_canary_sample(
+                        session,
+                        tools=tools,
+                        errors=errors,
+                        corrected=corrected,
+                        aborted=cancelled,
+                        allowance=allowance,
+                        emit=emit,
+                    )
             if not cancelled:
                 other_active = any(
                     not task.done()
@@ -680,7 +697,16 @@ class DaemonRuntime:
                     if session_id != session.id
                 )
                 if not other_active:
-                    self.evolution_trigger.after_session(self.store, session.id)
+                    try:
+                        trigger = self.evolution_trigger.after_session(self.store, session.id)
+                    except Exception:
+                        trigger = None
+                    if trigger is not None and trigger.triggered:
+                        with contextlib.suppress(Exception):
+                            await emit(
+                                "evolution.event",
+                                {"kind": "triggered", "reason": trigger.reason},
+                            )
             if (
                 not cancelled
                 and not continuation
@@ -693,6 +719,65 @@ class DaemonRuntime:
                 self._maybe_background_review(
                     session, run_result, resolve_permission, emit, task_budget
                 )
+
+    async def _record_canary_sample(
+        self,
+        session: Session,
+        *,
+        tools: int,
+        errors: int,
+        corrected: bool,
+        aborted: bool,
+        allowance: float,
+        emit: EventEmitter,
+    ) -> CanaryDecision | None:
+        state = load_state()
+        if state.status != "canary" or not state.canary_tag:
+            return None
+        sample = CanarySample(
+            session_id=session.id,
+            tool_error_rate=(errors / tools) if tools else 0.0,
+            correction_rate=1.0 if corrected else 0.0,
+            abort_rate=1.0 if aborted else 0.0,
+            allowance=max(0.0, allowance),
+        )
+        try:
+            engine = EvolutionEngine(
+                harness_dir(),
+                reflector=SeedReflector(),
+                proposer=SeedProposer(str(harness_dir())),
+                prober=seed_prober(),
+                promoter=Promoter(HarnessRepository(harness_dir())),
+                governor=BudgetGovernor(self.config.budget),
+                gate=self.config.gate,
+                canary=self.config.canary,
+                model="canary",
+                state_file=state_path(),
+            )
+            decision = engine.record_canary(sample)
+        except Exception as exc:
+            with contextlib.suppress(Exception):
+                await emit(
+                    "evolution.event",
+                    {
+                        "kind": "canary_error",
+                        "tag": state.canary_tag,
+                        "error": redact_secrets(str(exc)),
+                    },
+                )
+            return None
+        with contextlib.suppress(Exception):
+            await emit(
+                "evolution.event",
+                {
+                    "kind": "canary_rollback" if not decision.ok else "canary",
+                    "tag": state.canary_tag,
+                    "ok": decision.ok,
+                    "reasons": decision.reasons,
+                    "sessions": decision.sessions,
+                },
+            )
+        return decision
 
     def _maybe_background_review(
         self,

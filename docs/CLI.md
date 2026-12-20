@@ -202,6 +202,7 @@ emits newline-delimited JSON events instead of human-readable output.
 | `--effort` | config | `minimal`, `low`, `medium`, `high`, `xhigh`, or `max`. |
 | `--cwd` | current directory | Workspace directory. |
 | `--max-steps` | config | Hard model-step limit; `0` disables the cap for this run. |
+| `--max-allowance` | config | Cap provider-reported allowance or USD cost for this run; overrides `agent.interactive_max_spend`. |
 | `--ultra` | off | Run 2–5 best-of-N attempts in git worktrees. Requires a clean repository. |
 | `--show-reasoning` | off | Print reasoning deltas in plain mode. |
 | `--ui` | `plain` | `plain` or `json`. |
@@ -219,7 +220,11 @@ siwah run "..." --ultra 3
 
 `--ultra` creates parallel worktrees, applies the first passing attempt to the
 main worktree, and exits nonzero if no attempt passes. It refuses a dirty
-repository.
+repository. In plain mode each attempt's output is buffered and printed under a
+labeled heading after the race, so concurrent transcripts do not interleave;
+permission prompts are serialized with an attempt label. In JSON mode every
+event carries `attempt` and `attempt_session_id`. A shared budget from
+`--max-allowance` or `agent.interactive_max_spend` caps all attempts together.
 
 ## `cron`
 
@@ -492,11 +497,13 @@ no binary is present; set `SIWAH_TUI_AUTO_DOWNLOAD=0` to disable that.
 
 ```text
 siwah skills curator [--dry-run] [--stale-after-days N] [--archive-after-days N]
+                     [--pin NAME | --unpin NAME]
 ```
 
 Archive stale agent-created skills by inactivity. Archive is a state, not a
-delete; pinned skills are never touched. Usage metadata stays ignored in the
-harness repository.
+delete; pinned skills are never touched. `--pin NAME` and `--unpin NAME` mark a
+skill as pinned or release it. Usage metadata stays ignored in the harness
+repository.
 
 ## `update`
 
@@ -620,6 +627,7 @@ siwah skills update [NAME | --all] [--check] [--force] [--global]
 siwah skills remove NAME [--yes] [--force] [--global]
 siwah skills view NAME
 siwah skills curator [--dry-run] [--stale-after-days N] [--archive-after-days N]
+                     [--pin NAME | --unpin NAME]
 ```
 
 Skills can include `scripts/`, `references/`, and `templates/` support files,

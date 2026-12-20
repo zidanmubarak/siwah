@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import html
 import ipaddress
 import re
@@ -40,6 +41,28 @@ def _program_name(token: str) -> str:
         if name.endswith(suffix):
             return name[: -len(suffix)]
     return name
+
+
+async def _read_with_progress(
+    process: asyncio.subprocess.Process, context: ToolContext
+) -> tuple[bytes, bytes | None]:
+    """Collect stdout while publishing redacted chunks for live tool cards."""
+    chunks: list[bytes] = []
+    assert process.stdout is not None
+    while True:
+        chunk = await process.stdout.read(16 * 1024)
+        if not chunk:
+            break
+        chunks.append(chunk)
+        if context.emit is not None and context.tool_call_id:
+            text = redact_secrets(chunk.decode("utf-8", errors="replace"))
+            if text:
+                with contextlib.suppress(Exception):
+                    await context.emit(
+                        "tool.progress", {"tool_call_id": context.tool_call_id, "chunk": text}
+                    )
+    await process.wait()
+    return b"".join(chunks), None
 
 
 def _looks_long_running(command: str) -> bool:
@@ -184,7 +207,10 @@ class BashTool(Tool):
             stderr=asyncio.subprocess.STDOUT,
             **captured_spawn_options(),
         )
-        reader = asyncio.create_task(process.communicate())
+        stream_progress = context.emit is not None and bool(context.tool_call_id)
+        reader = asyncio.create_task(
+            _read_with_progress(process, context) if stream_progress else process.communicate()
+        )
         try:
             stdout, _ = await asyncio.wait_for(asyncio.shield(reader), timeout=timeout)
         except asyncio.CancelledError:

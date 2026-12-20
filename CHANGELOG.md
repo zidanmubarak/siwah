@@ -3,6 +3,27 @@
 All notable public changes are recorded here. The format follows Keep a
 Changelog, and the project uses semantic versioning.
 
+## [Unreleased]
+
+### Added
+
+- Add `siwah run --max-allowance` and enforce `agent.interactive_max_spend` in headless runs. `--ultra` now shares one budget across all attempts.
+- Stream redacted `tool.progress` events from foreground shell commands, and return example envelopes for every event type from `/v1/events/schema`.
+- Feed daemon run observations into the canary monitor for active Level 0/1 promotions and roll the harness repository back when configured thresholds are exceeded.
+- Enforce `trace.max_events` per session by pruning older trace rows, and surface evolution events in the TUI.
+
+### Changed
+
+- `--ultra` buffers plain output per attempt, serializes labeled permission prompts, and adds `attempt` and `attempt_session_id` to JSON events.
+- Automatic evolution is opt-in (`[evolution].auto` defaults to `false`) and requires `SIWAH_LIVE=1`; it spawns a bounded `siwah evolve --live --max-allowance <budget>` cycle and skips without consuming cooldown when live evaluation is off.
+- Remove no-op settings `agent.self_check_min_steps`, `agent.max_retries`, and `subagents.max_depth`; unknown keys remain ignored for config compatibility.
+- Return JSON-RPC errors for failed ACP prompts instead of `max_turn_requests`.
+- Use the same platform asset names in the release build script as `install-tui`, fixing the Intel macOS naming mismatch.
+
+### Fixed
+
+- Make TUI reliability tests use the system temp directory instead of personal Windows paths, and align protocol event payload documentation with the emitters.
+
 ## [1.5.4] — 2026-12-11
 
 ### Added

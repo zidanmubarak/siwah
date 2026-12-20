@@ -366,7 +366,6 @@ async def test_interactive_runs_are_not_capped_by_the_hard_step_budget(
                 update={
                     "max_steps": 2,
                     "interactive_max_steps": 0,
-                    "self_check_min_steps": 999,
                     "max_completion_nudges": 0,
                 }
             )
@@ -493,7 +492,6 @@ async def test_productive_step_budget_extends(config, store: Store, sample_repo:
                     "interactive_max_steps": 2,
                     "step_extension": 2,
                     "max_steps_ceiling": 4,
-                    "self_check_min_steps": 99,
                 }
             )
         }
@@ -585,9 +583,6 @@ async def test_stalled_run_stops_before_ceiling(config, store: Store, sample_rep
 
 @pytest.mark.asyncio
 async def test_todos_survive_across_runs_and_are_restored(config, store: Store, sample_repo: Path):
-    config = config.model_copy(
-        update={"agent": config.agent.model_copy(update={"self_check_min_steps": 99})}
-    )
     adapter = ScriptedAdapter([outcome(text="Done.")], config.providers["mock"])
     loop = make_loop(config, store, adapter)
     session = store.create_session(cwd=str(sample_repo), model="mock/model-a")
@@ -629,9 +624,6 @@ async def test_todos_survive_across_runs_and_are_restored(config, store: Store, 
 async def test_completion_gate_requires_todo_reconciliation(
     config, store: Store, sample_repo: Path
 ):
-    config = config.model_copy(
-        update={"agent": config.agent.model_copy(update={"self_check_min_steps": 99})}
-    )
     adapter = ScriptedAdapter(
         [
             outcome(
@@ -693,11 +685,7 @@ async def test_completion_gate_requires_todo_reconciliation(
 @pytest.mark.asyncio
 async def test_completion_reconciles_last_in_progress_todo(config, store: Store, sample_repo: Path):
     config = config.model_copy(
-        update={
-            "agent": config.agent.model_copy(
-                update={"self_check_min_steps": 99, "max_completion_nudges": 1}
-            )
-        }
+        update={"agent": config.agent.model_copy(update={"max_completion_nudges": 1})}
     )
     adapter = ScriptedAdapter(
         [
@@ -776,7 +764,6 @@ async def test_repeated_identical_calls_do_not_extend_budget(
                     "interactive_max_steps": 2,
                     "step_extension": 10,
                     "max_steps_ceiling": 20,
-                    "self_check_min_steps": 99,
                 }
             )
         }
@@ -813,7 +800,6 @@ async def test_final_answer_does_not_trigger_extra_self_check(
                 update={
                     "max_steps": 6,
                     "max_completion_nudges": 1,
-                    "self_check_min_steps": 2,
                 }
             )
         }
@@ -863,11 +849,7 @@ async def test_final_answer_does_not_trigger_extra_self_check(
 @pytest.mark.asyncio
 async def test_memory_cue_nudges_memory_write(config, store: Store, sample_repo: Path):
     config = config.model_copy(
-        update={
-            "agent": config.agent.model_copy(
-                update={"max_completion_nudges": 2, "self_check_min_steps": 99}
-            )
-        }
+        update={"agent": config.agent.model_copy(update={"max_completion_nudges": 2})}
     )
     adapter = ScriptedAdapter(
         [
@@ -910,11 +892,7 @@ async def test_memory_cue_nudges_memory_write(config, store: Store, sample_repo:
 @pytest.mark.asyncio
 async def test_empty_final_answer_is_nudged(config, store: Store, sample_repo: Path):
     config = config.model_copy(
-        update={
-            "agent": config.agent.model_copy(
-                update={"self_check_min_steps": 99, "max_completion_nudges": 1}
-            )
-        }
+        update={"agent": config.agent.model_copy(update={"max_completion_nudges": 1})}
     )
     adapter = ScriptedAdapter(
         [outcome(), outcome(text="Done.")],

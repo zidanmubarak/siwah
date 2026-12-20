@@ -850,6 +850,7 @@ class AgentLoop:
                         latency_ms=latency_ms,
                         usage=outcome.usage,
                         tool_names=[call.name for call in outcome.tool_calls],
+                        max_events=self.config.trace.max_events,
                     )
                 self.store.append_trajectory(
                     session.id,

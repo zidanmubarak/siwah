@@ -485,15 +485,6 @@ class Store:
         metadata["context_compacted_through"] = through_seq
         self.update_session(session_id, metadata=metadata)
 
-    def clear_context_summary(self, session_id: str) -> None:
-        session = self.get_session(session_id)
-        if session is None:
-            return
-        metadata = dict(session.metadata)
-        metadata.pop("context_summary", None)
-        metadata.pop("context_compacted_through", None)
-        self.update_session(session_id, metadata=metadata)
-
     def get_message_views(self, session_id: str) -> list[dict[str, Any]]:
         with self._lock:
             rows = self._connection.execute(
@@ -591,17 +582,6 @@ class Store:
             )
             views.sort(key=lambda item: item["seq"])
         return views
-
-    def last_usage_tokens(self, session_id: str) -> tuple[int, int]:
-        with self._lock:
-            row = self._connection.execute(
-                "SELECT input_tokens, cache_read_tokens FROM usage WHERE session_id = ?"
-                " ORDER BY id DESC LIMIT 1",
-                (session_id,),
-            ).fetchone()
-        if row is None:
-            return (0, 0)
-        return (int(row["input_tokens"]), int(row["cache_read_tokens"]))
 
     def last_context_input(self, session_id: str, provider: str, model: str) -> int | None:
         with self._lock:
@@ -948,6 +928,7 @@ class Store:
         latency_ms: float,
         usage: Usage,
         tool_names: list[str],
+        max_events: int | None = None,
     ) -> None:
         with self._lock:
             self._connection.execute(
@@ -968,6 +949,12 @@ class Store:
                     _now(),
                 ),
             )
+            if max_events is not None and max_events > 0:
+                self._connection.execute(
+                    "DELETE FROM traces WHERE session_id = ? AND id NOT IN ("
+                    " SELECT id FROM traces WHERE session_id = ? ORDER BY id DESC LIMIT ?)",
+                    (session_id, session_id, max_events),
+                )
             self._connection.commit()
 
     def list_traces(self, session_id: str, limit: int = 200) -> list[dict[str, Any]]:

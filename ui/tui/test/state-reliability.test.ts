@@ -87,12 +87,7 @@ let home: string
 let previousHome: string | undefined
 beforeAll(() => {
   previousHome = process.env.SIWAH_HOME
-  home = mkdtempSync(
-    join(
-      process.platform === "win32" ? "C:/Users/LENOVO/AppData/Local/Temp/opencode" : tmpdir(),
-      "siwah-state-reliability-",
-    ),
-  )
+  home = mkdtempSync(join(tmpdir(), "siwah-state-reliability-"))
   process.env.SIWAH_HOME = home
 })
 afterAll(() => {

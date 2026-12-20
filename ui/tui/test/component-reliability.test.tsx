@@ -1,5 +1,6 @@
 import { expect, spyOn, test } from "bun:test"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
   type Renderable,
@@ -118,10 +119,7 @@ function descendants(root: Renderable): Renderable[] {
 }
 
 function imageFile(): { dir: string; path: string } {
-  const root = process.env.LOCALAPPDATA
-    ? join(process.env.LOCALAPPDATA, "Temp", "opencode")
-    : (process.env.TMPDIR ?? process.env.TEMP ?? process.cwd())
-  const dir = mkdtempSync(join(root, "siwah-component-"))
+  const dir = mkdtempSync(join(tmpdir(), "siwah-component-"))
   const path = join(dir, "example.png")
   writeFileSync(path, Buffer.from("image fixture"))
   return { dir, path }

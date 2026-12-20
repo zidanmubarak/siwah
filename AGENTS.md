@@ -69,11 +69,19 @@ Do not modify these unless a maintainer explicitly asks and the change is
 reviewed as a human-owned change:
 
 - `src/siwah/kernel/`
+- `src/siwah/eval/`
+- `src/siwah/cli/`
 - `evals/`
 - `tests/kernel/`
 - `kernel.manifest.json`
-- the protected bootstrap, config, auth, and profile loaders enforced by the
-  kernel boundary
+- `src/siwah/__init__.py`, `__main__.py`, `version.py`, `config.py`, `auth.py`,
+  `paths.py`, `process.py`, `providers/profiles.py`, `providers/__init__.py`,
+  and `pyproject.toml`
+- the protected `src/siwah/adapt/*.py` modules listed in
+  `src/siwah/kernel/boundary.py` (`best_of_n.py` is not protected)
+
+The authoritative list is `src/siwah/kernel/boundary.py`; keep this summary and
+the docs aligned with it.
 
 Do not run `siwah kernel manifest --write` to silence a mismatch. A mismatch is a
 security signal. If a version bump legitimately changes a protected file, leave

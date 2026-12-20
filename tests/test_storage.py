@@ -22,6 +22,26 @@ def test_image_attachments_roundtrip_and_openai_parts(store: Store):
     ]
 
 
+def test_trace_retention_keeps_the_newest_rows(store: Store):
+    session = store.create_session(cwd=".", model="mock/model-a")
+    for index in range(5):
+        store.record_trace(
+            session_id=session.id,
+            step_id=f"step_{index}",
+            provider="mock",
+            model="model-a",
+            latency_ms=1.0,
+            usage=Usage(input_tokens=1, output_tokens=1),
+            tool_names=[],
+            max_events=3,
+        )
+    assert [row["step_id"] for row in store.list_traces(session.id)] == [
+        "step_2",
+        "step_3",
+        "step_4",
+    ]
+
+
 def test_sessions_messages_fts_and_usage(store: Store):
     session = store.create_session(cwd=".", model="mock/model-a", title="Demo")
     assert store.get_session(session.id) is not None

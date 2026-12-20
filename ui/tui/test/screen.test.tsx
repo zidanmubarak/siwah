@@ -1143,7 +1143,7 @@ test("/mcp displays known servers before their connection check finishes", async
 
 test("session dialog keeps long titles and paths in columns", async () => {
   const store = readyStore()
-  const cwd = "C:\\Users\\LENOVO\\projects\\siwah\\a-very-long-workspace-name"
+  const cwd = "C:\\Users\\USER01\\projects\\siwah\\a-very-long-workspace-name"
   const previous = process.env.SIWAH_WORKSPACE
   process.env.SIWAH_WORKSPACE = cwd
   store.messages([])
@@ -1161,7 +1161,7 @@ test("session dialog keeps long titles and paths in columns", async () => {
     {
       id: "other_project",
       title: "Other project session",
-      cwd: "C:\\Users\\LENOVO\\projects\\another-repo",
+      cwd: "C:\\Users\\USER01\\projects\\another-repo",
       mode: "build",
       model: "mock/model-a",
       status: "active",

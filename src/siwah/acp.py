@@ -174,8 +174,9 @@ class AcpServer:
         finally:
             if self._tasks.get(session.id) is task:
                 self._tasks.pop(session.id, None)
-        stop = "end_turn" if result.error is None else "max_turn_requests"
-        return self._result(request_id, {"stopReason": stop})
+        if result.error is not None:
+            return self._error(request_id, -32603, f"prompt failed: {result.error}")
+        return self._result(request_id, {"stopReason": "end_turn"})
 
     async def _run(self, session: Session, text: str, emit: EventSink) -> RunResult:
         if self._runner is not None:

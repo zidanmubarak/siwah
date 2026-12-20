@@ -42,6 +42,7 @@ class EvolutionTrigger:
         state_path: Path | None = None,
         environ: dict[str, str] | None = None,
         audit: Callable[..., dict[str, Any]] = audit_event,
+        max_allowance: float = 1.0,
     ) -> None:
         self.config = config
         self.enabled = enabled
@@ -49,6 +50,7 @@ class EvolutionTrigger:
         self.state_path = state_path or trigger_state_path()
         self.environ = environ if environ is not None else os.environ
         self.audit = audit
+        self.max_allowance = max_allowance
 
     def after_session(
         self, store: Store, session_id: str, *, now: datetime | None = None
@@ -80,6 +82,13 @@ class EvolutionTrigger:
             return TriggerDecision(False, "auto evolution is off")
         if is_paused():
             return TriggerDecision(False, "evolution is paused")
+        # The trigger never opts into paid evaluation on its own: the daemon
+        # environment must already have SIWAH_LIVE=1, and the spawned cycle
+        # receives an explicit allowance cap from the configured budget.
+        if self.environ.get("SIWAH_LIVE") != "1":
+            return TriggerDecision(False, "live evaluation is not enabled")
+        if self.max_allowance <= 0:
+            return TriggerDecision(False, "evolution allowance is not configured")
         previous = self._read_state()
         if previous is not None:
             last = previous.get("last_trigger")
@@ -116,12 +125,24 @@ class EvolutionTrigger:
             json.dumps({"last_trigger": now.isoformat()}, indent=2) + "\n",
         )
 
+    def _command(self) -> list[str]:
+        return [
+            sys.executable,
+            "-m",
+            "siwah",
+            "evolve",
+            "--live",
+            "--max-allowance",
+            f"{self.max_allowance:g}",
+        ]
+
     def _spawn(self) -> None:
         env = dict(os.environ)
         env["SIWAH_EVOLUTION_CHILD"] = "1"
         env["SIWAH_EVOLVE_AUTO"] = "0"
+        env["SIWAH_LIVE"] = "1"
         subprocess.Popen(
-            [sys.executable, "-m", "siwah", "evolve"],
+            self._command(),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,

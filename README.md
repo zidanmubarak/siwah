@@ -256,8 +256,9 @@ cannot launch further children, and read-only batches can run in parallel.
 MCP servers are configured in `~/.siwah/harness/mcp.json` or managed with
 `siwah mcp add`, `list`, `status`, `show`, and `remove`. The client supports
 stdio and streamable HTTP, follows tool pagination, and treats every MCP
-description and result as untrusted data. Resources, prompts, sampling, and
-server-initiated requests are out of scope.
+description and result as untrusted data. Resources and prompts are available
+through `mcp_resources` and `mcp_prompts`; sampling and server-initiated
+requests are out of scope.
 
 Hooks live in `~/.siwah/harness/hooks/*.json`; a `PreToolUse` hook can deny a
 call, while `PostToolUse` and session hooks can add context. Custom slash
@@ -282,8 +283,10 @@ and the local fallback is explicitly non-isolated. Sandboxed background commands
 fail closed rather than running unsandboxed.
 
 `siwah run --ultra N` runs 2–5 attempts in separate git worktrees and applies the
-first passing attempt to a clean main worktree. It requires a clean repository
-and does not silently spend allowance.
+first passing attempt to a clean main worktree. It requires a clean repository.
+Plain mode buffers each attempt and prints labeled transcripts after the race;
+JSON events include `attempt` and `attempt_session_id`. A shared budget from
+`--max-allowance` or `agent.interactive_max_spend` caps all attempts together.
 
 `siwah acp` starts an ACP v1 stdio bridge for editors. It advertises text prompts;
 requests needing interactive approval are denied because client permission
@@ -354,11 +357,14 @@ tagged, and the canary monitor records samples against configured thresholds.
 A privacy or config preflight failure no longer consumes a cycle; use
 `siwah evolve --reset-cooldown` if an older failed cycle left a cooldown behind.
 
-Automatic post-session evolution is available when `[evolution].auto` is enabled
-and the session signals and cooldown conditions are met. It does not opt into
-paid live evaluation by itself. Production canary sampling is not connected
-end-to-end, so automatic post-session rollback is not a guarantee. Use explicit
-`--live` cycles when you need strict control.
+Automatic post-session evolution is opt-in: `[evolution].auto` defaults to
+`false`, and enabling it still requires `SIWAH_LIVE=1` in the daemon environment
+plus a configured model. The trigger spawns a bounded live cycle with
+`--max-allowance` from the configured budget; without live evaluation it is
+skipped without consuming the cooldown. Daemon runs against an active canary tag
+feed the canary monitor, and a threshold breach rolls the harness repository
+back automatically. Headless `siwah run` sessions and Level 2 cycles do not feed
+the canary monitor.
 
 Kill switches: `SIWAH_EVOLVE=off`, `SIWAH_EVOLVE_AUTO=0`, and
 `siwah evolve --pause`. The default budget allows 1.0 allowance per cycle, three
@@ -370,10 +376,12 @@ wall time. See [Evolution](docs/EVOLUTION.md).
 - The path guard is an **application-level guard**. A deliberately malicious
   `bash` command can still write outside the workspace unless the opt-in sandbox
   is configured. The local sandbox fallback is not isolation.
-- The 1.5.4 provider adapter is OpenAI Chat Completions-compatible only.
-- Evolution's canary and automatic rollback path is not end-to-end; production
-  session sampling is not connected. Level 2 recovery from a delayed daemon boot
-  failure is not fully journaled.
+- The built-in provider adapter families are OpenAI Chat Completions-compatible
+  providers and the ChatGPT-plan Responses adapter. Other Responses API
+  providers are not implemented yet.
+- Canary sampling covers level 0/1 promotions from daemon sessions; headless
+  `siwah run` sessions and Level 2 cycles do not feed it. Level 2 recovery from
+  a delayed daemon boot failure is not fully journaled.
 - ACP is minimal: text prompts only, no client permission dialogs, no
   `loadSession`, and no filesystem/terminal methods.
 - macOS Terminal and iTerm2 were not verified for 1.5.1. Windows Terminal, tmux,
@@ -411,9 +419,10 @@ siwah (launcher)
 - `evals/` — protected golden, heldout, and trap fixtures.
 
 The daemon owns one active run per session. Clients never call providers
-directly. Protected paths include `src/siwah/kernel/`, `evals/`,
-`tests/kernel/`, `kernel.manifest.json`, and the CLI, bootstrap, config, auth,
-and profile loaders needed to enforce them. See
+directly. Protected paths are enumerated in
+`src/siwah/kernel/boundary.py`: the kernel, `src/siwah/eval/`, `src/siwah/cli/`,
+most of `src/siwah/adapt/`, `evals/`, `tests/kernel/`, `kernel.manifest.json`,
+and the bootstrap/config/auth/profile loaders and `pyproject.toml`. See
 [Architecture](docs/ARCHITECTURE.md) and the [protocol](docs/PROTOCOL.md).
 
 ## Development
@@ -436,18 +445,17 @@ and [Releasing](docs/RELEASING.md).
 ## Status and roadmap
 
 `1.5.4` is the current public release. The source bootstrap is the supported
-install. Near-term work focuses on connecting production canary sampling and
-rollback, completing delayed-boot recovery for Level 2, broader provider
-families, stronger isolation, and macOS terminal verification. No dates are
-promised. See [CHANGELOG.md](CHANGELOG.md).
+install. Near-term work focuses on delayed-boot recovery for Level 2, broader
+provider families, stronger isolation, and macOS terminal verification. No
+dates are promised. See [CHANGELOG.md](CHANGELOG.md).
 
 ## Contributing
 
 Issues and pull requests are welcome. During 1.0.x, accepted changes may be
 ported to the maintainers' canonical development tree before a release, so your
 change may land in a later sync rather than as a direct merge. Read
-[CONTRIBUTING.md](CONTRIBUTING.md) first. Do not change `src/siwah/kernel/`,
-`evals/`, `tests/kernel/`, or `kernel.manifest.json` without maintainer approval.
+[CONTRIBUTING.md](CONTRIBUTING.md) first. Do not change a protected path listed
+in `src/siwah/kernel/boundary.py` without maintainer approval.
 
 For security reports, follow [SECURITY.md](SECURITY.md). Do not include API
 keys, tokens, or private data in an issue.

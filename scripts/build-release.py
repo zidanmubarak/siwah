@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import hashlib
 import os
-import platform
 import shutil
 import subprocess
 import sys
@@ -17,6 +16,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / "dist"
 TUI = ROOT / "ui" / "tui"
+sys.path.insert(0, str(ROOT / "src"))
+
+from siwah.tui_install import release_asset_name  # noqa: E402
 
 
 def main() -> int:
@@ -34,9 +36,7 @@ def main() -> int:
         _run([str(bun), "run", "build"], cwd=TUI, env=env)
         source = TUI / "dist" / build_name
         if source.is_file():
-            target = DIST / f"siwah-tui-{platform.system().lower()}-{platform.machine().lower()}"
-            if sys.platform == "win32":
-                target = target.with_suffix(".exe")
+            target = DIST / release_asset_name()
             shutil.copy2(source, target)
             try:
                 shutil.copy2(source, TUI / "dist" / binary_name)

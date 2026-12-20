@@ -63,7 +63,7 @@ supervisor and the request carries `X-Siwah-Challenge`, the response includes
 | `GET` | `/v1/meta` | Handshake and capabilities |
 | `GET` | `/v1/health` | Health and optional supervisor proof |
 | `GET` | `/v1/models` | Model catalog and capability profiles |
-| `GET` | `/v1/events/schema` | Event envelope schema |
+| `GET` | `/v1/events/schema` | One example envelope per event type (`type` identifies the event, `data` shows its payload shape) |
 | `GET` | `/v1/openapi.json` | OpenAPI 3.1 document (inspected by tooling and tests) |
 | `POST` | `/v1/sessions` | Create a session (`cwd`, `model`, `mode`, `title`) |
 | `GET` | `/v1/sessions` | List sessions |
@@ -179,33 +179,41 @@ uses the sequence number. `seq` is monotonic per session.
 | `status` | `{state: "idle" \| "running" \| "waiting_permission" \| "aborting", phase?: "finishing_hooks"}` |
 | `message.start` | `{message_id, role}` |
 | `message.delta` | `{message_id, text}` |
-| `message.end` | `{message_id, finish_reason}` |
+| `message.end` | `{message_id, step_id?, finish_reason}` |
 | `message.reset` | `{message_id}` — clear transient output before a retry |
 | `reasoning.delta` | `{message_id, text}` |
 | `provider.retry` | `{provider, model, attempt, max_attempts, delay_s, code, message}` |
-| `tool.start` | `{tool_call_id, name, arguments_summary, started_at}` |
-| `tool.progress` | `{tool_call_id, chunk}` |
+| `tool.start` | `{message_id, tool_call_id, name, arguments_summary}` |
+| `tool.progress` | `{tool_call_id, chunk}` — foreground shell output while the command runs |
 | `subagent.start` | `{task_call_id, session_id, subagent, description}` |
 | `subagent.event` | `{task_call_id, session_id, subagent, event, data}` |
 | `subagent.end` | `{task_call_id, session_id, subagent, status, text?, allowance?, error?}` |
 | `job.started`, `job.progress`, `job.completed` | `{id, tool_call_id, command, status, returncode, started_at, lines_read, output_tail?}` |
-| `tool.end` | `{tool_call_id, status, exit_code?, duration_ms, output_summary, output_handle?}` |
+| `tool.end` | `{message_id, tool_call_id, name, status, duration_ms, output, output_summary, output_handle, edited, error, error_kind}` |
 | `permission.request` | `{request_id, tool_call_id, kind, preview, patterns, choices}` |
 | `permission.resolved` | `{request_id, decision, reason?}` |
-| `question.request` | `{request_id, tool_call_id, header?, question, options, multiple, allow_custom}` |
+| `question.request` | `{request_id, tool_call_id, header?, question, options: [{label, description?}], multiple, allow_custom}` |
 | `question.resolved` | `{request_id, reason}` with reason `answered`, `dismissed`, `cancelled`, or `timeout` |
 | `background.result` | `{kind, actor_id, status, title, tool_call_id?}` for a completed subagent or shell job |
 | `diff` | `{path, patch, view_hint}` |
-| `todo.update` | `{items: [{id, text, state}]}` |
-| `usage` | `{step_id, model, input, output, reasoning, cache_read, allowance, cost?, allowance_reported?, cost_reported?, billing_source}` |
+| `todo.update` | `{items: [{id, content, status}]}` |
+| `usage` | `{step_id, model, input_tokens, output_tokens, reasoning_tokens, cache_read_tokens, cache_write_tokens, allowance, cost, allowance_reported, cost_reported, list_cost, billing_source, session_allowance}` |
 | `checkpoint` | `{id, label?, commit, created_at}` |
-| `context` | `{tokens, percent, context_window, estimated?, pruned, compacted}` |
+| `context` | `{tokens, percent, context_window, estimated, pruned, compacted}` |
+| `context.compact` | `{through_seq, summary, tokens}` |
 | `verifier` | `{status, verdict?, summary?, attempt?, new_failures?}` |
 | `plan` | `{path, content}` |
-| `evolution.event` | `{kind, candidate_id?, tag?, score?, status}` |
+| `evolution.event` | `{kind, tag?, reason?, ok?, reasons?, sessions?, error?}` with kind `triggered`, `canary`, `canary_rollback`, or `canary_error` |
 | `error` | `{code, message, retryable, details?}` |
-| `run.end` | `{run_id, reason}` |
+| `run.end` | `{reason, error?}` |
 | `heartbeat` | `{state: "heartbeat"}` |
+| `steering.applied` | `{message_id, content}` |
+| `steering.dropped` | `{message_id, content}` |
+| `budget.warning` | `{kind, message, reported_spend, limit, unreported_responses}` |
+| `budget.extended` | `{previous_limit, new_limit, ceiling, steps}` |
+| `completion.check` | `{status, reason?, attempt?, unfinished?, steps?}` |
+| `escalation` | `{from, to, reason, failures}` |
+| `queue.changed` | `{items}` for legacy queued prompts |
 
 Deltas are append-only. A client must tolerate duplicate IDs (apply
 idempotently) and out-of-order reconnects. The server does not emit a delta after

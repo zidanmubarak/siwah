@@ -63,6 +63,21 @@ def test_release_asset_name_and_checksum(monkeypatch):
         tui_install._expected_checksum("not a checksum\n", "missing")
 
 
+def test_release_asset_name_covers_every_supported_platform():
+    cases = {
+        ("win32", "AMD64"): "siwah-tui-windows-amd64.exe",
+        ("win32", "x86_64"): "siwah-tui-windows-amd64.exe",
+        ("darwin", "arm64"): "siwah-tui-darwin-arm64",
+        ("darwin", "x86_64"): "siwah-tui-darwin-x64",
+        ("linux", "x86_64"): "siwah-tui-linux-x86_64",
+        ("linux", "aarch64"): "siwah-tui-linux-aarch64",
+    }
+    for (system, machine), expected in cases.items():
+        assert tui_install.asset_name(system, machine) == expected
+    with pytest.raises(tui_install.TuiInstallError):
+        tui_install.asset_name("darwin", "ppc64")
+
+
 def test_ensure_tui_binary_verifies_and_installs(tmp_path: Path, monkeypatch):
     payload = b"tui-binary"
     asset = tui_install.release_asset_name()

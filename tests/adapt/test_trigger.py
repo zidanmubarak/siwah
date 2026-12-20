@@ -26,7 +26,7 @@ def test_trigger_fires_on_error_signal_and_respects_cooldown(store: Store, tmp_p
         EvolutionConfig(auto=True, min_sessions=3, cooldown_minutes=60),
         spawn=lambda: spawned.append(True),
         state_path=tmp_path / "trigger.json",
-        environ={},
+        environ={"SIWAH_LIVE": "1"},
         audit=lambda event, data: events.append((event, data)) or {},
     )
     now = datetime(2026, 11, 9, 10, 0, tzinfo=UTC)
@@ -57,7 +57,7 @@ def test_trigger_respects_kill_switch_pause_and_auto_off(store: Store, tmp_path:
     )
     assert not trigger.after_session(store, ids[0]).triggered
 
-    trigger.environ = {}
+    trigger.environ = {"SIWAH_LIVE": "1"}
     set_paused(True)
     assert not trigger.after_session(store, ids[0]).triggered
     set_paused(False)
@@ -67,6 +67,37 @@ def test_trigger_respects_kill_switch_pause_and_auto_off(store: Store, tmp_path:
     assert spawned == []
 
 
+def test_trigger_requires_live_evaluation_to_be_enabled(store: Store, tmp_path: Path):
+    ids = _seed_sessions(store)
+    spawned: list[bool] = []
+    trigger = EvolutionTrigger(
+        EvolutionConfig(auto=True, min_sessions=3),
+        spawn=lambda: spawned.append(True),
+        state_path=tmp_path / "trigger.json",
+        environ={},
+    )
+    decision = trigger.after_session(store, ids[0])
+    assert not decision.triggered
+    assert decision.reason == "live evaluation is not enabled"
+    assert spawned == []
+
+
+def test_trigger_spawns_a_bounded_live_cycle(store: Store, tmp_path: Path):
+    ids = _seed_sessions(store)
+    trigger = EvolutionTrigger(
+        EvolutionConfig(auto=True, min_sessions=3),
+        spawn=lambda: None,
+        state_path=tmp_path / "trigger.json",
+        environ={"SIWAH_LIVE": "1"},
+        max_allowance=1.5,
+    )
+    command = trigger._command()
+    assert command[1:4] == ["-m", "siwah", "evolve"]
+    assert "--live" in command
+    assert command[command.index("--max-allowance") + 1] == "1.5"
+    assert trigger.after_session(store, ids[0]).triggered
+
+
 def test_trigger_needs_enough_sessions_without_a_severe_signal(store: Store, tmp_path: Path):
     session = store.create_session(cwd=str(Path.cwd()), model="mock/model-a")
     spawned: list[bool] = []
@@ -74,7 +105,7 @@ def test_trigger_needs_enough_sessions_without_a_severe_signal(store: Store, tmp
         EvolutionConfig(auto=True, min_sessions=3),
         spawn=lambda: spawned.append(True),
         state_path=tmp_path / "trigger.json",
-        environ={},
+        environ={"SIWAH_LIVE": "1"},
     )
     decision = trigger.after_session(store, session.id)
     assert not decision.triggered

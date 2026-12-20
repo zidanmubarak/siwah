@@ -46,6 +46,22 @@ async def test_acp_obeys_configured_tool_permission_mode(
 
 
 @pytest.mark.asyncio
+async def test_acp_prompt_failure_returns_a_json_rpc_error(config, store):
+    async def runner(session, _text, _emit):
+        return RunResult(session_id=session.id, error="provider unavailable")
+
+    server = AcpServer(config, store, runner=runner)
+    session = store.create_session(cwd=".", model="mock/model-a")
+
+    response = await server._prompt(session, "hello", "request-1")
+
+    assert response is not None
+    assert response["id"] == "request-1"
+    assert response["error"]["code"] == -32603
+    assert "provider unavailable" in response["error"]["message"]
+
+
+@pytest.mark.asyncio
 async def test_acp_rejects_overlapping_prompts_without_losing_cancel_target(
     config, store, sample_repo
 ):

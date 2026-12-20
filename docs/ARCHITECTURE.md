@@ -42,7 +42,7 @@ three times.
 
 | Layer | Contents | Who may change it |
 |---|---|---|
-| **Kernel** | `src/siwah/kernel/`, `evals/`, `tests/kernel/`, `kernel.manifest.json`, and the CLI/bootstrap/config/auth/profile loaders needed to enforce them | Humans only; protected from agent writes |
+| **Kernel** | `src/siwah/kernel/`, `src/siwah/eval/`, `src/siwah/cli/`, protected `src/siwah/adapt/` modules, `evals/`, `tests/kernel/`, `kernel.manifest.json`, `pyproject.toml`, and the bootstrap/config/auth/profile loaders listed in `src/siwah/kernel/boundary.py` | Humans only; protected from agent writes |
 | **Core** | The rest of `src/siwah/` | Evolution Level 2, through a worktree and the full gate |
 | **Harness data** | `~/.siwah/harness/` (a git repository) | The agent and the user, through Level 0–1 evolution or direct editing |
 
@@ -111,17 +111,19 @@ provider-side prompt caching work. Large tool output is offloaded to a file and
 replaced by a handle. Context pruning and structured compaction keep long
 sessions within the model window.
 
-One session has at most one active run. Additional prompts are queued in memory
-(up to 16 per session) and start when the active run ends. Cancellation is
-cooperative: the daemon stops scheduling steps, cancels the provider stream,
-emits `run.end`, and leaves the session resumable.
+One session has at most one active run. Prompts submitted during an active run
+become steering corrections; legacy queued prompts are still drained for
+compatibility when present. Cancellation is cooperative: the daemon stops
+scheduling steps, cancels the provider stream, emits `run.end`, and leaves the
+session resumable.
 
 ## Provider layer
 
-Providers are configuration, not code. In 1.5.4 the implemented adapter family is
-`openai_chat`; other families are rejected at startup. The adapter normalizes
-content, reasoning, tool calls, usage, errors, and finish events into one
-internal schema, so the loop does not branch on the provider.
+Providers are configuration, not code. The implemented adapter families are
+`openai_chat` and `openai_responses`; the Responses adapter currently accepts
+only the ChatGPT-plan preset, and other families are rejected at startup. The
+adapter normalizes content, reasoning, tool calls, usage, errors, and finish
+events into one internal schema, so the loop does not branch on the provider.
 
 Design rules:
 
@@ -240,9 +242,10 @@ protected paths, UI changes, kernel tests, removed test lines, credentials, and
 guard relaxation; limits a candidate to five files and 200 changed lines; and
 runs tests, lint, type checks, a CLI smoke boot, and T0–T3 evaluation.
 
-The canary monitor persists its state, but production session sampling is not
-connected end-to-end. Do not treat automatic post-session rollback as a
-guarantee. See [Evolution](EVOLUTION.md).
+Daemon runs against an active canary tag feed the monitor, and a threshold
+breach rolls the harness repository back automatically. Headless `siwah run`
+sessions and Level 2 cycles do not feed the monitor. See
+[Evolution](EVOLUTION.md).
 
 ## TUI
 
@@ -276,9 +279,11 @@ If no binary and no Bun source are available, `siwah` exits with a clear message
 
 ## Known architectural gaps
 
-- Only the `openai_chat` provider family is implemented.
+- The built-in adapter families are `openai_chat` and the ChatGPT-plan
+  `openai_responses` preset; other Responses API providers are not implemented.
 - The daemon speaks loopback TCP; unix sockets are not implemented.
-- Evolution canary sampling and automatic rollback are not end-to-end.
+- Canary sampling covers daemon sessions for Level 0/1 promotions; headless
+  `siwah run` sessions and Level 2 cycles do not feed it.
 - Level 2 recovery from a delayed daemon boot failure is not fully journaled.
 - ACP lacks interactive permission dialogs, `loadSession`, and filesystem or
   terminal methods.

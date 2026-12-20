@@ -429,11 +429,9 @@ step_extension = 50
 max_steps_ceiling = 300
 stall_limit = 8
 max_completion_nudges = 2
-self_check_min_steps = 12
 tool_output_limit = 100000
 bash_timeout_s = 300
 web_timeout_s = 30
-max_retries = 2
 # effort = "high"
 ```
 
@@ -446,11 +444,9 @@ max_retries = 2
 | `max_steps_ceiling` | `300` | Upper bound for progress-based extensions. |
 | `stall_limit` | `8` | Repeated unproductive steps before the stall guard stops a run. |
 | `max_completion_nudges` | `2` | Completion nudges for memory cues and final checks. |
-| `self_check_min_steps` | `12` | Retained for compatibility; no longer affects completion. |
 | `tool_output_limit` | `100000` | Characters before tool output is offloaded to a file handle. |
 | `bash_timeout_s` | `300` | Default shell command timeout in seconds; the bash tool caps it at 600. |
 | `web_timeout_s` | `30` | Default web fetch timeout. |
-| `max_retries` | `2` | Model retry budget. |
 | `effort` | unset | Default reasoning effort: `minimal`, `low`, `medium`, `high`, `xhigh`, or `max`. |
 
 Interactive runs have no step cap by default. They continue until the agent
@@ -465,7 +461,9 @@ continuations, paid compaction, subagents, and background review. The TUI warns
 at 80 percent and when provider usage is missing. Usage arrives after a
 response, so that response may exceed the cap before Siwah stops further work.
 The cap covers reported spending within this task. Provider account balances
-and context-window compaction have their own behavior.
+and context-window compaction have their own behavior. `siwah run` honors the
+same setting as a headless cap; pass `--max-allowance` to override it for one
+run. With `--ultra`, one shared budget caps all attempts together.
 
 ## Verifier
 
@@ -579,7 +577,8 @@ max_error_rate_increase = 0.15
 max_correction_rate_increase = 0.15
 
 [evolution]
-auto = true
+# Opt-in: also requires SIWAH_LIVE=1 in the daemon environment.
+auto = false
 min_sessions = 3
 cooldown_minutes = 60
 ```
@@ -592,9 +591,14 @@ cooldown_minutes = 60
   within two percentage points, a defined gain condition, a cost ratio cap, and
   the number of runs per task.
 - `canary` sets the sample count and the tolerated increase in error and
-  correction rates.
-- `evolution.auto` controls the post-session trigger, subject to
-  `min_sessions` and `cooldown_minutes`.
+  correction rates. Daemon runs against an active canary tag feed the monitor;
+  a threshold breach rolls the harness repository back automatically.
+- `evolution.auto` is opt-in and defaults to `false`. When enabled, the
+  post-session trigger also requires `SIWAH_LIVE=1` in the daemon environment,
+  a configured model, and a positive `budget.max_allowance_per_cycle`. It spawns
+  `siwah evolve --live --max-allowance <budget>` subject to `min_sessions` and
+  `cooldown_minutes`; without live evaluation it is skipped without consuming
+  the cooldown.
 
 See [Evolution](EVOLUTION.md) for how these values are used and what is not
 guaranteed.
@@ -606,7 +610,6 @@ guaranteed.
 enabled = true
 max_steps = 0
 max_allowance = 0.2
-max_depth = 1
 
 [jobs]
 max_jobs = 8
@@ -640,7 +643,7 @@ max_events = 2000
   value caps the child session independently. `max_steps = 0` and
   `max_allowance = 0` let a subagent run until it finishes, subject to the
   parent's own task budget when one is active.
-- `subagents.max_depth = 1` means children cannot launch further children.
+- Children cannot launch further children; `task` is not available to subagents.
 - Jobs are process-local. They do not survive a daemon restart.
 - Cron jobs persist in `~/.siwah/harness/cron.json`; automatic execution is
   opt-in through `[cron].enabled`. The daemon runs one job at a time with an
@@ -651,7 +654,8 @@ max_events = 2000
   were created with `--allow bash`, `--allow write`, or `--allow network`.
 - Escalation is opt-in and emits a visible event when it switches models.
 - Traces store per-step model, latency, token, allowance, and tool data. View
-  them with `siwah trace <session-id>`.
+  them with `siwah trace <session-id>`. `trace.max_events` bounds retained rows
+  per session; older rows are pruned as new steps arrive.
 
 ## TUI themes
 

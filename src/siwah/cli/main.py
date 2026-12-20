@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import io
 import json
 import os
 import shutil
@@ -14,7 +15,7 @@ import webbrowser
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import cast, get_args
+from typing import Any, cast, get_args
 
 import httpx
 import typer
@@ -49,6 +50,7 @@ from ..core.cron import (
     run_lock,
 )
 from ..core.storage import Store
+from ..core.task_budget import TaskBudget
 from ..core.types import Message, ModelInfo, ProviderEvent
 from ..harness.bootstrap import ensure_harness
 from ..harness.lessons import format_lessons, read_lessons, search_lessons
@@ -231,6 +233,11 @@ def run(
     max_steps: int | None = typer.Option(
         None, "--max-steps", help="Hard model-step limit; 0 disables the cap."
     ),
+    max_allowance: float | None = typer.Option(
+        None,
+        "--max-allowance",
+        help="Cap provider-reported allowance or USD cost for this run.",
+    ),
     ultra: int | None = typer.Option(
         None, "--ultra", min=2, max=5, help="Run N best-of-N attempts in git worktrees."
     ),
@@ -274,6 +281,10 @@ def run(
         config = config.model_copy(
             update={"agent": config.agent.model_copy(update={"effort": normalized})}
         )
+    if max_allowance is not None and max_allowance <= 0:
+        typer.echo("--max-allowance must be greater than 0", err=True)
+        raise typer.Exit(2)
+    spend_limit = max_allowance if max_allowance is not None else config.agent.interactive_max_spend
     workspace = cwd.expanduser().resolve() if cwd is not None else Path.cwd().resolve()
     if not workspace.is_dir():
         typer.echo(f"Workspace does not exist: {workspace}", err=True)
@@ -306,8 +317,18 @@ def run(
     )
 
     async def execute():
+        task_budget: TaskBudget | None = None
+        if ultra is not None and spend_limit is not None:
+
+            async def notify_budget(data: dict[str, Any]) -> None:
+                await renderer.emit("budget.warning", data)
+
+            task_budget = TaskBudget(spend_limit, notify_budget)
+
         try:
             if ultra is not None:
+                buffers: dict[int, io.StringIO] = {}
+                permission_lock = asyncio.Lock()
 
                 async def attempt(path: Path, index: int):
                     child = store.create_session(
@@ -315,19 +336,91 @@ def run(
                         model=model or config.roles.main,
                         title=f"ultra {index + 1}: {prompt[:60]}",
                     )
+                    attempt_emit: Any
+                    permission_resolver: Any
+                    ask_user: Any
+                    if json_output:
+
+                        async def json_emit(
+                            event_type: str,
+                            data: dict[str, Any],
+                            _index: int = index,
+                            _session_id: str = child.id,
+                        ) -> None:
+                            await renderer.emit(
+                                event_type,
+                                {
+                                    **data,
+                                    "attempt": _index + 1,
+                                    "attempt_session_id": _session_id,
+                                },
+                            )
+
+                        attempt_emit = json_emit
+                        permission_resolver = renderer.ask_permission
+                        ask_user = None
+                    else:
+                        buffer = io.StringIO()
+                        buffers[index] = buffer
+                        attempt_renderer = PlainRenderer(
+                            show_reasoning=show_reasoning, stream=buffer
+                        )
+                        prompt_renderer = PlainRenderer(
+                            show_reasoning=show_reasoning,
+                            label=f"[attempt {index + 1}] ",
+                        )
+
+                        async def buffered_emit(
+                            event_type: str,
+                            data: dict[str, Any],
+                            _renderer: PlainRenderer = attempt_renderer,
+                        ) -> None:
+                            await _renderer.emit(event_type, data)
+
+                        attempt_emit = buffered_emit
+
+                        async def plain_permission_resolver(
+                            request, request_id, _renderer: PlainRenderer = prompt_renderer
+                        ):
+                            async with permission_lock:
+                                return await _renderer.ask_permission(request, request_id)
+
+                        async def plain_ask_user(
+                            question,
+                            tool_call_id=None,
+                            _renderer: PlainRenderer = prompt_renderer,
+                        ):
+                            async with permission_lock:
+                                return await _renderer.ask_user(question, tool_call_id)
+
+                        permission_resolver = plain_permission_resolver
+                        ask_user = plain_ask_user
+
                     result = await agent.run(
                         child,
                         prompt,
-                        emit=renderer.emit,
-                        permission_resolver=renderer.ask_permission,
-                        ask_user=None if json_output else renderer.ask_user,  # type: ignore[union-attr]
+                        emit=attempt_emit,
+                        permission_resolver=permission_resolver,
+                        ask_user=ask_user,
                         model_override=model,
                         max_steps=max_steps,
                         extend_budget=max_steps is None or max_steps == 0,
+                        task_budget=task_budget,
                     )
                     return result.error is None
 
-                return await BestOfN(workspace, runner=attempt, attempts=ultra).run()
+                result = await BestOfN(workspace, runner=attempt, attempts=ultra).run()
+                if not json_output:
+                    for item in result.attempts:
+                        text = buffers.get(item.index)
+                        content = text.getvalue().rstrip() if text is not None else ""
+                        typer.echo(
+                            f"--- attempt {item.index + 1} "
+                            f"({'pass' if item.passed else 'fail'}) ---"
+                        )
+                        if content:
+                            typer.echo(content)
+                return result
             return await agent.run(
                 session,
                 prompt,
@@ -337,6 +430,7 @@ def run(
                 model_override=model,
                 max_steps=max_steps,
                 extend_budget=max_steps is None or max_steps == 0,
+                max_allowance=spend_limit,
             )
         finally:
             close_jobs = getattr(agent, "close_jobs", None)
@@ -353,9 +447,10 @@ def run(
     if ultra is not None:
         assert isinstance(result, BestOfNResult)
         if not json_output:
-            typer.echo(f"best-of-n: {result.status} (winner {result.winner})")
+            winner = "no winner" if result.winner is None else f"winner {result.winner + 1}"
+            typer.echo(f"best-of-n: {result.status} ({winner})")
             for attempt in result.attempts:
-                typer.echo(f"  attempt {attempt.index}: {'pass' if attempt.passed else 'fail'}")
+                typer.echo(f"  attempt {attempt.index + 1}: {'pass' if attempt.passed else 'fail'}")
             if result.reason:
                 typer.echo(result.reason)
         if result.status != "promoted":

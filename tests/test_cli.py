@@ -17,7 +17,7 @@ from siwah.cli import main as cli_main
 from siwah.cli import serve as cli_serve
 from siwah.cli.main import app
 from siwah.cli.plain_ui import PlainRenderer
-from siwah.config import AuthConfig, Config, ProviderConfig, RolesConfig
+from siwah.config import AgentConfig, AuthConfig, Config, ProviderConfig, RolesConfig
 from siwah.core import loop as agent_loop
 from siwah.kernel.supervisor import STATE_DATABASE_CORRUPT_EXIT
 from siwah.paths import state_path
@@ -441,6 +441,62 @@ def test_skills_and_memory_commands(tmp_path: Path, monkeypatch):
     memory = runner.invoke(app, ["memory", "show", "--cwd", str(tmp_path)])
     assert memory.exit_code == 0
     assert "CLI memory content." in memory.stdout
+
+
+def test_run_rejects_non_positive_max_allowance(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("SIWAH_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(cli_main, "load_config", lambda: Config())
+    result = CliRunner().invoke(
+        app, ["run", "hello", "--max-allowance", "0", "--cwd", str(tmp_path)]
+    )
+    assert result.exit_code == 2
+    assert "--max-allowance must be greater than 0" in result.output
+
+
+def test_run_uses_configured_spend_cap_headless(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("SIWAH_HOME", str(tmp_path / "home"))
+    config = Config(
+        providers={
+            "mock": ProviderConfig(
+                api="openai_chat",
+                base_url="https://mock.invalid/v1",
+                auth=AuthConfig(scheme="none"),
+            )
+        },
+        roles=RolesConfig(main="mock/model-a"),
+        agent=AgentConfig(interactive_max_spend=0.25),
+    )
+    monkeypatch.setattr(cli_main, "load_config", lambda: config)
+    captured: dict[str, object] = {}
+
+    async def fake_run(self, session, prompt, **kwargs):
+        captured.update(kwargs)
+        return agent_loop.RunResult(session_id=session.id, steps=1)
+
+    monkeypatch.setattr(agent_loop.AgentLoop, "run", fake_run)
+    result = CliRunner().invoke(
+        app,
+        ["run", "hello", "--model", "mock/model-a", "--cwd", str(tmp_path)],
+    )
+    assert result.exit_code == 0, result.output
+    assert captured["max_allowance"] == 0.25
+
+    captured.clear()
+    overridden = CliRunner().invoke(
+        app,
+        [
+            "run",
+            "hello",
+            "--model",
+            "mock/model-a",
+            "--cwd",
+            str(tmp_path),
+            "--max-allowance",
+            "0.5",
+        ],
+    )
+    assert overridden.exit_code == 0, overridden.output
+    assert captured["max_allowance"] == 0.5
 
 
 def test_run_ultra_requires_a_clean_git_workspace(tmp_path: Path, monkeypatch):

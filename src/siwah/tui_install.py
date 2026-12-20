@@ -26,25 +26,30 @@ def tui_binary_name() -> str:
     return "siwah-tui.exe" if os.name == "nt" else "siwah-tui"
 
 
-def release_asset_name() -> str:
-    machine = platform.machine().lower()
-    if sys.platform == "win32":
+def asset_name(system: str, machine: str) -> str:
+    """Map an OS and CPU architecture to the published TUI asset name."""
+    machine = machine.lower()
+    if system == "win32":
         if machine not in {"amd64", "x86_64"}:
             raise TuiInstallError(f"Unsupported Windows architecture: {machine}")
         return "siwah-tui-windows-amd64.exe"
-    if sys.platform == "darwin":
+    if system == "darwin":
         if machine in {"arm64", "aarch64"}:
             return "siwah-tui-darwin-arm64"
         if machine in {"x86_64", "amd64"}:
             return "siwah-tui-darwin-x64"
         raise TuiInstallError(f"Unsupported macOS architecture: {machine}")
-    if sys.platform.startswith("linux"):
+    if system.startswith("linux"):
         if machine in {"x86_64", "amd64"}:
             return "siwah-tui-linux-x86_64"
         if machine in {"aarch64", "arm64"}:
             return "siwah-tui-linux-aarch64"
         raise TuiInstallError(f"Unsupported Linux architecture: {machine}")
-    raise TuiInstallError(f"Unsupported platform: {sys.platform}")
+    raise TuiInstallError(f"Unsupported platform: {system}")
+
+
+def release_asset_name() -> str:
+    return asset_name(sys.platform, platform.machine())
 
 
 def release_base_url(version: str | None = None) -> str:

@@ -234,14 +234,17 @@ siwah evolve --resume
 
 Automatic evolution runs after a session when:
 
-- `[evolution].auto` is enabled;
+- `[evolution].auto` is enabled (it defaults to `false`);
+- `SIWAH_LIVE=1` is set in the daemon environment;
+- a model role is configured and `budget.max_allowance_per_cycle` is positive;
 - the session shows an error, correction, or tool-error signal;
 - `min_sessions` is met;
 - `cooldown_minutes` has elapsed.
 
-It spawns a separate `siwah evolve` process. It does not opt into paid live
-evaluation by itself; without live evaluation it cannot silently promote a
-candidate through the synthetic gate.
+It spawns a separate bounded process:
+`siwah evolve --live --max-allowance <budget>`. The trigger never opts into paid
+live evaluation by itself: without `SIWAH_LIVE=1` it is skipped without writing
+the trigger state or consuming the cooldown.
 
 Cross-process idle admission is not enforced by a shared lease yet. Avoid running
 automatic evolution concurrently with interactive work when strict isolation
@@ -273,8 +276,14 @@ and actual model. Each group reports its sample size, tool error rate, correctio
 hint rate, abort rate, and allowance per turn. Mixed-model runs and runs that
 overlap a promotion or keep a prompt pinned to another harness are excluded. Treat correction hints as a heuristic.
 
-The protected canary monitor does not consume these observations automatically.
-Use `siwah rollback evo-N` deliberately if a promotion regresses.
+Daemon sessions that match the active canary tag also feed the canary monitor
+directly. Each completed run contributes one sample: tool-error rate
+(`errors / tools`), a 1/0 correction-hint flag, a 1/0 abort flag, and the run's
+reported allowance. When the configured sample count is reached and a threshold
+is breached, the daemon rolls the harness repository back to the previous
+revision and updates the evolution state. Headless `siwah run` sessions and
+Level 2 cycles do not feed this monitor. `siwah rollback evo-N` remains
+available for deliberate manual rollback.
 
 ## Audit and state
 
@@ -292,7 +301,8 @@ replacement for reviewing a diff.
 
 - The gate is heuristic, not a proof of safety or quality.
 - The synthetic seed cycle is a smoke fixture, not a benchmark.
-- Canary sampling and automatic rollback are not end-to-end.
+- Canary sampling covers daemon sessions for Level 0/1 promotions; headless
+  `siwah run` sessions and Level 2 cycles do not feed it.
 - Level 2 recovery from a delayed daemon boot failure is not fully journaled.
   The supervisor handles two consecutive failed boots, but do not infer recovery
   from every delayed failure mode.
