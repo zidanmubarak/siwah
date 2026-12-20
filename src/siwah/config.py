@@ -68,6 +68,7 @@ class PermissionRule(BaseModel):
     tool: str | None = None
     path: str | None = None
     command: str | None = None
+    domain: str | None = None
     decision: Literal["allow", "ask", "deny"]
 
 
@@ -75,6 +76,9 @@ class PermissionsConfig(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     mode: Literal["ask", "auto-edit", "yolo"] = "ask"
+    profile: Literal["default", "read-only", "ci", "unattended", "network-off", "no-secrets"] = (
+        "default"
+    )
     rules: list[PermissionRule] = Field(default_factory=list)
     deny_paths: list[str] = Field(
         default_factory=lambda: [
@@ -418,6 +422,8 @@ max_results = 5
 
 [permissions]
 mode = "ask"
+# Optional safety profile: default, read-only, ci, unattended, network-off, no-secrets.
+profile = "default"
 
 [agent]
 # Hard cap for explicit/non-interactive budgets: `siwah run --max-steps`, eval,

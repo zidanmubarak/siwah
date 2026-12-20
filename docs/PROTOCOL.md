@@ -40,6 +40,7 @@ described here is an implementation detail.
   "capabilities": {
     "sse_resume": true,
     "permission_modes": ["ask", "auto-edit", "yolo"],
+    "permission_profile": "default",
     "features": [
       "sessions", "permissions", "openapi", "files", "fork", "shell",
       "auth", "providers", "skills", "memory"

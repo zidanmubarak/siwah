@@ -431,10 +431,16 @@ a model per session even when `main` is unset.
 ```toml
 [permissions]
 mode = "ask"
+profile = "default"   # default | read-only | ci | unattended | network-off | no-secrets
 
 [[permissions.rules]]
 tool = "bash"
 command = "pytest*"
+decision = "allow"
+
+[[permissions.rules]]
+tool = "web_fetch"
+domain = "*.example.com"
 decision = "allow"
 
 [[permissions.rules]]
@@ -448,7 +454,21 @@ decision = "deny"
 | `auto-edit` | allow inside allowed roots | allow | prompt |
 | `yolo` | allow inside allowed roots | allow | allow |
 
-Rules match a tool name, a path glob, a command glob, or a combination. The last
+Profiles add a baseline policy layer; matching rules still win, and the path
+guard, secret-path denial, and catastrophic-command checks always run first:
+
+| Profile | Behavior |
+|---|---|
+| `default` | Use `mode` only. |
+| `read-only` | Deny writes, shell, and network; reads stay allowed. |
+| `ci` | Allow writes and shell, deny network. |
+| `unattended` | Allow reads, writes, shell, and network without prompts. |
+| `network-off` | Deny network requests; other kinds use `mode`. |
+| `no-secrets` | Use `mode` but also deny environment-dump commands such as `printenv`, bare `env`, `set`, and `Get-ChildItem Env:`. |
+
+Rules match a tool name, a path glob, a command glob, a network domain, or a
+combination. Domains match case-insensitively; `example.com` also matches its
+subdomains, and glob patterns such as `*.example.com` are supported. The last
 matching rule wins, so a specific deny can override an earlier broad allow.
 Decisions are `allow`, `ask`, or `deny`.
 

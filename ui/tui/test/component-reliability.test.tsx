@@ -30,7 +30,12 @@ function readyStore(): TuiStore {
     version: "0.1.0",
     protocol: "0.1",
     daemon_started_at: "2026-01-01T00:00:00Z",
-    capabilities: { sse_resume: true, permission_modes: ["ask"], features: [] },
+    capabilities: {
+      sse_resume: true,
+      permission_modes: ["ask"],
+      permission_profile: "default",
+      features: [],
+    },
   })
   store.models({ providers: [], roles: { main: "mock/model-a" } })
   store.auth({

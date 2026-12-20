@@ -174,6 +174,7 @@ and can overwrite later edits or untracked files that are in the way.
 | [`review`](#review) | Review a diff with a read-only agent |
 | [`worktree`](#worktree) | Manage isolated session worktrees |
 | [`workflow`](#workflow) | Run declarative multi-agent workflows |
+| [`policy`](#policy) | Evaluate permission profiles, rules, and domains |
 | [`cron`](#cron) | Schedule local agent jobs |
 | [`serve`](#serve) | Start the daemon and local HTTP + SSE API |
 | [`acp`](#acp) | Serve the Agent Client Protocol over stdio |
@@ -311,6 +312,20 @@ included in downstream prompts. Read-only steps receive only read tools;
 
 `workflow run` defaults to `--permission auto-edit`; pass `--permission yolo`
 for fully unattended steps that need shell commands.
+
+## `policy`
+
+```text
+siwah policy test [--profile PROFILE] [--mode MODE] [--tool TOOL] [--kind KIND]
+                  [--path PATH] [--command COMMAND] [--domain DOMAIN]
+                  [--cwd PATH] [--expect allow|ask|deny] [--json]
+```
+
+Evaluates one permission request against the path guard, profiles, rules, and
+mode, then prints the decision and reason. Profiles are `default`, `read-only`,
+`ci`, `unattended`, `network-off`, and `no-secrets`. `--expect` exits 1 when
+the decision differs; invalid options exit 2. Use it to test permission rules
+and domain policies before running an unattended session.
 
 ## `cron`
 

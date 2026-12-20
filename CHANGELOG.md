@@ -13,6 +13,7 @@ Changelog, and the project uses semantic versioning.
 - Add agent teams: a local shared task board and inbox (`team` tool), teammate spawning with roles, inter-agent messages, and an `/agents` TUI dialog backed by `GET /v1/sessions/{session_id}/team`.
 - Add HTML and JSONL session export formats, and `/context` with an estimated context-window breakdown backed by `GET /v1/sessions/{session_id}/context`.
 - Expand plugin installs: accept GitHub repositories and HTTP(S) URLs, record source/checksum provenance, add `siwah plugin update`, and convert Claude Code plugin bundles (`.claude-plugin/plugin.json`, `agents/`, `.mcp.json`).
+- Add permission profiles (`read-only`, `ci`, `unattended`, `network-off`, `no-secrets`), domain-aware network rules, and `siwah policy test`; `/v1/meta` reports the active profile.
 - Add `siwah review` with working-tree, staged, commit, base, and GitHub PR diffs; Markdown, JSON, and SARIF output; read-only tool enforcement; and `--fail-on`. Add a pull-request review workflow.
 - Add persistent session worktrees (`siwah run --worktree`, `siwah worktree`) and declarative parallel multi-agent workflows (`siwah workflow`).
 - ACP now advertises `loadSession`, supports image and embedded-context prompt blocks, replays history on `session/load`, sends bidirectional `session/request_permission` requests to the editor, and delegates `read_file`, `write_file`, and foreground `bash` to client filesystem/terminal methods when advertised.

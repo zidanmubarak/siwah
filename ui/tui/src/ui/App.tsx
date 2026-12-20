@@ -311,6 +311,8 @@ function Shell(props: { layout: TuiLayout }) {
         const order = ["ask", "auto-edit", "yolo"] as const
         const index = order.indexOf(store.permissionMode())
         await store.setPermissionMode(order[(index + 1) % order.length] ?? "ask")
+        const profile = store.meta()?.capabilities.permission_profile ?? "default"
+        store.notify(`Permissions: ${store.permissionMode()} · profile ${profile}`, "info")
         return
       }
       case "/reasoning":

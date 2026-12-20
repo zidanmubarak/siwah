@@ -13,6 +13,7 @@ from ..core.types import ToolCall
 class Capabilities(BaseModel):
     sse_resume: bool = True
     permission_modes: list[str] = Field(default_factory=lambda: ["ask", "auto-edit", "yolo"])
+    permission_profile: str = "default"
     features: list[str] = Field(default_factory=list)
 
 

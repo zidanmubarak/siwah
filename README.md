@@ -63,9 +63,11 @@ telemetry, and no hardcoded model IDs, prices, or limits.
   local Ollama/LM Studio presets; live model discovery, `/connect`, capability
   probes, role routing, fallback, effort, prompt caching, and per-step
   allowance accounting.
-- **Safety:** `ask`/`auto-edit`/`yolo`, path guard, secret deny list,
-  catastrophic-command denial, opt-in Docker/bubblewrap sandbox, kernel
-  manifest, supervisor rollback, and dirty-repository refusal.
+- **Safety:** `ask`/`auto-edit`/`yolo`, permission profiles (`read-only`, `ci`,
+  `unattended`, `network-off`, `no-secrets`), domain-aware rules and
+  `siwah policy test`, path guard, secret deny list, catastrophic-command
+  denial, opt-in Docker/bubblewrap sandbox, kernel manifest, supervisor
+  rollback, and dirty-repository refusal.
 - **Extensibility:** editable prompts, guidance, skills, commands, subagents,
   profiles, hooks, and MCP; plugin installs from directories, zips, GitHub
   repositories, or URLs with recorded source/checksum provenance, `plugin

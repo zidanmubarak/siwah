@@ -950,6 +950,11 @@ export interface components {
       /** Permission Modes */
       permission_modes?: string[]
       /**
+       * Permission Profile
+       * @default default
+       */
+      permission_profile: string
+      /**
        * Sse Resume
        * @default true
        */

@@ -256,6 +256,7 @@ def create_app(
             capabilities=Capabilities(
                 sse_resume=True,
                 permission_modes=["ask", "auto-edit", "yolo"],
+                permission_profile=config.permissions.profile,
                 features=[
                     "sessions",
                     "permissions",

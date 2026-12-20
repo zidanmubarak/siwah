@@ -503,7 +503,11 @@ class WebFetchTool(Tool):
                     url = str(destination)
                     allowed, reason = await context.authorize(
                         PermissionRequest(
-                            tool=self.name, kind="network", preview=f"GET {url}", command=url
+                            tool=self.name,
+                            kind="network",
+                            preview=f"GET {url}",
+                            command=url,
+                            domain=hostname,
                         )
                     )
                     if not allowed:

@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from itertools import pairwise
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlparse
 
 from ..config import PermissionRule, PermissionsConfig
 from ..kernel import repo_root as siwah_repo_root
@@ -23,6 +24,14 @@ from ..paths import harness_dir
 
 Decision = Literal["allow", "ask", "deny"]
 ApprovalDecision = Literal["once", "session", "always", "deny"]
+POLICY_PROFILES = (
+    "default",
+    "read-only",
+    "ci",
+    "unattended",
+    "network-off",
+    "no-secrets",
+)
 
 _RUNTIME_DIRECTORIES = (
     "backup-redaction",
@@ -52,6 +61,7 @@ class PermissionRequest:
     preview: str
     path: str | None = None
     command: str | None = None
+    domain: str | None = None
     patterns: list[str] = field(default_factory=list)
 
 
@@ -197,37 +207,78 @@ class PermissionPolicy:
     # ------------------------------------------------------------------
     # Decisions
     # ------------------------------------------------------------------
-    def check(self, request: PermissionRequest) -> Decision:
+    def evaluate(self, request: PermissionRequest) -> tuple[Decision, str]:
         if request.path:
             write = request.kind == "write"
             try:
                 self.resolve(request.path, write=write)
-            except PathGuardError:
-                return "deny"
+            except PathGuardError as exc:
+                return "deny", str(exc)
         if request.command and (
             self._shell_mentions_secret_path(request.command)
             or _is_catastrophic_command(request.command)
         ):
-            return "deny"
+            return "deny", "command denied by safety rules"
+        if (
+            self.config.profile == "no-secrets"
+            and request.command
+            and _is_env_dump_command(request.command)
+        ):
+            return "deny", "command denied by no-secrets profile"
 
         # Later rules win, so a specific deny can override an earlier broad allow.
         for rule in reversed(self.config.rules):
             if self._rule_matches(rule, request):
-                return rule.decision
+                return rule.decision, f"rule matched ({rule.decision})"
 
         key = self._key(request)
         if key in self._session_allow or f"{request.tool}:*" in self._session_allow:
-            return "allow"
+            return "allow", "approved in this session"
+
+        profile_decision = self._profile_decision(request)
+        if profile_decision is not None:
+            return profile_decision, f"profile {self.config.profile}"
 
         if request.kind == "read":
-            return "allow"
+            return "allow", "read allowed"
         if request.kind == "write":
-            return "allow" if self.config.mode in {"auto-edit", "yolo"} else "ask"
+            decision = "allow" if self.config.mode in {"auto-edit", "yolo"} else "ask"
+            return decision, f"mode {self.config.mode}"
         if request.kind == "bash":
-            return "allow" if self.config.mode == "yolo" else "ask"
+            decision = "allow" if self.config.mode == "yolo" else "ask"
+            return decision, f"mode {self.config.mode}"
         if request.kind == "network":
-            return "allow" if self.config.mode == "yolo" else "ask"
-        return "ask"
+            decision = "allow" if self.config.mode == "yolo" else "ask"
+            return decision, f"mode {self.config.mode}"
+        return "ask", "requires approval"
+
+    def check(self, request: PermissionRequest) -> Decision:
+        decision, _reason = self.evaluate(request)
+        return decision
+
+    def _profile_decision(self, request: PermissionRequest) -> Decision | None:
+        profile = self.config.profile
+        if profile == "default":
+            return None
+        if profile == "read-only":
+            if request.kind in {"write", "bash", "network"}:
+                return "deny"
+            return None
+        if profile == "ci":
+            if request.kind == "network":
+                return "deny"
+            if request.kind in {"write", "bash"}:
+                return "allow"
+            return None
+        if profile == "unattended":
+            if request.kind in {"read", "write", "bash", "network"}:
+                return "allow"
+            return None
+        if profile == "network-off":
+            if request.kind == "network":
+                return "deny"
+            return None
+        return None
 
     def approve(self, request: PermissionRequest, approval: Approval) -> None:
         if approval.decision in {"session", "always"}:
@@ -250,6 +301,13 @@ class PermissionPolicy:
                     relative = value
                 if not fnmatch.fnmatch(relative, rule.path):
                     return False
+        if rule.domain:
+            domain = request.domain
+            if not domain and request.command:
+                parsed = urlparse(request.command)
+                domain = parsed.hostname
+            if not _domain_matches(rule.domain, domain or ""):
+                return False
         if not rule.command:
             return True
         return bool(request.command and fnmatch.fnmatch(request.command, rule.command))
@@ -261,6 +319,39 @@ def _is_relative_to(path: Path, root: Path) -> bool:
         return True
     except ValueError:
         return False
+
+
+def _domain_matches(pattern: str, domain: str) -> bool:
+    expected = pattern.strip().casefold().rstrip(".")
+    actual = domain.strip().casefold().rstrip(".")
+    if not expected or not actual:
+        return False
+    if expected == "*":
+        return True
+    if fnmatch.fnmatch(actual, expected):
+        return True
+    if "*" not in expected and "?" not in expected:
+        return actual == expected or actual.endswith("." + expected)
+    return False
+
+
+def _is_env_dump_command(command: str) -> bool:
+    for tokens in _command_segments(command):
+        program = _program_name(tokens[0])
+        args = [token.casefold() for token in tokens[1:]]
+        if program == "printenv":
+            return True
+        if program == "env":
+            return True
+        if program == "set" and not args:
+            return True
+        if program == "export" and (not args or "-p" in args):
+            return True
+        if program in {"get-childitem", "gci", "dir", "ls"} and any(
+            arg.startswith("env:") for arg in args
+        ):
+            return True
+    return False
 
 
 _DESTRUCTIVE = [

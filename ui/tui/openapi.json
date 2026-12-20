@@ -187,6 +187,11 @@
             "title": "Permission Modes",
             "type": "array"
           },
+          "permission_profile": {
+            "default": "default",
+            "title": "Permission Profile",
+            "type": "string"
+          },
           "sse_resume": {
             "default": true,
             "title": "Sse Resume",

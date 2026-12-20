@@ -557,7 +557,13 @@ class BrowserTool(Tool):
         elif arguments.get("ref") or arguments.get("selector"):
             preview += f" {arguments.get('ref') or arguments.get('selector')}"
         allowed, reason = await context.authorize(
-            PermissionRequest(tool=self.name, kind="network", preview=preview, command=action)
+            PermissionRequest(
+                tool=self.name,
+                kind="network",
+                preview=preview,
+                command=action,
+                domain=(urlparse(str(arguments["url"])).hostname if arguments.get("url") else None),
+            )
         )
         if not allowed:
             return ToolResult.failure(reason or "Browser access denied")
