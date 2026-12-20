@@ -83,7 +83,8 @@ supervisor and the request carries `X-Siwah-Challenge`, the response includes
 | `POST` | `/v1/sessions/{session_id}/questions/{request_id}` | Answer or dismiss the pending question |
 | `GET` | `/v1/sessions/{session_id}/checkpoints` | List checkpoints |
 | `GET` | `/v1/sessions/{id}/changes` | List changes, load one patch with `file_path`, or preview a checkpoint restore |
-| `GET` | `/v1/sessions/{id}/timing` | Latest daemon task elapsed times in milliseconds |
+| `GET` | `/v1/sessions/{session_id}/timing` | Latest daemon task elapsed times in milliseconds |
+| `GET` | `/v1/sessions/{session_id}/team` | Team task board, members, and messages for the session's root team |
 | `DELETE` | `/v1/sessions/{id}/corrections/{message_id}` | Dismiss a recovered unapplied correction |
 | `POST` | `/v1/sessions/{session_id}/checkpoints` | Create a manual checkpoint |
 | `POST` | `/v1/sessions/{session_id}/rewind` | Restore a checkpoint (`confirm=true` required) |
@@ -294,9 +295,16 @@ files are outside this preview and can still obstruct or be affected by a
 restore. The session list omits subagent sessions. Their IDs remain usable
 with the session detail endpoint.
 
-The ACP bridge has no interactive permission RPC and denies requests that need
-approval. Configuring a shell sandbox never enables an unsandboxed background
-fallback; sandboxed background jobs are currently unsupported.
+The ACP bridge advertises `loadSession`, image and embedded-context prompts, and
+bidirectional client permission requests (`session/request_permission`). When
+the client declares `fs.readTextFile`, `fs.writeTextFile`, or `terminal`
+capabilities, `read_file`, `write_file`, and foreground `bash` calls are
+delegated to the editor through `fs/read_text_file`, `fs/write_text_file`, and
+`terminal/create` + `terminal/wait_for_exit` + `terminal/output` +
+`terminal/release`. Sandboxed commands, background jobs, and `edit_file` stay on
+the local implementation. Configuring a shell sandbox never enables an
+unsandboxed background fallback; sandboxed background jobs are currently
+unsupported.
 
 ## 7. Errors
 

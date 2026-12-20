@@ -265,6 +265,7 @@ def test_first_run_creates_default_provider_catalog(
         "gemini",
         "ollama",
         "lmstudio",
+        "github-copilot",
         "openrouter",
         "deepseek",
         "commandcode",

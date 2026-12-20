@@ -9,7 +9,9 @@ the agent; permission requests are sent to the editor when connected.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
+import os
 import sys
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -229,6 +231,7 @@ class AcpServer:
             store=self.store,
             router=router,
             tools=ToolRegistry(default_tools()),
+            backend=self,
         )
 
         async def approve(request, request_id):
@@ -261,6 +264,99 @@ class AcpServer:
             await loop.close_jobs()
             await registry.aclose()
 
+    @property
+    def supports_fs_read(self) -> bool:
+        fs = self._client_capabilities.get("fs")
+        return isinstance(fs, dict) and fs.get("readTextFile") is True
+
+    @property
+    def supports_fs_write(self) -> bool:
+        fs = self._client_capabilities.get("fs")
+        return isinstance(fs, dict) and fs.get("writeTextFile") is True
+
+    @property
+    def supports_terminal(self) -> bool:
+        return self._client_capabilities.get("terminal") is True
+
+    async def read_text_file(
+        self,
+        session_id: str,
+        path: str,
+        *,
+        line: int | None = None,
+        limit: int | None = None,
+    ) -> str:
+        params: dict[str, Any] = {"sessionId": session_id, "path": path}
+        if line is not None:
+            params["line"] = line
+        if limit is not None:
+            params["limit"] = limit
+        result = await self._client_request("fs/read_text_file", params, timeout=60.0)
+        content = result.get("content")
+        if not isinstance(content, str):
+            raise AcpError(-32603, "ACP fs/read_text_file returned no content")
+        return content
+
+    async def write_text_file(self, session_id: str, path: str, content: str) -> None:
+        await self._client_request(
+            "fs/write_text_file",
+            {"sessionId": session_id, "path": path, "content": content},
+            timeout=60.0,
+        )
+
+    async def run_terminal(
+        self,
+        session_id: str,
+        command: str,
+        *,
+        cwd: str,
+        timeout_s: float = 300.0,
+    ) -> tuple[int, str]:
+        if os.name == "nt":
+            shell, shell_args = "cmd.exe", ["/c", command]
+        else:
+            shell, shell_args = "/bin/sh", ["-lc", command]
+        created = await self._client_request(
+            "terminal/create",
+            {
+                "sessionId": session_id,
+                "command": shell,
+                "args": shell_args,
+                "cwd": cwd,
+            },
+            timeout=30.0,
+        )
+        terminal_id = created.get("terminalId")
+        if not isinstance(terminal_id, str) or not terminal_id:
+            raise AcpError(-32603, "ACP terminal/create returned no terminalId")
+        try:
+            waited = await self._client_request(
+                "terminal/wait_for_exit",
+                {"sessionId": session_id, "terminalId": terminal_id},
+                timeout=max(30.0, timeout_s + 10.0),
+            )
+            exit_code_raw = waited.get("exitCode")
+            try:
+                exit_code = int(exit_code_raw) if exit_code_raw is not None else 0
+            except (TypeError, ValueError):
+                exit_code = 1
+            if waited.get("signal"):
+                exit_code = exit_code or 1
+            output_result = await self._client_request(
+                "terminal/output",
+                {"sessionId": session_id, "terminalId": terminal_id},
+                timeout=30.0,
+            )
+            output = str(output_result.get("output") or "")
+            return exit_code, output
+        finally:
+            with contextlib.suppress(AcpError, TimeoutError):
+                await self._client_request(
+                    "terminal/release",
+                    {"sessionId": session_id, "terminalId": terminal_id},
+                    timeout=10.0,
+                )
+
     async def _approve(self, request: Any, request_id: str, session_id: str):
         from .permissions.policy import Approval
 
@@ -292,7 +388,9 @@ class AcpServer:
             return Approval(decision="always")
         return Approval(decision="deny", reason="Permission denied in editor")
 
-    async def _client_request(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+    async def _client_request(
+        self, method: str, params: dict[str, Any], *, timeout: float = 300.0
+    ) -> dict[str, Any]:
         if not self._client_connected:
             raise AcpError(-32000, "ACP client is not connected")
         request_id = self._next_request_id
@@ -302,7 +400,7 @@ class AcpServer:
         self._pending[request_id] = future
         self._write({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params})
         try:
-            response = await asyncio.wait_for(future, timeout=300.0)
+            response = await asyncio.wait_for(future, timeout=timeout)
         finally:
             self._pending.pop(request_id, None)
         if isinstance(response, dict) and response.get("error"):

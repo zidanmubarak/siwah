@@ -288,11 +288,13 @@ class AgentLoop:
         store: Store,
         router: RoleRouter,
         tools: ToolRegistry,
+        backend: Any = None,
     ) -> None:
         self.config = config
         self.store = store
         self.router = router
         self.tools = tools
+        self.backend = backend
         self._job_managers: dict[str, JobManager] = {}
         self._mcp_manager = McpManager.load()
         self._policies: dict[str, PermissionPolicy] = {}
@@ -450,6 +452,8 @@ class AgentLoop:
             emit=emit,
             permission_resolver=permission_resolver,
             web_config=self.config.web,
+            backend=self.backend,
+            tool_registry=self.tools,
         )
         restored_todos = self._load_todos(session)
         context.todos = restored_todos

@@ -43,6 +43,7 @@ type UpdateApply = Schemas["UpdateApplyResponse"]
 type EffortResponse = Schemas["EffortResponse"]
 export type McpServerStatus = Schemas["McpServerStatus"]
 export type McpStatus = Schemas["McpStatusResponse"]
+export type TeamBoard = Schemas["TeamBoardResponse"]
 export type MessageAttachment = Schemas["MessageAttachment"]
 type SessionExport = Schemas["SessionExportResponse"]
 export type ExportFormat = "markdown" | "json" | "patch" | "handoff"
@@ -239,6 +240,10 @@ export class SiwahApi {
 
   session(sessionId: string, signal?: AbortSignal) {
     return this.request<Session>(`/v1/sessions/${encodeURIComponent(sessionId)}`, { signal })
+  }
+
+  team(sessionId: string) {
+    return this.request<TeamBoard>(`/v1/sessions/${encodeURIComponent(sessionId)}/team`)
   }
 
   createSession(body: CreateSession) {

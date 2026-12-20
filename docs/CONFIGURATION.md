@@ -176,11 +176,12 @@ reported cost and allowance separately.
 
 ## Providers
 
-Siwah ships four adapter families: `openai_chat` for Chat Completions-compatible
+Siwah ships five adapter families: `openai_chat` for Chat Completions-compatible
 endpoints, `openai_responses` for the Responses API (ChatGPT plan or API key),
-`anthropic_messages` for Anthropic's native Messages API, and `gemini` for
-Google's native Gemini API. Presets include `anthropic`, `gemini`,
-`openai-responses`, `ollama`, and `lmstudio`; local presets use
+`anthropic_messages` for Anthropic's native Messages API, `gemini` for Google's
+native Gemini API, and `vertex_gemini` for Gemini on Vertex AI with an OAuth
+bearer token. Presets include `anthropic`, `gemini`, `openai-responses`,
+`ollama`, `lmstudio`, and `github-copilot`; local presets use
 `auth = { scheme = "none" }`.
 
 ```toml
@@ -202,10 +203,11 @@ reconnect_max_delay_s = 30
 
 | Field | Default | Meaning |
 |---|---|---|
-| `api` | `openai_chat` | Adapter family: `openai_chat`, `openai_responses`, `anthropic_messages`, or `gemini`. |
-| `base_url` | required | Inference base URL. Trailing slashes are stripped. |
+| `api` | `openai_chat` | Adapter family: `openai_chat`, `openai_responses`, `anthropic_messages`, `gemini`, or `vertex_gemini`. |
+| `base_url` | required | Inference base URL. Trailing slashes are stripped. For `vertex_gemini`, use the publisher root: `https://<location>-aiplatform.googleapis.com/v1/projects/<project>/locations/<location>/publishers/google`. |
 | `models_url` | `null` | Models catalog endpoint. Without it, the provider cannot be listed or probed. |
-| `auth.scheme` | `bearer` | `bearer` sends `Authorization: Bearer <key>`; `none` sends no auth. |
+| `api_version` | `null` | Query parameter `api-version` added to Chat Completions and model requests (Azure OpenAI). |
+| `auth.scheme` | `bearer` | `bearer` sends `Authorization: Bearer <key>`; `api_key` sends `api-key: <key>` (Azure OpenAI); `none` sends no auth. |
 | `auth.env` | `null` | Environment variable consulted before the auth file. |
 | `auth.browser` | `null` | Browser sign-in for the official OpenRouter or ChatGPT preset. |
 | `headers` | `{}` | Extra request headers. `{version}` and `{session_id}` are substituted. |
@@ -220,6 +222,47 @@ reconnect_max_delay_s = 30
 | `reconnect` | `true` | Wait and retry after a transport disconnect during a run. |
 | `reconnect_max_attempts` | `0` | Transport reconnect limit. `0` waits until the provider returns; `1` disables retries. |
 | `reconnect_max_delay_s` | `30` | Maximum backoff between transport reconnect attempts. |
+
+### Cloud provider examples
+
+Azure OpenAI uses the Chat Completions adapter with an `api-key` header and an
+explicit API version. Set `base_url` to the deployment root:
+
+```toml
+[providers.azure-openai]
+api = "openai_chat"
+base_url = "https://<resource>.openai.azure.com/openai/deployments/<deployment>"
+models_url = "https://<resource>.openai.azure.com/openai/models"
+api_version = "2025-04-01-preview"
+auth = { scheme = "api_key", env = "AZURE_OPENAI_API_KEY" }
+```
+
+Vertex AI Gemini uses an OAuth access token in `GOOGLE_ACCESS_TOKEN` (refresh it
+with `gcloud auth print-access-token` when it expires):
+
+```toml
+[providers.vertex]
+api = "vertex_gemini"
+base_url = "https://<location>-aiplatform.googleapis.com/v1/projects/<project>/locations/<location>/publishers/google"
+models_url = "https://<location>-aiplatform.googleapis.com/v1/projects/<project>/locations/<location>/publishers/google/models"
+auth = { scheme = "bearer", env = "GOOGLE_ACCESS_TOKEN" }
+```
+
+Amazon Bedrock's OpenAI-compatible endpoint accepts a Bedrock API key as a
+bearer token:
+
+```toml
+[providers.bedrock]
+api = "openai_chat"
+base_url = "https://bedrock-runtime.<region>.amazonaws.com/openai/v1"
+models_url = "https://bedrock-runtime.<region>.amazonaws.com/openai/v1/models"
+auth = { scheme = "bearer", env = "AWS_BEDROCK_API_KEY" }
+```
+
+AWS SigV4 credential signing is not built in; use a Bedrock API key or a local
+OpenAI-compatible gateway. The `github-copilot` preset uses
+`GITHUB_COPILOT_TOKEN` with the headers Copilot expects; edit its `base_url` or
+headers if your account needs different values.
 
 ### Web search
 

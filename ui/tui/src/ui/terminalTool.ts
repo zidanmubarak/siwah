@@ -14,6 +14,9 @@ const actions: Record<string, string> = {
   web_search: "Search web",
   view_image: "View image",
   read_pdf: "Read PDF",
+  browser: "Browse",
+  team: "Team",
+  execute_code: "Code",
 }
 
 export function terminalAction(name: string, edited = false, shell = false): string {

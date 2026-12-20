@@ -48,6 +48,7 @@ export const commands: Command[] = [
   { name: "/learned", description: "Show learned skills, lessons, and evolution state" },
   { name: "/memory", description: "Show layered memory" },
   { name: "/mcp", description: "List MCP servers and reconnect one" },
+  { name: "/agents", description: "Show the team task board and members" },
   { name: "/evolve", description: "Show the evolution timeline" },
   {
     name: "/update",
@@ -197,7 +198,7 @@ Sessions
 
 Panels
   /sessions /models /cost /evolve /checkpoints
-  /skills /memory /mcp /connect /doctor /theme
+  /skills /memory /mcp /agents /connect /doctor /theme
 
 Evolution
   /pause /resume  stop or resume automatic evolution

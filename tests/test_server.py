@@ -443,6 +443,7 @@ async def test_provider_defaults_endpoint_creates_config(
             "gemini",
             "ollama",
             "lmstudio",
+            "github-copilot",
             "chatgpt",
             "openrouter",
             "deepseek",

@@ -28,7 +28,7 @@ class ConfigError(RuntimeError):
 class AuthConfig(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
-    scheme: Literal["bearer", "none"] = "bearer"
+    scheme: Literal["bearer", "api_key", "none"] = "bearer"
     env: str | None = None
     browser: Literal["openrouter", "chatgpt"] | None = None
 
@@ -39,6 +39,7 @@ class ProviderConfig(BaseModel):
     api: str = "openai_chat"
     base_url: str
     models_url: str | None = None
+    api_version: str | None = None
     auth: AuthConfig = Field(default_factory=AuthConfig)
     headers: dict[str, str] = Field(default_factory=dict)
     stream_usage: bool = True
@@ -365,6 +366,13 @@ api = "openai_chat"
 base_url = "http://localhost:1234/v1"
 models_url = "http://localhost:1234/v1/models"
 auth = { scheme = "none" }
+
+[providers.github-copilot]
+api = "openai_chat"
+base_url = "https://api.githubcopilot.com"
+models_url = "https://api.githubcopilot.com/models"
+auth = { scheme = "bearer", env = "GITHUB_COPILOT_TOKEN" }
+headers = { "User-Agent" = "siwah/{version}", "Copilot-Integration-Id" = "vscode-chat", "Editor-Version" = "siwah/{version}" }
 
 [providers.openrouter]
 api = "openai_chat"

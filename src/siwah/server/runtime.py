@@ -1617,6 +1617,17 @@ class DaemonRuntime:
             )
         return result
 
+    def team_board(self, session_id: str) -> dict[str, Any]:
+        from ..core.team import load_board, team_id_for
+
+        team_id = team_id_for(self.store, session_id)
+        board = load_board(team_id)
+        for member in board.members:
+            child = self.store.get_session(member.session_id)
+            if child is not None:
+                member.status = child.status
+        return board.model_dump(mode="json")
+
     def auth_login(self, provider: str, api_key: str) -> None:
         if provider not in self.config.providers:
             raise ValueError(f"Unknown provider: {provider}")

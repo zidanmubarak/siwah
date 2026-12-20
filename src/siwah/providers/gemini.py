@@ -479,4 +479,37 @@ def _append_content(contents: list[dict[str, Any]], role: str, parts: list[dict[
         contents.append({"role": role, "parts": parts})
 
 
-__all__ = ["GeminiAdapter"]
+class VertexGeminiAdapter(GeminiAdapter):
+    """Gemini on Google Cloud Vertex AI (OAuth bearer token, project in base_url)."""
+
+    api = "vertex_gemini"
+
+    def _api_root(self) -> str:
+        return self.config.base_url.rstrip("/")
+
+    def _headers(self, session_id: str) -> dict[str, str]:
+        headers = {
+            key: value.format(version=__version__, session_id=session_id)
+            for key, value in self.config.headers.items()
+        }
+        headers.setdefault("User-Agent", f"siwah/{__version__}")
+        headers.setdefault("Accept", "text/event-stream")
+        headers.setdefault("Content-Type", "application/json")
+        if self.config.auth.scheme == "bearer":
+            headers["Authorization"] = (
+                f"Bearer {self._auth.require_key(self.provider_name, self.config.auth)}"
+            )
+        elif self.config.auth.scheme == "api_key":
+            headers["x-goog-api-key"] = self._auth.require_key(self.provider_name, self.config.auth)
+        return headers
+
+    async def list_models(self) -> list[ModelInfo]:
+        models = await super().list_models()
+        normalized = [
+            model.model_copy(update={"id": model.id.rsplit("/", 1)[-1]}) for model in models
+        ]
+        self._models = {model.id: model for model in normalized}
+        return normalized
+
+
+__all__ = ["GeminiAdapter", "VertexGeminiAdapter"]

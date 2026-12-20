@@ -774,6 +774,23 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  "/v1/sessions/{session_id}/team": {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** Session Team */
+    get: operations["session_team_v1_sessions__session_id__team_get"]
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   "/v1/sessions/{session_id}/timing": {
     parameters: {
       query?: never
@@ -1739,6 +1756,110 @@ export interface components {
     SkillListResponse: {
       /** Skills */
       skills?: components["schemas"]["SkillInfo"][]
+    }
+    /** TeamBoardResponse */
+    TeamBoardResponse: {
+      /** Members */
+      members?: components["schemas"]["TeamMemberView"][]
+      /** Messages */
+      messages?: components["schemas"]["TeamMessageView"][]
+      /** Tasks */
+      tasks?: components["schemas"]["TeamTaskView"][]
+      /** Team Id */
+      team_id: string
+    }
+    /** TeamMemberView */
+    TeamMemberView: {
+      /**
+       * Created At
+       * @default
+       */
+      created_at: string
+      /** Name */
+      name: string
+      /**
+       * Role
+       * @default general
+       */
+      role: string
+      /** Session Id */
+      session_id: string
+      /**
+       * Status
+       * @default running
+       */
+      status: string
+      /** Task Id */
+      task_id?: string | null
+    }
+    /** TeamMessageView */
+    TeamMessageView: {
+      /**
+       * Created At
+       * @default
+       */
+      created_at: string
+      /** Id */
+      id: string
+      /**
+       * Read
+       * @default false
+       */
+      read: boolean
+      /**
+       * Recipient
+       * @default
+       */
+      recipient: string
+      /**
+       * Sender Id
+       * @default
+       */
+      sender_id: string
+      /**
+       * Sender Name
+       * @default
+       */
+      sender_name: string
+      /**
+       * Text
+       * @default
+       */
+      text: string
+    }
+    /** TeamTaskView */
+    TeamTaskView: {
+      /**
+       * Created At
+       * @default
+       */
+      created_at: string
+      /**
+       * Description
+       * @default
+       */
+      description: string
+      /** Id */
+      id: string
+      /** Owner */
+      owner?: string | null
+      /**
+       * Result
+       * @default
+       */
+      result: string
+      /**
+       * Status
+       * @default todo
+       */
+      status: string
+      /** Title */
+      title: string
+      /**
+       * Updated At
+       * @default
+       */
+      updated_at: string
     }
     /** ToolCall */
     ToolCall: {
@@ -3635,6 +3756,39 @@ export interface operations {
         }
         content: {
           "application/json": components["schemas"]["ShellResponse"]
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"]
+        }
+      }
+    }
+  }
+  session_team_v1_sessions__session_id__team_get: {
+    parameters: {
+      query?: never
+      header?: {
+        Authorization?: string | null
+      }
+      path: {
+        session_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          "application/json": components["schemas"]["TeamBoardResponse"]
         }
       }
       /** @description Validation Error */

@@ -118,6 +118,22 @@ export function toolCallSummary(name: string, summary: string): string {
     )
       return path
     if (name === "web_search" && typeof value.query === "string") return value.query
+    if (name === "browser") {
+      if (typeof value.url === "string" && value.url) return value.url
+      if (typeof value.ref === "string" && value.ref)
+        return `${value.action ?? "browser"} ${value.ref}`
+      if (typeof value.selector === "string" && value.selector)
+        return `${value.action ?? "browser"} ${value.selector}`
+      if (typeof value.action === "string") return value.action
+    }
+    if (name === "team") {
+      if (typeof value.title === "string" && value.title) return value.title
+      if (typeof value.name === "string" && value.name) return value.name
+      if (typeof value.action === "string") return value.action
+    }
+    if (name === "execute_code" && typeof value.code === "string") {
+      return value.code.split("\n", 1)[0].slice(0, 80)
+    }
     const pattern = typeof value.pattern === "string" ? value.pattern : ""
     if ((name === "glob" || name === "grep") && pattern) return pattern
     if (name === "repo_map" && typeof value.query === "string") return value.query

@@ -354,6 +354,10 @@ function Shell(props: { layout: TuiLayout }) {
         store.openDialog({ type: "mcp" })
         void store.reloadMcp()
         return
+      case "/agents":
+        store.openDialog({ type: "agents" })
+        void store.reloadTeam()
+        return
       case "/memory":
         store.openDialog({ type: "memory" })
         return

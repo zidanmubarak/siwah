@@ -79,7 +79,14 @@ class OpenAIChatAdapter(ProviderAdapter):
             headers["Authorization"] = (
                 f"Bearer {self._auth.require_key(self.provider_name, self.config.auth)}"
             )
+        elif self.config.auth.scheme == "api_key":
+            headers["api-key"] = self._auth.require_key(self.provider_name, self.config.auth)
         return headers
+
+    def _query_params(self) -> dict[str, str]:
+        if self.config.api_version:
+            return {"api-version": self.config.api_version}
+        return {}
 
     async def list_models(self) -> list[ModelInfo]:
         url = self.config.models_url
@@ -91,7 +98,7 @@ class OpenAIChatAdapter(ProviderAdapter):
         headers = self._headers("models")
         secrets = _credential_values(headers)
         try:
-            response = await self._client.get(url, headers=headers)
+            response = await self._client.get(url, headers=headers, params=self._query_params())
             response.raise_for_status()
         except httpx.HTTPStatusError as exc:
             raise _http_error(
@@ -179,7 +186,9 @@ class OpenAIChatAdapter(ProviderAdapter):
         request_started = time.monotonic()
 
         try:
-            async with self._client.stream("POST", url, headers=headers, json=payload) as response:
+            async with self._client.stream(
+                "POST", url, headers=headers, params=self._query_params(), json=payload
+            ) as response:
                 status = response.status_code
                 response_headers = dict(response.headers)
                 if status >= 400:

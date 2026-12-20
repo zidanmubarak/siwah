@@ -942,6 +942,61 @@ test("connect wizard lists configured providers", async () => {
   }
 })
 
+test("agents dialog shows team tasks, members, and messages", async () => {
+  const store = readyStore()
+  store.messages([])
+  store.teamBoard({
+    team_id: "ses_demo",
+    tasks: [
+      {
+        id: "t1",
+        title: "Fix bug",
+        status: "in_progress",
+        owner: "alice",
+        description: "",
+        result: "",
+        created_at: "2026-01-01T00:00:00Z",
+        updated_at: "2026-01-01T00:00:00Z",
+      },
+    ],
+    members: [
+      {
+        name: "alice",
+        session_id: "ses_child",
+        role: "explore",
+        status: "running",
+        created_at: "2026-01-01T00:00:00Z",
+      },
+    ],
+    messages: [
+      {
+        id: "m1",
+        sender_id: "ses_demo",
+        sender_name: "lead",
+        recipient: "alice",
+        text: "check logs",
+        created_at: "2026-01-01T00:00:00Z",
+        read: false,
+      },
+    ],
+  })
+  store.openDialog({ type: "agents" })
+  const setup = await testRender(() => <App store={store} initialize={false} />, {
+    width: 100,
+    height: 30,
+  })
+  try {
+    await setup.renderOnce()
+    const frame = setup.captureCharFrame()
+    expect(frame).toContain("agents · team board")
+    expect(frame).toContain("Fix bug")
+    expect(frame).toContain("alice")
+    expect(frame).toContain("check logs")
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
 test("OpenRouter browser sign-in masks the one-time code and completes through the daemon", async () => {
   const store = readyStore()
   store.auth({

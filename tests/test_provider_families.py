@@ -10,7 +10,7 @@ from siwah.auth import AuthStore
 from siwah.config import AuthConfig, Config, ProviderConfig, RolesConfig, default_config_text
 from siwah.core.types import ChatRequest, Message, MessageAttachment, ToolCall, ToolSpec
 from siwah.providers.anthropic import AnthropicAdapter
-from siwah.providers.gemini import GeminiAdapter
+from siwah.providers.gemini import GeminiAdapter, VertexGeminiAdapter
 from siwah.providers.openai_responses import OpenAIResponsesAdapter
 from siwah.providers.registry import ProviderRegistry
 
@@ -456,6 +456,105 @@ def test_default_config_includes_native_provider_presets():
     assert 'api = "gemini"' in text
     assert "[providers.ollama]" in text
     assert "[providers.lmstudio]" in text
+    assert "[providers.github-copilot]" in text
+
+
+@pytest.mark.asyncio
+async def test_azure_openai_uses_api_key_header_and_api_version(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("TEST_PROVIDER_KEY", "azure-secret")
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        body = (
+            'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}],'
+            '"usage":{"prompt_tokens":1,"completion_tokens":1}}\n\n'
+            "data: [DONE]\n\n"
+        )
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, text=body)
+
+    from siwah.providers.openai_chat import OpenAIChatAdapter
+
+    adapter = OpenAIChatAdapter(
+        "azure",
+        _config(
+            api="openai_chat",
+            base_url="https://resource.openai.azure.com/openai/deployments/demo",
+            models_url="https://resource.openai.azure.com/openai/models",
+            api_version="2025-04-01-preview",
+            auth=AuthConfig(scheme="api_key", env="TEST_PROVIDER_KEY"),
+        ),
+        AuthStore(tmp_path / "auth.json"),
+        transport=httpx.MockTransport(handler),
+    )
+
+    async def emit(_event):
+        return None
+
+    try:
+        outcome = await adapter.stream_chat(
+            ChatRequest(model="deployment", messages=[Message(role="user", content="hi")]),
+            session_id="ses_azure",
+            emit=emit,
+        )
+    finally:
+        await adapter.aclose()
+    assert outcome.text == "ok"
+    assert seen[0].headers["api-key"] == "azure-secret"
+    assert "authorization" not in seen[0].headers
+    assert "api-version=2025-04-01-preview" in str(seen[0].url)
+
+
+@pytest.mark.asyncio
+async def test_vertex_gemini_uses_oauth_bearer_and_project_path(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("TEST_PROVIDER_KEY", "vertex-token")
+    seen: list[httpx.Request] = []
+    body = _gemini_sse(
+        {
+            "candidates": [
+                {"content": {"role": "model", "parts": [{"text": "ok"}]}, "finishReason": "STOP"}
+            ],
+            "usageMetadata": {"promptTokenCount": 3, "candidatesTokenCount": 1},
+        }
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, text=body)
+
+    adapter = VertexGeminiAdapter(
+        "vertex",
+        _config(
+            api="vertex_gemini",
+            base_url=(
+                "https://us-central1-aiplatform.googleapis.com/v1/projects/demo/"
+                "locations/us-central1/publishers/google"
+            ),
+            models_url=(
+                "https://us-central1-aiplatform.googleapis.com/v1/projects/demo/"
+                "locations/us-central1/publishers/google/models"
+            ),
+        ),
+        AuthStore(tmp_path / "auth.json"),
+        transport=httpx.MockTransport(handler),
+    )
+
+    async def emit(_event):
+        return None
+
+    try:
+        outcome = await adapter.stream_chat(
+            ChatRequest(model="gemini-2.5-pro", messages=[Message(role="user", content="hi")]),
+            session_id="ses_vertex",
+            emit=emit,
+        )
+    finally:
+        await adapter.aclose()
+    assert outcome.text == "ok"
+    assert "/models/gemini-2.5-pro:streamGenerateContent" in str(seen[0].url)
+    assert "alt=sse" in str(seen[0].url)
+    assert seen[0].headers["authorization"] == "Bearer vertex-token"
+    assert "x-goog-api-key" not in seen[0].headers
 
 
 @pytest.mark.asyncio

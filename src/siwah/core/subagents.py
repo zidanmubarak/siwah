@@ -61,6 +61,13 @@ DEFAULT_GENERAL_TOOLS = {
     "memory_review",
     "profile_read",
     "self_status",
+    "team",
+    "web_search",
+    "web_fetch",
+    "view_image",
+    "read_pdf",
+    "browser",
+    "execute_code",
 }
 
 

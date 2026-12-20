@@ -67,7 +67,7 @@
     "src/siwah/cli/serve.py": "10feb7a9a2e2fa5810570fe90fdec42b80a7a054c6a100bde925faaf1831f0b1",
     "src/siwah/cli/supervise.py": "7589cdde4722d0ed50be0a781d0df3f2a217fac47e5ae788c2160804cde13ddd",
     "src/siwah/cli/trust.py": "1c063d49bef49a190793f36756bdf704e5e52258b66f2dc1900b6e9d3132c568",
-    "src/siwah/config.py": "ef3fff059a69b8c427219e7a5d3672826c1f6769d461b7a762dbb3047a551ba1",
+    "src/siwah/config.py": "4d0def6c62ad92a958fed73e8e968933b2ed4558759b8958c0750ee11773dc6e",
     "src/siwah/eval/__init__.py": "46c4d5e666c489f8642076df3f3ba8b1e70b4be78cfc1b5a4feb16f275e2a07f",
     "src/siwah/eval/mock.py": "fe64c2d815cec2ac98629597dce29395c6e3ccf692f3c07f038da47b8681502a",
     "src/siwah/eval/models.py": "a0ebd5908d8f0bbc1fded2c2db3ea538a6fb922443f48c25add55164a617a21b",
@@ -122,6 +122,6 @@
     "tests/kernel/test_snapshot.py": "327c3e472e0d69b7d909699fdafe052846232a87c1a58b5d1a9bc654d9fabaf9",
     "tests/kernel/test_supervisor.py": "155ef69cdd633152c25bc299732a6da2d5ff0d3077eaae4f728cdbcc714ac3aa"
   },
-  "hash": "704432fea296a7409238179502801141b493ace05fb52545f09861082c68b5de",
+  "hash": "393cff505cc8d961729f71d2ff0d6595907bf28996543a93b31b717834c5b3ec",
   "version": 1
 }

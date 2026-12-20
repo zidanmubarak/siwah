@@ -116,6 +116,7 @@ from .schema import (
     SkillContentResponse,
     SkillInfo,
     SkillListResponse,
+    TeamBoardResponse,
     ToolOutputResponse,
     UpdateApplyResponse,
     UpdateSessionRequest,
@@ -328,6 +329,18 @@ def create_app(
         return SessionListResponse(
             sessions=[session_response(session) for session in daemon.list_sessions()]
         )
+
+    @app.get(
+        "/v1/sessions/{session_id}/team",
+        response_model=TeamBoardResponse,
+        dependencies=[dependency],
+        tags=["siwah"],
+    )
+    async def session_team(session_id: str) -> TeamBoardResponse:
+        daemon = require_runtime()
+        if daemon.store.get_session(session_id) is None:
+            raise HTTPException(404, detail={"code": "session_not_found", "message": session_id})
+        return TeamBoardResponse.model_validate(daemon.team_board(session_id))
 
     @app.post(
         "/v1/sessions",

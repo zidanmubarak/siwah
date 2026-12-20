@@ -7,11 +7,13 @@ Changelog, and the project uses semantic versioning.
 
 ### Added
 
-- Add native `anthropic_messages` and `gemini` provider adapters with streaming, tool calls, vision input, usage/cache accounting, reasoning replay, and model catalogs. Generalize `openai_responses` to API-key providers and add `openai-responses`, `ollama`, and `lmstudio` presets. `/connect` now shows the provider API family.
-- Add `web_search` (Tavily, Brave, SearXNG, DuckDuckGo), `view_image`, and `read_pdf` tools. Tool results can carry image attachments that the loop injects into the next model turn.
+- Add native `anthropic_messages` and `gemini` provider adapters with streaming, tool calls, vision input, usage/cache accounting, reasoning replay, and model catalogs. Generalize `openai_responses` to API-key providers and add `openai-responses`, `ollama`, `lmstudio`, and `github-copilot` presets. `/connect` now shows the provider API family.
+- Add `vertex_gemini` for Vertex AI Gemini with OAuth bearer tokens, Azure OpenAI support through `openai_chat` with `auth.scheme = "api_key"` and `api_version`, and documented Bedrock OpenAI-compatible setup.
+- Add `web_search` (Tavily, Brave, SearXNG, DuckDuckGo), `view_image`, `read_pdf`, `browser` (local Chrome automation), and `execute_code` (programmatic tool calling over a subprocess bridge) tools. Tool results can carry image attachments that the loop injects into the next model turn.
+- Add agent teams: a local shared task board and inbox (`team` tool), teammate spawning with roles, inter-agent messages, and an `/agents` TUI dialog backed by `GET /v1/sessions/{session_id}/team`.
 - Add `siwah review` with working-tree, staged, commit, base, and GitHub PR diffs; Markdown, JSON, and SARIF output; read-only tool enforcement; and `--fail-on`. Add a pull-request review workflow.
 - Add persistent session worktrees (`siwah run --worktree`, `siwah worktree`) and declarative parallel multi-agent workflows (`siwah workflow`).
-- ACP now advertises `loadSession`, supports image and embedded-context prompt blocks, replays history on `session/load`, and sends bidirectional `session/request_permission` requests to the editor.
+- ACP now advertises `loadSession`, supports image and embedded-context prompt blocks, replays history on `session/load`, sends bidirectional `session/request_permission` requests to the editor, and delegates `read_file`, `write_file`, and foreground `bash` to client filesystem/terminal methods when advertised.
 - Expand managed LSP discovery to 25+ language/file types and run best-effort post-edit diagnostics inside the tool feedback loop.
 - Add `siwah run --max-allowance` and enforce `agent.interactive_max_spend` in headless runs. `--ultra` now shares one budget across all attempts.
 - Stream redacted `tool.progress` events from foreground shell commands, and return example envelopes for every event type from `/v1/events/schema`.

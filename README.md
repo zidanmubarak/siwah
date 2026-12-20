@@ -42,8 +42,12 @@ telemetry, and no hardcoded model IDs, prices, or limits.
   with repair loop, checkpoints, undo/rewind/fork, plan mode, compaction,
   offload, queueing, memory, and recall.
 - **Research tools:** `web_search` (Tavily, Brave, SearXNG, DuckDuckGo),
-  `web_fetch`, `view_image` for vision models, `read_pdf` for text PDFs, and
-  optional post-edit LSP diagnostics.
+  `web_fetch`, `view_image` for vision models, `read_pdf` for text PDFs,
+  `browser` for local Chrome automation, `execute_code` for programmatic tool
+  calling, and optional post-edit LSP diagnostics.
+- **Multi-agent:** background subagents, `siwah workflow` DAGs, and a shared
+  team board with `team` tool tasks, teammate spawning, and inter-agent
+  messaging; open `/agents` in the TUI to inspect the board.
 - **Review and isolation:** `siwah review` with Markdown/JSON/SARIF output,
   read-only review tools, GitHub PR workflow, persistent session worktrees
   (`siwah run --worktree`, `siwah worktree`), and declarative parallel
@@ -52,8 +56,9 @@ telemetry, and no hardcoded model IDs, prices, or limits.
   compact tool cards, semantic diffs, inline permission, adaptive composer,
   two-line status footer, Mermaid art, session tree, image paste, custom themes,
   `NO_COLOR`, and persisted history. `--ui plain` is the no-Bun fallback.
-- **Providers:** OpenAI Chat Completions-compatible endpoints, native Anthropic
-  Messages, native Gemini, OpenAI Responses (ChatGPT plan or API key), and
+- **Providers:** OpenAI Chat Completions-compatible endpoints (including Azure
+  OpenAI `api-key` and GitHub Copilot presets), native Anthropic Messages, native
+  Gemini and Vertex AI Gemini, OpenAI Responses (ChatGPT plan or API key), and
   local Ollama/LM Studio presets; live model discovery, `/connect`, capability
   probes, role routing, fallback, effort, prompt caching, and per-step
   allowance accounting.
@@ -298,11 +303,13 @@ Plain mode buffers each attempt and prints labeled transcripts after the race;
 JSON events include `attempt` and `attempt_session_id`. A shared budget from
 `--max-allowance` or `agent.interactive_max_spend` caps all attempts together.
 
-`siwah acp` starts an ACP v1 stdio bridge for editors. It advertises text prompts;
-requests needing interactive approval are denied because client permission
-dialogs are not implemented. Filesystem and terminal methods are not advertised
-yet. `siwah run --json` and the daemon OpenAPI remain the primary headless
-surfaces.
+`siwah acp` starts an ACP v1 stdio bridge for editors. It supports text, image,
+resource, and resource-link prompts, `loadSession` history replay, and
+bidirectional `session/request_permission` dialogs. When the editor advertises
+the capabilities, `read_file`, `write_file`, and foreground `bash` are delegated
+to the client's filesystem and terminal methods. Audio prompts remain
+unsupported. `siwah run --json` and the daemon OpenAPI remain the primary
+headless surfaces.
 
 ## Evaluation
 
@@ -387,19 +394,23 @@ wall time. See [Evolution](docs/EVOLUTION.md).
   `bash` command can still write outside the workspace unless the opt-in sandbox
   is configured. The local sandbox fallback is not isolation.
 - The built-in provider adapter families are `openai_chat`,
-  `openai_responses` (ChatGPT plan or API key), `anthropic_messages`, and
-  `gemini`, with local Ollama/LM Studio presets. Native Bedrock, Vertex,
-  GitHub Copilot, and Azure OpenAI adapters are not implemented yet.
+  `openai_responses` (ChatGPT plan or API key), `anthropic_messages`, `gemini`,
+  and `vertex_gemini`, with local Ollama/LM Studio and GitHub Copilot presets.
+  Azure OpenAI works through `openai_chat` with `auth.scheme = "api_key"` and
+  `api_version`; Bedrock can be used through its OpenAI-compatible endpoint with
+  an API key. AWS SigV4 credential signing for Bedrock is not implemented.
 - Canary sampling covers level 0/1 promotions from daemon sessions; headless
   `siwah run` sessions and Level 2 cycles do not feed it. Level 2 recovery from
   a delayed daemon boot failure is not fully journaled.
 - ACP supports text, image, resource, and resource-link prompts, `loadSession`
-  replay, and client permission dialogs. Filesystem and terminal operations are
-  not yet delegated to the editor client; audio prompts are unsupported.
-- Browser automation (`browser` tool), agent teams with a shared task board and
-  inter-agent messaging, a dedicated agent-view dashboard, and cross-session
-  messaging are not implemented yet. `siwah workflow` provides declarative
-  parallel multi-agent steps with worktree isolation in the meantime.
+  replay, client permission dialogs, and optional client filesystem/terminal
+  delegation for `read_file`, `write_file`, and foreground `bash`. `edit_file`,
+  background jobs, and sandboxed commands stay on the local implementation;
+  audio prompts are unsupported.
+- Agent teams share a local task board and inbox through the `team` tool, and
+  `/agents` shows the board in the TUI. Cross-session messaging outside a team
+  is not exposed, and team boards are local to one machine. `siwah workflow`
+  remains the declarative option for unattended parallel DAG runs.
 - macOS Terminal and iTerm2 were not verified for 1.5.1. Windows Terminal, tmux,
   SSH, and Windows/WSL environments were verified. See
   [Terminal support](docs/TERMINAL-SUPPORT.md).

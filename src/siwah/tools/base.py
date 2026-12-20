@@ -98,6 +98,8 @@ class ToolContext:
     sandbox: Any = None
     router: Any = None
     web_config: Any = None
+    backend: Any = None
+    tool_registry: Any = None
 
     async def authorize(self, request: PermissionRequest) -> tuple[bool, str | None]:
         decision = self.policy.check(request)

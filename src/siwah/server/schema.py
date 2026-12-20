@@ -263,6 +263,43 @@ class QuickNoteResponse(BaseModel):
     changed: bool
 
 
+class TeamTaskView(BaseModel):
+    id: str
+    title: str
+    description: str = ""
+    status: str = "todo"
+    owner: str | None = None
+    result: str = ""
+    created_at: str = ""
+    updated_at: str = ""
+
+
+class TeamMemberView(BaseModel):
+    name: str
+    session_id: str
+    role: str = "general"
+    task_id: str | None = None
+    status: str = "running"
+    created_at: str = ""
+
+
+class TeamMessageView(BaseModel):
+    id: str
+    sender_id: str = ""
+    sender_name: str = ""
+    recipient: str = ""
+    text: str = ""
+    created_at: str = ""
+    read: bool = False
+
+
+class TeamBoardResponse(BaseModel):
+    team_id: str
+    tasks: list[TeamTaskView] = Field(default_factory=list)
+    members: list[TeamMemberView] = Field(default_factory=list)
+    messages: list[TeamMessageView] = Field(default_factory=list)
+
+
 class AuthProviderStatus(BaseModel):
     provider: str
     api: str = "openai_chat"

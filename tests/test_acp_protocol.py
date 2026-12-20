@@ -127,3 +127,70 @@ async def test_acp_client_request_round_trip(config, store):
     )
     result = await task
     assert result == {"content": "file body"}
+
+
+@pytest.mark.asyncio
+async def test_acp_fs_and_terminal_delegation(config, store, sample_repo):
+    from siwah.config import AgentConfig, PermissionsConfig
+    from siwah.permissions.policy import PermissionPolicy
+    from siwah.tools.base import ToolContext
+    from siwah.tools.fs import ReadFileTool, WriteFileTool
+    from siwah.tools.runtime import BashTool
+
+    server = AcpServer(config, store)
+    await server.handle(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "clientCapabilities": {
+                    "fs": {"readTextFile": True, "writeTextFile": True},
+                    "terminal": True,
+                }
+            },
+        }
+    )
+    assert server.supports_fs_read and server.supports_fs_write and server.supports_terminal
+    calls: list[tuple[str, dict]] = []
+
+    async def client_request(method, params, *, timeout=300.0):
+        calls.append((method, params))
+        if method == "fs/read_text_file":
+            return {"content": "line one\nline two"}
+        if method == "terminal/create":
+            return {"terminalId": "term-1"}
+        if method == "terminal/wait_for_exit":
+            return {"exitCode": 0}
+        if method == "terminal/output":
+            return {"output": "remote output"}
+        return {}
+
+    server._client_request = client_request  # type: ignore[method-assign]
+    content = await server.read_text_file("ses_1", "/repo/a.py", line=2, limit=10)
+    assert content == "line one\nline two"
+    await server.write_text_file("ses_1", "/repo/a.py", "new body")
+    exit_code, output = await server.run_terminal("ses_1", "pytest -q", cwd="/repo")
+    assert (exit_code, output) == (0, "remote output")
+    assert calls[0][0] == "fs/read_text_file"
+    assert calls[0][1]["line"] == 2
+    assert calls[1][0] == "fs/write_text_file"
+    assert calls[1][1]["content"] == "new body"
+    assert [name for name, _ in calls].count("terminal/create") == 1
+    assert calls[-1][0] == "terminal/release"
+
+    workspace = sample_repo
+    context = ToolContext(
+        workspace=workspace,
+        policy=PermissionPolicy(workspace, PermissionsConfig(mode="yolo")),
+        session_id="ses_1",
+        agent_config=AgentConfig(),
+        backend=server,
+    )
+    read = await ReadFileTool().run(context, path="a.py")
+    assert read.ok and "line one" in read.output
+    write = await WriteFileTool().run(context, path="a.py", content="print('remote')\n")
+    assert write.ok and write.data is not None and write.data.get("remote") is True
+    bash = await BashTool().run(context, command="echo hi")
+    assert bash.ok and "remote output" in bash.output
+    assert bash.data is not None and bash.data["remote"] is True

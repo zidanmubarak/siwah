@@ -184,6 +184,37 @@ class BashTool(Tool):
                 error_kind="long_running",
             )
         timeout = min(float(arguments.get("timeout_s", context.agent_config.bash_timeout_s)), 600.0)
+        backend = context.backend
+        if (
+            backend is not None
+            and getattr(backend, "supports_terminal", False)
+            and context.sandbox is None
+        ):
+            try:
+                exit_code, output = await backend.run_terminal(
+                    context.session_id,
+                    command,
+                    cwd=str(context.workspace),
+                    timeout_s=timeout,
+                )
+            except Exception as exc:
+                return ToolResult.failure(f"ACP terminal failed: {exc}")
+            output = redact_secrets(output)
+            if exit_code != 0:
+                return ToolResult(
+                    ok=False,
+                    output=output,
+                    error=(
+                        f"Command exited with status {exit_code}. This is command output, "
+                        "not a harness failure; inspect it and change the command or code. Do not "
+                        "repeat it unchanged."
+                    ),
+                    error_kind="exit_status",
+                    data={"exit_code": exit_code, "remote": True},
+                )
+            return ToolResult.success(
+                output or "(no output)", data={"exit_code": 0, "remote": True}
+            )
         if context.sandbox is not None:
             sandboxed = await context.sandbox.shell(command, timeout_s=timeout)
             return ToolResult(
@@ -529,6 +560,8 @@ def _html_to_text(value: str) -> str:
 
 
 def default_tools() -> list[Tool]:
+    from .browser import BrowserTool
+    from .code import ExecuteCodeTool
     from .fs import EditFileTool, GlobTool, GrepTool, ReadFileTool, WriteFileTool
     from .harness import (
         MemoryReviewTool,
@@ -549,6 +582,7 @@ def default_tools() -> list[Tool]:
     from .repo import RefsTool, RepoMapTool, SymbolsTool
     from .status import SelfStatusTool
     from .task import TaskTool
+    from .team import TeamTool
     from .verify import VerifyTool
     from .web import WebSearchTool
 
@@ -570,6 +604,9 @@ def default_tools() -> list[Tool]:
         WebSearchTool(),
         ViewImageTool(),
         ReadPdfTool(),
+        BrowserTool(),
+        TeamTool(),
+        ExecuteCodeTool(),
         MemoryWriteTool(),
         MemoryReviewTool(),
         ProfileReadTool(),

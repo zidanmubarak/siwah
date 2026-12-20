@@ -68,6 +68,21 @@ class ReadFileTool(Tool):
         )
         if not allowed:
             return ToolResult.failure(reason or "Read denied")
+        backend = context.backend
+        if backend is not None and getattr(backend, "supports_fs_read", False):
+            offset = max(int(arguments.get("offset", 1)), 1)
+            limit = min(max(int(arguments.get("limit", 2000)), 1), 20_000)
+            try:
+                content = await backend.read_text_file(
+                    context.session_id, str(path), line=offset, limit=limit
+                )
+            except Exception as exc:
+                return ToolResult.failure(f"ACP read failed: {exc}")
+            lines = content.splitlines()
+            output = "\n".join(f"{offset + index:>5}  {line}" for index, line in enumerate(lines))
+            if not lines:
+                output = "(empty or offset beyond end of file)"
+            return ToolResult.success(output, data={"path": str(path), "lines": len(lines)})
         return await asyncio.to_thread(self._read, context, path, arguments)
 
     def _read(self, context: ToolContext, path: Path, arguments: dict[str, Any]) -> ToolResult:
@@ -118,6 +133,28 @@ class WriteFileTool(Tool):
         )
         if not allowed:
             return ToolResult.failure(reason or "Write denied")
+        backend = context.backend
+        if backend is not None and getattr(backend, "supports_fs_write", False):
+            try:
+                await backend.write_text_file(context.session_id, str(path), content)
+            except Exception as exc:
+                return ToolResult.failure(f"ACP write failed: {exc}")
+            previous = raw.decode("utf-8", errors="replace") if raw is not None else None
+            context.read_hashes[str(path)] = hashlib.sha256(content.encode()).hexdigest()
+            patch = (
+                display_diff(path, previous, content)
+                if previous is not None and previous != content
+                else None
+            )
+            return ToolResult.success(
+                f"Wrote {len(content)} characters to {path}",
+                data={
+                    "full_output": content,
+                    "edited": patch is not None,
+                    "remote": True,
+                    **({"diff": patch} if patch is not None else {}),
+                },
+            )
         error = _commit_file(context, self.name, arguments["path"], path, content, raw)
         if error:
             return ToolResult.failure(error)

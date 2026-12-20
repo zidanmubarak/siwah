@@ -30,6 +30,7 @@ import {
   type SkillContent,
   type SkillList,
   SUPPORTED_PROTOCOL,
+  type TeamBoard,
   type UpdateStatus,
   type Usage,
 } from "./api/client"
@@ -154,6 +155,7 @@ export type DialogState =
   | { type: "turns" }
   | { type: "history" }
   | { type: "mcp" }
+  | { type: "agents" }
 
 export type ToastTone = "info" | "success" | "warning" | "error"
 
@@ -337,6 +339,9 @@ export class TuiStore {
   readonly mcpServers = callableSignal<McpServerStatus[]>([])
   readonly mcpLoading = callableSignal(false)
   readonly mcpError = callableSignal<string | null>(null)
+  readonly teamBoard = callableSignal<TeamBoard | null>(null)
+  readonly teamLoading = callableSignal(false)
+  readonly teamError = callableSignal<string | null>(null)
   private modelLoad: Promise<void> | null = null
   private modelReady: Promise<void> | null = null
   private startupAuth: Promise<void> | null = null
@@ -1014,6 +1019,24 @@ export class TuiStore {
       }
     } catch (error) {
       this.mcpError(errorSuggestion(error))
+    }
+  }
+
+  async reloadTeam(): Promise<void> {
+    const api = this.api
+    const session = this.session()
+    if (!api || !session) {
+      this.teamBoard(null)
+      return
+    }
+    this.teamLoading(true)
+    this.teamError(null)
+    try {
+      this.teamBoard(await api.team(session.id))
+    } catch (error) {
+      this.teamError(errorSuggestion(error))
+    } finally {
+      this.teamLoading(false)
     }
   }
 

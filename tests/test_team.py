@@ -1,0 +1,146 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from siwah.config import AgentConfig, PermissionsConfig
+from siwah.core import team as team_store
+from siwah.core.storage import Store
+from siwah.core.subagents import SubagentResult
+from siwah.permissions.policy import PermissionPolicy
+from siwah.tools.base import ToolContext
+from siwah.tools.team import TeamTool
+
+
+def test_team_board_tasks_members_and_messages(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("SIWAH_HOME", str(tmp_path / "home"))
+    team_id = "ses_lead"
+    task = team_store.create_task(team_id, title="Investigate failing test", description="pytest")
+    assert task.id == "t1"
+    second = team_store.create_task(team_id, title="Fix it", owner="alice")
+    assert second.id == "t2"
+    updated = team_store.update_task(team_id, "t1", status="in_progress", owner="bob")
+    assert updated.status == "in_progress" and updated.owner == "bob"
+    with pytest.raises(team_store.TeamError):
+        team_store.update_task(team_id, "t1", status="invalid")
+    with pytest.raises(team_store.TeamError):
+        team_store.update_task(team_id, "missing", status="done")
+
+    member = team_store.register_member(
+        team_id, name="alice", session_id="ses_child", role="explore", task_id="t2"
+    )
+    assert member.name == "alice"
+    team_store.send_message(
+        team_id, sender_id="ses_lead", sender_name="lead", recipient="alice", text="check logs"
+    )
+    unread = team_store.inbox(team_id, session_id="ses_child", member_name="alice")
+    assert [message.text for message in unread] == ["check logs"]
+    assert team_store.inbox(team_id, session_id="ses_child", member_name="alice") == []
+    assert (
+        len(
+            team_store.inbox(
+                team_id, session_id="ses_child", member_name="alice", include_read=True
+            )
+        )
+        == 1
+    )
+    team_store.send_message(
+        team_id, sender_id="ses_child", sender_name="alice", recipient="lead", text="done"
+    )
+    lead_inbox = team_store.inbox(team_id, session_id="ses_lead")
+    assert lead_inbox[0].sender_name == "alice"
+    board = team_store.load_board(team_id)
+    assert "t1" in team_store.format_board(board)
+    assert "alice" in team_store.format_board(board)
+
+
+def test_team_id_walks_to_root_session(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("SIWAH_HOME", str(tmp_path / "home"))
+    store = Store()
+    try:
+        root = store.create_session(cwd=str(tmp_path), model="mock/model", title="lead")
+        child = store.create_session(cwd=str(tmp_path), model="mock/model", title="child")
+        store.update_session(child.id, metadata={"parent_session_id": root.id})
+        grandchild = store.create_session(cwd=str(tmp_path), model="mock/model", title="grand")
+        store.update_session(grandchild.id, metadata={"parent_session_id": child.id})
+        assert team_store.team_id_for(store, grandchild.id) == root.id
+    finally:
+        store.close()
+
+
+@pytest.mark.asyncio
+async def test_team_tool_creates_tasks_messages_and_spawns_teammate(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("SIWAH_HOME", str(tmp_path / "home"))
+    store = Store()
+    workspace = tmp_path / "repo"
+    workspace.mkdir()
+    try:
+        lead = store.create_session(cwd=str(workspace), model="mock/model", title="lead")
+        context = ToolContext(
+            workspace=workspace,
+            policy=PermissionPolicy(workspace, PermissionsConfig(mode="yolo")),
+            session_id=lead.id,
+            agent_config=AgentConfig(),
+            store=store,
+        )
+        tool = TeamTool()
+        created = await tool.run(context, action="create_task", title="Write tests")
+        assert created.ok and created.data is not None and created.data["task_id"] == "t1"
+
+        spawned_calls: list[dict] = []
+
+        class FakeManager:
+            async def run(self, name, prompt, *, description="", background=False, **kwargs):
+                spawned_calls.append(
+                    {
+                        "name": name,
+                        "prompt": prompt,
+                        "description": description,
+                        "background": background,
+                    }
+                )
+                child = store.create_session(cwd=str(workspace), model="mock/model", title="alice")
+                store.update_session(child.id, metadata={"parent_session_id": lead.id})
+                return SubagentResult(name, "started", child.id, None, background=True)
+
+        context.subagent_manager = FakeManager()
+        spawned = await tool.run(
+            context,
+            action="spawn",
+            name="alice",
+            prompt="Investigate the failing test",
+            role="explore",
+            task_id="t1",
+        )
+        assert spawned.ok, spawned.output
+        assert spawned.data is not None
+        child_session_id = spawned.data["session_id"]
+        assert spawned_calls[0]["name"] == "explore"
+        assert spawned_calls[0]["background"] is True
+        assert "alice" in spawned_calls[0]["prompt"]
+
+        board = team_store.load_board(lead.id)
+        assert board.members[0].name == "alice"
+        assert board.tasks[0].owner == "alice"
+        assert board.tasks[0].status == "in_progress"
+
+        sent = await tool.run(context, action="message", to="alice", text="focus on auth")
+        assert sent.ok
+        child_context = ToolContext(
+            workspace=workspace,
+            policy=PermissionPolicy(workspace, PermissionsConfig(mode="yolo")),
+            session_id=str(child_session_id),
+            agent_config=AgentConfig(),
+            store=store,
+        )
+        inbox = await tool.run(child_context, action="inbox")
+        assert inbox.ok and "focus on auth" in inbox.output
+        updated = await tool.run(
+            child_context, action="update_task", task_id="t1", status="done", result="fixed"
+        )
+        assert updated.ok
+        status = await tool.run(context, action="status")
+        assert status.ok and "done" in status.output and "alice" in status.output
+    finally:
+        store.close()

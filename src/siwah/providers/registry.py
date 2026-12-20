@@ -23,7 +23,7 @@ from ..core.types import (
 from .anthropic import AnthropicAdapter
 from .base import EventSink, ProviderAdapter, ProviderError, bounded_retry_delay
 from .chatgpt_auth import ChatGPTAuth
-from .gemini import GeminiAdapter
+from .gemini import GeminiAdapter, VertexGeminiAdapter
 from .openai_chat import OpenAIChatAdapter
 from .openai_responses import OpenAIResponsesAdapter, supports_chatgpt_login
 from .profiles import load_profile
@@ -84,6 +84,14 @@ class ProviderRegistry:
                 transport=self.transport,
                 record_path=record_path,
             )
+        elif api == "vertex_gemini":
+            adapter = VertexGeminiAdapter(
+                provider,
+                provider_config,
+                self.auth,
+                transport=self.transport,
+                record_path=record_path,
+            )
         elif api == "openai_responses":
             adapter = OpenAIResponsesAdapter(
                 provider,
@@ -103,7 +111,7 @@ class ProviderRegistry:
         else:
             raise ConfigError(
                 f"Provider '{provider}' uses '{api}', which is not implemented. "
-                "Use openai_chat, openai_responses, anthropic_messages, or gemini."
+                "Use openai_chat, openai_responses, anthropic_messages, gemini, or vertex_gemini."
             )
         self._adapters[provider] = adapter
         return adapter

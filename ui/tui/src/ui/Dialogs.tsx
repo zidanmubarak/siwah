@@ -573,6 +573,8 @@ export function DialogHost(
         return <LearnedDialog onClose={close} />
       case "mcp":
         return <McpDialog onClose={close} />
+      case "agents":
+        return <AgentsDialog onClose={close} />
       case "skill":
         return <SkillContentDialog name={current.name} onClose={close} />
       case "memory":
@@ -1894,6 +1896,79 @@ function McpDialog(props: { onClose: () => void }) {
       onSelect={(name) => void store.restartMcp(name)}
       onClose={props.onClose}
     />
+  )
+}
+
+function AgentsDialog(props: { onClose: () => void }) {
+  const store = useStore()
+  const theme = useTheme()
+  const board = () => store.teamBoard()
+  return (
+    <>
+      <Modal title="agents · team board" width={88} height={26} onDismiss={props.onClose}>
+        <box flexDirection="column">
+          <Show
+            when={!store.teamLoading()}
+            fallback={<text fg={theme.dim}>Loading team board…</text>}
+          >
+            <Show
+              when={board()}
+              fallback={
+                <text fg={theme.error}>
+                  {store.teamError() ?? "No team board is available for this session."}
+                </text>
+              }
+            >
+              {(current) => (
+                <box flexDirection="column">
+                  <text fg={theme.muted}>{`Team ${current().team_id}`}</text>
+                  <SectionLabel>Tasks</SectionLabel>
+                  <Show
+                    when={(current().tasks ?? []).length > 0}
+                    fallback={<text fg={theme.dim}>No shared tasks yet.</text>}
+                  >
+                    <For each={current().tasks ?? []}>
+                      {(task) => (
+                        <text fg={theme.text} wrapMode="word">
+                          {`[${task.id}] ${task.status}${task.owner ? ` · ${task.owner}` : ""} · ${task.title}`}
+                        </text>
+                      )}
+                    </For>
+                  </Show>
+                  <SectionLabel>Members</SectionLabel>
+                  <Show
+                    when={(current().members ?? []).length > 0}
+                    fallback={<text fg={theme.dim}>No teammates spawned yet.</text>}
+                  >
+                    <For each={current().members ?? []}>
+                      {(member) => (
+                        <text fg={theme.text} wrapMode="word">
+                          {`${member.name} (${member.role}) · ${member.status}${member.task_id ? ` · ${member.task_id}` : ""}`}
+                        </text>
+                      )}
+                    </For>
+                  </Show>
+                  <SectionLabel>Messages</SectionLabel>
+                  <Show
+                    when={(current().messages ?? []).length > 0}
+                    fallback={<text fg={theme.dim}>No team messages yet.</text>}
+                  >
+                    <For each={(current().messages ?? []).slice(-12)}>
+                      {(message) => (
+                        <text fg={theme.muted} wrapMode="word">
+                          {`${message.sender_name} → ${message.recipient}: ${message.text}`}
+                        </text>
+                      )}
+                    </For>
+                  </Show>
+                </box>
+              )}
+            </Show>
+          </Show>
+        </box>
+      </Modal>
+      <EscapeHint onClose={props.onClose} />
+    </>
   )
 }
 
