@@ -111,6 +111,14 @@ provider-side prompt caching work. Large tool output is offloaded to a file and
 replaced by a handle. Context pruning and structured compaction keep long
 sessions within the model window.
 
+Compaction validates fast-model output against the canonical sections (Goal,
+Decisions, Files touched, Todos, Open errors), fills missing or unstructured
+sections from the deterministic fallback, and always prepends the previous
+checkpoint verbatim under `## Previous context`. Summaries are trimmed to
+`summary_max_chars` by dropping oldest lines and shortening long bodies while
+retaining every section heading. The `context.compact` event records `source`
+(`model` or `fallback`) and `missing_sections`.
+
 One session has at most one active run. Prompts submitted during an active run
 become steering corrections; legacy queued prompts are still drained for
 compatibility when present. Cancellation is cooperative: the daemon stops

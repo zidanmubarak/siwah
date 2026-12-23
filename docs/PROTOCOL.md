@@ -204,7 +204,7 @@ uses the sequence number. `seq` is monotonic per session.
 | `usage` | `{step_id, model, input_tokens, output_tokens, reasoning_tokens, cache_read_tokens, cache_write_tokens, allowance, cost, allowance_reported, cost_reported, list_cost, billing_source, session_allowance}` |
 | `checkpoint` | `{id, label?, commit, created_at}` |
 | `context` | `{tokens, percent, context_window, estimated, pruned, compacted}` |
-| `context.compact` | `{through_seq, summary, tokens}` |
+| `context.compact` | `{through_seq, summary, source, missing_sections, tokens}` |
 | `verifier` | `{status, verdict?, summary?, attempt?, new_failures?}` |
 | `plan` | `{path, content}` |
 | `evolution.event` | `{kind, tag?, reason?, ok?, reasons?, sessions?, error?}` with kind `triggered`, `canary`, `canary_rollback`, or `canary_error` |

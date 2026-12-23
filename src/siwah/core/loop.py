@@ -25,9 +25,12 @@ from ..auth import AuthError
 from ..config import Config, ConfigError
 from ..core.checkpoints import CheckpointManager
 from ..core.context import (
+    SUMMARY_SECTIONS,
     ContextManager,
     compaction_prompt,
     fallback_summary,
+    fit_summary,
+    merge_compaction_summary,
 )
 from ..core.prompt import system_prompt
 from ..core.questions import AskUser
@@ -1479,11 +1482,8 @@ class AgentLoop:
         if current is not None:
             previous = str((current.metadata or {}).get("context_summary") or "").strip()
         todo_text = _todos_text(context.todos)
-        summary = fallback_summary(messages[1:], todo_text)
-        if previous:
-            # A later compaction must not drop the goal/decisions captured by an
-            # earlier one (manual /compact already behaves this way).
-            summary = f"## Previous context\n{previous}\n\n{summary}"
+        fallback = fallback_summary(messages[1:], todo_text)
+        candidate = ""
         usage = Usage()
         if self.config.roles.fast:
             try:
@@ -1506,10 +1506,12 @@ class AgentLoop:
                 )
                 usage = outcome.usage
                 if outcome.text and outcome.text.strip():
-                    summary = outcome.text.strip()
+                    candidate = outcome.text.strip()
             except (ConfigError, ProviderError, TaskBudgetExceeded):
                 pass
-        summary = summary[: self.config.context.summary_max_chars]
+        summary, missing = merge_compaction_summary(candidate, fallback, previous=previous)
+        source = "model" if candidate and len(missing) < len(SUMMARY_SECTIONS) else "fallback"
+        summary = fit_summary(summary, self.config.context.summary_max_chars)
         through = self.store.max_message_seq(session.id)
         self.store.set_context_summary(session.id, summary, through)
         system_message = messages[0]
@@ -1520,6 +1522,8 @@ class AgentLoop:
             {
                 "through_seq": through,
                 "summary": summary[:4000],
+                "source": source,
+                "missing_sections": missing,
                 "tokens": context_manager.state(
                     merged,
                     system_prompt=system_message.content or "",

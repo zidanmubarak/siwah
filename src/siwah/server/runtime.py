@@ -29,6 +29,8 @@ from ..core.context import (
     compaction_prompt,
     estimate_tokens,
     fallback_summary,
+    fit_summary,
+    merge_compaction_summary,
 )
 from ..core.cron import CronScheduler
 from ..core.loop import AgentLoop, RunResult
@@ -1591,9 +1593,8 @@ class DaemonRuntime:
         before = sum(estimate_tokens(message.content or "") for message in messages)
         if previous:
             before += estimate_tokens(previous)
-        summary = fallback_summary(messages, todo_text)
-        if previous:
-            summary = previous + "\n\n" + summary
+        fallback = fallback_summary(messages, todo_text)
+        candidate = ""
         usage = Usage()
         if self.config.roles.fast:
             try:
@@ -1612,11 +1613,12 @@ class DaemonRuntime:
                 )
                 usage = outcome.usage
                 if outcome.text and outcome.text.strip():
-                    summary = outcome.text.strip()
+                    candidate = outcome.text.strip()
             except (ConfigError, ProviderError):
                 # A failed fast-role call falls back to the deterministic summary.
                 pass
-        summary = summary[: self.config.context.summary_max_chars]
+        summary, _missing = merge_compaction_summary(candidate, fallback, previous=previous)
+        summary = fit_summary(summary, self.config.context.summary_max_chars)
         self.store.set_context_summary(session_id, summary, through)
         if usage.input_tokens or usage.output_tokens or usage.allowance:
             self.store.record_usage(

@@ -590,6 +590,10 @@ enabled = true
   before older ones are pruned to stubs.
 - `auto_compact_percent` is the context threshold at which siwah compacts
   automatically. The TUI shows `compact` and a warning color at that point.
+  Fast-model summaries missing any of the five canonical sections are completed
+  from the deterministic fallback, and the previous checkpoint is preserved
+  under `## Previous context`. Manual `siwah compact`/`/compact` uses the same
+  validation.
 - `max_context_tokens` overrides the model's advertised window. Leave it unset
   unless you need a lower limit.
 - Checkpoints use a shadow git repository under
