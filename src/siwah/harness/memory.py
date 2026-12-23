@@ -12,10 +12,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from ..config import PermissionsConfig
-from ..kernel.secrets import redact_secrets as redact_secrets
 from ..kernel.secrets import secret_marker
 from ..paths import harness_dir, siwah_home
 from ..permissions.policy import PermissionPolicy
+from ..redaction import redact_secrets as redact_secrets
 
 MAX_USER_MEMORY = 64_000
 MAX_PROJECT_MEMORY = 64_000

@@ -60,6 +60,7 @@ from ..permissions.policy import (
 from ..providers.base import ProviderError
 from ..providers.profiles import load_profile
 from ..providers.registry import ProviderRegistry, RoleRouter
+from ..redaction import register_config_secrets
 from ..sandbox import Sandbox
 from ..tools.base import TodoItem, ToolContext, ToolRegistry, ToolResult
 from ..tools.fs import GlobTool, GrepTool, ReadFileTool
@@ -294,6 +295,7 @@ class AgentLoop:
         backend: Any = None,
     ) -> None:
         self.config = config
+        register_config_secrets(config)
         self.store = store
         self.router = router
         self.tools = tools

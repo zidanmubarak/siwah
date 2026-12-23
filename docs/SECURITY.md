@@ -116,13 +116,41 @@ can still slip through. Do not rely on siwah to classify every credential.
 
 - File contents, web pages, MCP descriptions, and tool results are wrapped as
   data.
-- Injection patterns produce warnings in the model context.
+- Injection patterns produce taint warnings appended to the tool output, a
+  `security.taint` event, and a warning toast in the TUI. Taint events are kept
+  on the run context; they do not block the model, so review flagged output.
 - MCP tools are called only after discovery and permission; treat their output
   as hostile input.
 - The audit log records security-relevant actions for later review.
 
 No prompt-injection defense is complete. A determined injection can still
 influence a model within the permissions you granted.
+
+### Secret broker
+
+Provider credentials read from the environment or `~/.siwah/auth.json` are
+registered with an in-process secret broker at runtime startup and when an
+agent loop is created. Tool output, persisted messages, session metadata,
+exports, shell output, and tool results replace those literal values with
+`[REDACTED:<name>]` in addition to the kernel's credential-pattern redaction.
+Values shorter than eight characters are not registered. The registry lives
+only in memory and is cleared when the process exits; `SIWAH_PROVENANCE_KEY`
+and unrelated environment variables are not collected.
+
+This is defense in depth for accidental echoes, not a guarantee: a transformed
+secret (hashed, base64-encoded, or split) can still be leaked if a tool prints
+it and a permission or policy allowed that path.
+
+### Supply chain
+
+`siwah sbom generate --output sbom.json` writes a CycloneDX-shaped inventory of
+siwah, installed Python packages, and installed plugins with their source and
+checksum. `--sign` writes a detached `sbom.json.sig` HMAC-SHA256 record using a
+local key (`~/.siwah/provenance.key`, mode 600, or `SIWAH_PROVENANCE_KEY`).
+`siwah sbom verify sbom.json` checks the canonical JSON and key id. This is
+local tamper-evidence; it is not a public-key publisher signature and does not
+prove who built an artifact. Protect the key and distribute it out of band if
+you need independent verification.
 
 ### Sandbox
 

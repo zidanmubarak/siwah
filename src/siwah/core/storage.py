@@ -13,8 +13,8 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..core.types import SUPERSEDED_TOOL_MESSAGE, Message, MessageAttachment, ToolCall, Usage
-from ..kernel.secrets import redact_data, redact_secrets
 from ..paths import ensure_home, state_path, trajectories_dir
+from ..redaction import redact_data, redact_secrets
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS sessions (

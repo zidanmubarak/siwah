@@ -66,10 +66,11 @@ telemetry, and no hardcoded model IDs, prices, or limits.
   allowance accounting.
 - **Safety:** `ask`/`auto-edit`/`yolo`, permission profiles (`read-only`, `ci`,
   `unattended`, `network-off`, `no-secrets`), domain-aware rules and
-  `siwah policy test`, path guard, secret deny list, catastrophic-command
-  denial, opt-in Docker/bubblewrap/Seatbelt/Windows Job/WSL sandbox,
-  `siwah sandbox check`, kernel manifest, supervisor rollback, and
-  dirty-repository refusal.
+  `siwah policy test`, path guard, secret deny list, in-process secret broker
+  for literal provider credentials, taint warnings for untrusted tool output,
+  catastrophic-command denial, opt-in Docker/bubblewrap/Seatbelt/Windows
+  Job/WSL sandbox, `siwah sandbox check`, kernel manifest, supervisor rollback,
+  dirty-repository refusal, and local SBOM generation/signing (`siwah sbom`).
 - **Extensibility:** editable prompts, guidance, skills, commands, subagents,
   profiles, hooks, and MCP; plugin installs from directories, zips, GitHub
   repositories, URLs, or catalogs with source/checksum verification, capability

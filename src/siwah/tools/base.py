@@ -12,8 +12,9 @@ from pydantic import BaseModel, Field
 from ..config import AgentConfig
 from ..core.questions import AskUser
 from ..core.types import MessageAttachment, ToolSpec
-from ..kernel.secrets import redact_data
 from ..permissions.policy import Approval, Approver, PermissionPolicy, PermissionRequest
+from ..redaction import redact_data
+from ..taint import annotate_untrusted_output
 
 if TYPE_CHECKING:
     from ..core.checkpoints import CheckpointManager
@@ -100,6 +101,7 @@ class ToolContext:
     web_config: Any = None
     backend: Any = None
     tool_registry: Any = None
+    taint_events: list[dict[str, Any]] = field(default_factory=list)
 
     async def authorize(self, request: PermissionRequest) -> tuple[bool, str | None]:
         decision = self.policy.check(request)
@@ -160,6 +162,15 @@ class ToolRegistry:
         except Exception as exc:  # tools must never crash the loop
             result = ToolResult.failure(f"{name} failed: {exc}")
         result = result.model_copy(update=redact_data(result.model_dump(exclude={"attachments"})))
+        annotated, markers = annotate_untrusted_output(result.output, name)
+        if markers:
+            event = {"source": name, "markers": markers}
+            context.taint_events.append(event)
+            data = dict(result.data or {})
+            data["taint"] = event
+            result = result.model_copy(update={"output": annotated, "data": data})
+            if context.emit is not None:
+                await context.emit("security.taint", event)
         limit = context.agent_config.tool_output_limit
         if len(result.output) > limit:
             from ..core.context import summarize_text, write_tool_output

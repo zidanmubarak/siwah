@@ -16,8 +16,8 @@ from pydantic import ValidationError
 
 from ..core.questions import Question
 from ..jobs import safe_environment, stop_and_drain
-from ..kernel.secrets import redact_secrets
 from ..permissions.policy import PermissionRequest, command_segments
+from ..redaction import redact_secrets
 from ..shell import captured_argv, captured_spawn_options, shell_argv
 from ..shell import terminate_captured_tree as terminate_process_tree
 from .base import (

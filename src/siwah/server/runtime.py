@@ -60,6 +60,7 @@ from ..providers.openai_responses import supports_chatgpt_login
 from ..providers.openrouter_auth import supports_browser_login
 from ..providers.profiles import load_profile
 from ..providers.registry import ProviderRegistry, RoleRouter
+from ..redaction import register_config_secrets
 from ..sandbox import Sandbox
 from ..tools.base import EventEmitter, ToolContext, ToolRegistry
 from ..tools.runtime import BashTool, default_tools
@@ -112,6 +113,7 @@ class DaemonRuntime:
         loop: AgentLoop | None = None,
     ) -> None:
         self.config = config
+        register_config_secrets(config)
         self.store = store or Store()
         self.auth = auth or AuthStore()
         self.registry = registry or ProviderRegistry(config, self.auth)

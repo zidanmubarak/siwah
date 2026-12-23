@@ -2796,6 +2796,17 @@ export class TuiStore {
         if (message) this.notify(message, "warning")
         break
       }
+      case "security.taint": {
+        const source = text(data.source) || "tool"
+        const markers = Array.isArray(data.markers)
+          ? data.markers.map((item) => text(item)).filter(Boolean)
+          : []
+        this.notify(
+          `Possible prompt injection in ${source} output${markers.length ? ` (${markers.join(", ")})` : ""}`,
+          "warning",
+        )
+        break
+      }
       case "budget.extended": {
         const next = number(data.new_limit)
         if (next > 0) this.notify(`Step budget extended to ${next} steps`, "info")
