@@ -224,7 +224,15 @@ class SandboxConfig(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     enabled: bool = False
-    backend: Literal["auto", "docker", "bwrap", "local"] = "auto"
+    backend: Literal[
+        "auto",
+        "docker",
+        "bwrap",
+        "seatbelt",
+        "windows-job",
+        "wsl",
+        "local",
+    ] = "auto"
     image: str = ""
     network: bool = False
 
@@ -515,6 +523,7 @@ max_events = 2000
 
 [sandbox]
 enabled = false
+# auto | docker | bwrap | seatbelt | windows-job | wsl | local
 backend = "auto"
 # image = "your-sandbox-image"
 network = false

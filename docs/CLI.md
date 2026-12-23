@@ -175,6 +175,8 @@ and can overwrite later edits or untracked files that are in the way.
 | [`worktree`](#worktree) | Manage isolated session worktrees |
 | [`workflow`](#workflow) | Run declarative multi-agent workflows |
 | [`policy`](#policy) | Evaluate permission profiles, rules, and domains |
+| [`benchmark`](#benchmark) | Run local coding benchmark tasks |
+| [`sandbox`](#sandbox) | Inspect the command sandbox backend |
 | [`cron`](#cron) | Schedule local agent jobs |
 | [`serve`](#serve) | Start the daemon and local HTTP + SSE API |
 | [`acp`](#acp) | Serve the Agent Client Protocol over stdio |
@@ -326,6 +328,38 @@ mode, then prints the decision and reason. Profiles are `default`, `read-only`,
 `ci`, `unattended`, `network-off`, and `no-secrets`. `--expect` exits 1 when
 the decision differs; invalid options exit 2. Use it to test permission rules
 and domain policies before running an unattended session.
+
+## `benchmark`
+
+```text
+siwah benchmark validate DATASET [--suite SUITE] [--repos-dir PATH] [--json]
+siwah benchmark run DATASET [--suite SUITE] [--repos-dir PATH] [--model MODEL]
+                     [--permission ask|auto-edit|yolo] [--max-steps N]
+                     [--max-allowance N] [--limit N] [--only IDS]
+                     [--workdir PATH] [--in-place] [--keep-workspaces]
+                     [--output PATH] [--format markdown|json]
+                     [--fail-under RATE] [--json]
+```
+
+Runs local benchmark tasks through the normal agent loop and verifies each task
+with its `test_cmd` (exit 0 passes). Suites are `custom`, `swebench`,
+`terminal-bench`, and `aider-polyglot`; they share the local manifest format
+with explicit repository paths and verification commands. Repositories are
+copied to temporary workspaces unless `--in-place` is set. `validate` exits 2 on
+invalid datasets; `run` exits 1 when `--fail-under` is not met. See
+[Benchmarks](BENCHMARK.md).
+
+## `sandbox`
+
+```text
+siwah sandbox check [--backend auto|docker|bwrap|seatbelt|windows-job|wsl|local]
+                    [--cwd PATH] [--json]
+```
+
+Prints the selected sandbox backend and whether it is available. Explicit
+`seatbelt` requires macOS `sandbox-exec`, `bwrap` requires bubblewrap, `wsl`
+requires Windows with `wsl.exe`, and `windows-job` requires Windows. Exit 1 when
+the selected backend is unavailable. See [Configuration](CONFIGURATION.md).
 
 ## `cron`
 

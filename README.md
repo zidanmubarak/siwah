@@ -51,8 +51,9 @@ telemetry, and no hardcoded model IDs, prices, or limits.
   messaging; open `/agents` in the TUI to inspect the board.
 - **Review and isolation:** `siwah review` with Markdown/JSON/SARIF output,
   read-only review tools, GitHub PR workflow, persistent session worktrees
-  (`siwah run --worktree`, `siwah worktree`), and declarative parallel
-  multi-agent workflows (`siwah workflow`).
+  (`siwah run --worktree`, `siwah worktree`), declarative parallel multi-agent
+  workflows (`siwah workflow`), and a local `siwah benchmark` harness for
+  verified coding tasks with JSON/Markdown reports.
 - **Terminal:** OpenTUI + Solid document layout, flowing Markdown transcript,
   compact tool cards, semantic diffs, inline permission, adaptive composer,
   two-line status footer, Mermaid art, session tree, image paste, custom themes,
@@ -66,8 +67,9 @@ telemetry, and no hardcoded model IDs, prices, or limits.
 - **Safety:** `ask`/`auto-edit`/`yolo`, permission profiles (`read-only`, `ci`,
   `unattended`, `network-off`, `no-secrets`), domain-aware rules and
   `siwah policy test`, path guard, secret deny list, catastrophic-command
-  denial, opt-in Docker/bubblewrap sandbox, kernel manifest, supervisor
-  rollback, and dirty-repository refusal.
+  denial, opt-in Docker/bubblewrap/Seatbelt/Windows Job/WSL sandbox,
+  `siwah sandbox check`, kernel manifest, supervisor rollback, and
+  dirty-repository refusal.
 - **Extensibility:** editable prompts, guidance, skills, commands, subagents,
   profiles, hooks, and MCP; plugin installs from directories, zips, GitHub
   repositories, or URLs with recorded source/checksum provenance, `plugin
@@ -294,14 +296,18 @@ The command sandbox is opt-in:
 ```toml
 [sandbox]
 enabled = true
-backend = "docker"      # auto, docker, bwrap, or local
+backend = "auto"        # docker, bwrap, seatbelt, windows-job, wsl, local
 image = "alpine:3.20"   # any image with the project's runtime
 network = false
 ```
 
-Docker is used when an image is configured, bubblewrap on Linux when available,
-and the local fallback is explicitly non-isolated. Sandboxed background commands
-fail closed rather than running unsandboxed.
+`auto` picks Docker when an image is configured, bubblewrap on Linux, Seatbelt
+on macOS, and Windows Job Object containment on Windows; `wsl` runs inside
+WSL2. Seatbelt denies by default with writes limited to the workspace and temp
+directories; Windows Job Object contains process trees but is not filesystem
+isolation. The local fallback is explicitly non-isolated. Sandboxed background
+commands fail closed rather than running unsandboxed. Use
+`siwah sandbox check` to inspect the selected backend.
 
 `siwah run --ultra N` runs 2–5 attempts in separate git worktrees and applies the
 first passing attempt to a clean main worktree. It requires a clean repository.
@@ -398,7 +404,12 @@ wall time. See [Evolution](docs/EVOLUTION.md).
 
 - The path guard is an **application-level guard**. A deliberately malicious
   `bash` command can still write outside the workspace unless the opt-in sandbox
-  is configured. The local sandbox fallback is not isolation.
+  is configured. The local sandbox fallback is not isolation; `windows-job`
+  contains processes but does not provide filesystem isolation, and `wsl`
+  isolation depends on the WSL setup.
+- The benchmark harness runs local manifests and local verification commands. It
+  does not download datasets, apply official SWE-bench test patches, or certify
+  official benchmark scores.
 - The built-in provider adapter families are `openai_chat`,
   `openai_responses` (ChatGPT plan or API key), `anthropic_messages`, `gemini`,
   and `vertex_gemini`, with local Ollama/LM Studio and GitHub Copilot presets.

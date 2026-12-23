@@ -618,23 +618,27 @@ network.
 ```toml
 [sandbox]
 enabled = false
-backend = "auto"      # auto, docker, bwrap, or local
+# auto | docker | bwrap | seatbelt | windows-job | wsl | local
+backend = "auto"
 image = ""            # required for Docker
 network = false
 ```
 
 | Backend | Behavior |
 |---|---|
-| `auto` | Docker when an image is set and Docker is available; bubblewrap on Linux when available; otherwise local |
+| `auto` | Docker when an image is set and Docker is available; bubblewrap on Linux, Seatbelt on macOS, Windows Job Object on Windows when enabled; otherwise local |
 | `docker` | Requires Docker and an image. Fails if unavailable. |
 | `bwrap` | Requires bubblewrap. Linux only. |
+| `seatbelt` | macOS `sandbox-exec` profile: deny by default, reads allowed, writes limited to the workspace and temp directories, network only with `network = true`. |
+| `windows-job` | Windows Job Object process containment with a filtered environment. Not filesystem isolation. |
+| `wsl` | Runs inside WSL2 with the workspace cwd translated to `/mnt/<drive>/...`; isolation depends on the WSL setup. |
 | `local` | Runs on the host with a reduced environment and a timeout. **Not isolation.** |
 
-Docker and bubblewrap disable network by default and run commands with
-`sh -lc`, including on Windows hosts. The image must contain the project's
+Docker, bubblewrap, and Seatbelt disable network by default and run commands
+with `sh -lc`; WSL uses `bash -lc`. The Docker image must contain the project's
 toolchain. A timed-out Docker command is killed and its container removed.
 Background commands with a configured sandbox fail closed rather than running
-unsandboxed.
+unsandboxed. Use `siwah sandbox check` to inspect the selected backend.
 
 ## Evolution policy
 

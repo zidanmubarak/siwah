@@ -175,6 +175,8 @@ cron_app = typer.Typer(help="Schedule local agent jobs.", no_args_is_help=True)
 worktree_app = typer.Typer(help="Manage isolated session worktrees.", no_args_is_help=True)
 workflow_app = typer.Typer(help="Run declarative multi-agent workflows.", no_args_is_help=True)
 policy_app = typer.Typer(help="Inspect and test the permission policy.", no_args_is_help=True)
+benchmark_app = typer.Typer(help="Run local coding benchmark tasks.", no_args_is_help=True)
+sandbox_app = typer.Typer(help="Inspect the command sandbox backend.", no_args_is_help=True)
 app.add_typer(auth_app, name="auth")
 app.add_typer(models_app, name="models")
 app.add_typer(skills_app, name="skills")
@@ -186,6 +188,8 @@ app.add_typer(cron_app, name="cron")
 app.add_typer(worktree_app, name="worktree")
 app.add_typer(workflow_app, name="workflow")
 app.add_typer(policy_app, name="policy")
+app.add_typer(benchmark_app, name="benchmark")
+app.add_typer(sandbox_app, name="sandbox")
 console = Console()
 
 
@@ -932,6 +936,170 @@ def policy_test(
     else:
         typer.echo(f"{decision}: {reason}")
     if expect is not None and decision != expect:
+        raise typer.Exit(1)
+
+
+@benchmark_app.command("validate")
+def benchmark_validate(
+    dataset: str = typer.Argument(..., help="JSONL, JSON, or task directory."),
+    suite: str = typer.Option(
+        "custom", "--suite", help="custom | swebench | terminal-bench | aider-polyglot."
+    ),
+    repos_dir: Path | None = typer.Option(
+        None, "--repos-dir", help="Resolve repo names under this directory."
+    ),
+    json_output: bool = typer.Option(False, "--json", help="Print a JSON result."),
+) -> None:
+    """Validate a local benchmark dataset without running it."""
+
+    from ..benchmark import BenchmarkError, load_tasks, validate_tasks
+
+    try:
+        tasks = load_tasks(dataset, suite=suite, repos_dir=repos_dir)
+    except BenchmarkError as exc:
+        if json_output:
+            typer.echo(json.dumps({"valid": False, "errors": [str(exc)]}, ensure_ascii=False))
+        else:
+            typer.echo(f"invalid: {exc}", err=True)
+        raise typer.Exit(2) from exc
+    errors = validate_tasks(dataset, suite=suite, repos_dir=repos_dir)
+    payload = {
+        "valid": not errors,
+        "suite": suite,
+        "count": len(tasks),
+        "tasks": [{"id": task.id, "repo": task.repo} for task in tasks],
+        "errors": errors,
+    }
+    if json_output:
+        typer.echo(json.dumps(payload, ensure_ascii=False, indent=2))
+    else:
+        typer.echo(f"{len(tasks)} task(s) valid for suite {suite}")
+        for task in tasks:
+            typer.echo(f"  {task.id}: {task.repo}")
+        for error in errors:
+            typer.echo(error, err=True)
+    if errors:
+        raise typer.Exit(2)
+
+
+@benchmark_app.command("run")
+def benchmark_run(
+    dataset: str = typer.Argument(..., help="JSONL, JSON, or task directory."),
+    suite: str = typer.Option(
+        "custom", "--suite", help="custom | swebench | terminal-bench | aider-polyglot."
+    ),
+    repos_dir: Path | None = typer.Option(
+        None, "--repos-dir", help="Resolve repo names under this directory."
+    ),
+    model: str | None = typer.Option(None, "--model", help="Model override."),
+    permission: str = typer.Option("yolo", "--permission", help="ask | auto-edit | yolo."),
+    max_steps: int = typer.Option(20, "--max-steps", min=1),
+    max_allowance: float | None = typer.Option(None, "--max-allowance", min=0.000001),
+    limit: int | None = typer.Option(None, "--limit", min=1),
+    only: str | None = typer.Option(None, "--only", help="Comma-separated task ids."),
+    workdir: Path | None = typer.Option(
+        None, "--workdir", help="Directory for temporary task workspaces."
+    ),
+    in_place: bool = typer.Option(
+        False, "--in-place", help="Run in each task repo without copying."
+    ),
+    keep_workspaces: bool = typer.Option(
+        False, "--keep-workspaces", help="Keep temporary workspaces after the run."
+    ),
+    output: Path | None = typer.Option(
+        None, "--output", "-o", help="Write the report to a new file."
+    ),
+    format_: str = typer.Option("markdown", "--format", help="markdown or json."),
+    fail_under: float | None = typer.Option(
+        None, "--fail-under", help="Exit 1 below this pass rate (0..1)."
+    ),
+    json_output: bool = typer.Option(False, "--json", help="Print the JSON report to stdout."),
+) -> None:
+    """Run tasks through the agent loop and verify each with its test command."""
+
+    from ..benchmark import BenchmarkError, BenchmarkRunner, load_tasks, render_markdown
+    from ..config import ConfigError, load_config
+
+    if permission not in {"ask", "auto-edit", "yolo"}:
+        typer.echo("--permission must be ask, auto-edit, or yolo", err=True)
+        raise typer.Exit(2)
+    if format_ not in {"markdown", "json"}:
+        typer.echo("--format must be markdown or json", err=True)
+        raise typer.Exit(2)
+    if fail_under is not None and not 0 <= fail_under <= 1:
+        typer.echo("--fail-under must be between 0 and 1", err=True)
+        raise typer.Exit(2)
+    only_ids = [item.strip() for item in only.split(",") if item.strip()] if only else None
+    try:
+        config = load_config()
+        tasks = load_tasks(dataset, suite=suite, repos_dir=repos_dir, limit=limit, only=only_ids)
+    except (BenchmarkError, ConfigError) as exc:
+        typer.echo(f"Benchmark error: {exc}", err=True)
+        raise typer.Exit(2) from exc
+    runner = BenchmarkRunner(
+        config,
+        suite=suite,
+        model=model,
+        permission_mode=permission,
+        max_steps=max_steps,
+        max_allowance=max_allowance,
+        workdir=workdir,
+        in_place=in_place,
+        keep_workspaces=keep_workspaces,
+    )
+    report = asyncio.run(runner.run(tasks, dataset=str(Path(dataset).resolve())))
+    markdown = render_markdown(report)
+    json_text = report.model_dump_json(indent=2)
+    if output is not None:
+        try:
+            fd = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
+                handle.write(json_text + "\n" if format_ == "json" else markdown)
+        except OSError as exc:
+            typer.echo(f"Benchmark report failed: {exc}", err=True)
+            raise typer.Exit(2) from exc
+        typer.echo(f"Saved {output}")
+    else:
+        typer.echo(json_text if json_output else markdown, nl=False)
+    if fail_under is not None and report.metrics.pass_rate < fail_under:
+        raise typer.Exit(1)
+
+
+@sandbox_app.command("check")
+def sandbox_check(
+    backend: str = typer.Option(
+        "auto", "--backend", help="auto | docker | bwrap | seatbelt | windows-job | wsl | local."
+    ),
+    cwd: Path | None = typer.Option(None, "--cwd", help="Workspace directory."),
+    json_output: bool = typer.Option(False, "--json", help="Print JSON."),
+) -> None:
+    """Report which sandbox backend is selected and whether it is available."""
+
+    import sys
+
+    from pydantic import ValidationError
+
+    from ..config import SandboxConfig
+    from ..sandbox import Sandbox
+
+    try:
+        config = SandboxConfig(enabled=True, backend=cast(Any, backend))
+        selected = Sandbox(config, cwd=cwd or Path.cwd()).backend()
+    except ValidationError as exc:
+        typer.echo(f"Invalid sandbox backend: {backend}", err=True)
+        raise typer.Exit(2) from exc
+    available = not selected.startswith("missing-")
+    payload = {
+        "requested": backend,
+        "backend": selected,
+        "available": available,
+        "platform": sys.platform,
+    }
+    if json_output:
+        typer.echo(json.dumps(payload, ensure_ascii=False, indent=2))
+    else:
+        typer.echo(f"{selected} ({'available' if available else 'unavailable'})")
+    if not available:
         raise typer.Exit(1)
 
 

@@ -1,4 +1,4 @@
-"""Opt-in command sandbox using Docker or bubblewrap with a local fallback."""
+"""Opt-in command sandbox using Docker, OS-native backends, or a local fallback."""
 
 from __future__ import annotations
 
@@ -29,6 +29,42 @@ class SandboxError(RuntimeError):
     pass
 
 
+def _seatbelt_escape(value: str) -> str:
+    return value.replace("\\", "\\\\").replace('"', '\\"')
+
+
+def seatbelt_profile(workspace: Path, *, network: bool = False) -> str:
+    """Build a macOS sandbox-exec profile for one workspace."""
+
+    writable = [workspace, Path("/tmp"), Path("/private/tmp")]
+    write_rules = " ".join(f'(subpath "{_seatbelt_escape(str(path))}")' for path in writable)
+    lines = [
+        "(version 1)",
+        "(deny default)",
+        "(allow process*)",
+        "(allow sysctl-read)",
+        "(allow mach-lookup)",
+        "(allow signal (target self))",
+        "(allow file-read*)",
+        f'(allow file-write* {write_rules} (literal "/dev/null"))',
+    ]
+    if network:
+        lines.append("(allow network*)")
+    return "\n".join(lines)
+
+
+def _wsl_path(path: Path) -> str:
+    resolved = path.resolve()
+    text = str(resolved)
+    if text.startswith("/"):
+        return text
+    drive = text[:1].lower()
+    if len(text) >= 3 and text[1:3] == ":\\":
+        tail = text[3:].replace("\\", "/")
+        return f"/mnt/{drive}/{tail}"
+    return text.replace("\\", "/")
+
+
 class Sandbox:
     def __init__(self, config: SandboxConfig, *, cwd: Path | str) -> None:
         self.config = config
@@ -41,10 +77,24 @@ class Sandbox:
             return "docker" if shutil.which("docker") else "missing-docker"
         if self.config.backend == "bwrap":
             return "bwrap" if shutil.which("bwrap") else "missing-bwrap"
+        if self.config.backend == "seatbelt":
+            if sys.platform == "darwin" and shutil.which("sandbox-exec"):
+                return "seatbelt"
+            return "missing-seatbelt"
+        if self.config.backend == "windows-job":
+            return "windows-job" if os.name == "nt" else "missing-windows-job"
+        if self.config.backend == "wsl":
+            if os.name == "nt" and (shutil.which("wsl") or shutil.which("wsl.exe")):
+                return "wsl"
+            return "missing-wsl"
         if shutil.which("docker") and self.config.image:
             return "docker"
         if sys.platform.startswith("linux") and shutil.which("bwrap"):
             return "bwrap"
+        if sys.platform == "darwin" and shutil.which("sandbox-exec"):
+            return "seatbelt"
+        if os.name == "nt" and self.config.enabled:
+            return "windows-job"
         return "local"
 
     async def run(
@@ -95,9 +145,18 @@ class Sandbox:
                 "--",
                 *command,
             ]
+        elif backend == "seatbelt":
+            argv = [
+                "sandbox-exec",
+                "-p",
+                seatbelt_profile(self.cwd, network=self.config.network),
+                *command,
+            ]
+        elif backend == "wsl":
+            argv = ["wsl.exe", "--cd", _wsl_path(self.cwd), "--", *command]
         else:
             argv = command
-        env = safe_environment() if backend == "local" else None
+        env = safe_environment() if backend in {"local", "windows-job", "seatbelt"} else None
         if env is not None and env_extra:
             env.update(env_extra)
         try:
@@ -140,11 +199,17 @@ class Sandbox:
         env_extra: dict[str, str] | None = None,
     ) -> SandboxResult:
         backend = self.backend()
-        argv = ["sh", "-lc", command] if backend in {"docker", "bwrap"} else shell_argv(command)
+        if backend in {"docker", "bwrap", "seatbelt"}:
+            argv = ["sh", "-lc", command]
+        elif backend == "wsl":
+            argv = ["bash", "-lc", command]
+        else:
+            argv = shell_argv(command)
         return await self.run(argv, timeout_s=timeout_s, env_extra=env_extra)
 
     @staticmethod
     async def _remove_container(name: str) -> None:
+        cleanup: asyncio.subprocess.Process | None = None
         try:
             cleanup = await asyncio.create_subprocess_exec(
                 "docker",
@@ -157,9 +222,10 @@ class Sandbox:
             )
             await asyncio.wait_for(cleanup.wait(), timeout=10)
         except TimeoutError:
-            await terminate_unwrapped_tree(cleanup)
+            if cleanup is not None:
+                await terminate_unwrapped_tree(cleanup)
         except OSError:
             pass
 
 
-__all__ = ["Sandbox", "SandboxError", "SandboxResult"]
+__all__ = ["Sandbox", "SandboxError", "SandboxResult", "seatbelt_profile"]
