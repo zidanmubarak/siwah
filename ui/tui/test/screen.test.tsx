@@ -982,6 +982,41 @@ test("context dialog shows a section breakdown", async () => {
   }
 })
 
+test("evolution rollback shows the diff and requires approval", async () => {
+  const store = readyStore()
+  store.evolution({ tag: "evo-1", status: "idle", events: [] })
+  let rollbacks = 0
+  store.evolutionDiff = async () => ({
+    tag: "evo-1",
+    previous_tag: "evo-0",
+    diff: "diff --git a/prompts/system.md b/prompts/system.md\n+be concise",
+    truncated: false,
+  })
+  store.rollbackEvolution = async () => {
+    rollbacks += 1
+  }
+  store.openDialog({ type: "evolution" })
+  const setup = await testRender(() => <App store={store} initialize={false} />, {
+    width: 100,
+    height: 32,
+  })
+  try {
+    await setup.renderOnce()
+    setup.mockInput.typeText("r")
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    await setup.renderOnce()
+    const preview = setup.captureCharFrame()
+    expect(preview).toContain("diff --git")
+    expect(preview).toContain("y approves rollback")
+    expect(rollbacks).toBe(0)
+    setup.mockInput.typeText("y")
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    expect(rollbacks).toBe(1)
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
 test("conversation tree dialog shows fork lineage", async () => {
   const store = readyStore()
   const base = store.session()

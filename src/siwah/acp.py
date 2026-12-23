@@ -263,26 +263,14 @@ class AcpServer:
         finally:
             await loop.close_jobs()
             await registry.aclose()
-        from .adapt.observer import _CORRECTION_HINTS
-        from .canary_feed import record_surface_canary
+        from .canary_feed import record_session_canary
 
-        calls = self.store.get_tool_calls(session.id)
-        errors = sum(
-            1
-            for call in calls
-            if call.get("status") == "error"
-            or (isinstance(call.get("result"), dict) and call["result"].get("ok") is False)
-        )
-        corrected = any(hint in (result.text or "").casefold() for hint in _CORRECTION_HINTS)
-        record_surface_canary(
+        record_session_canary(
             self.config,
+            self.store,
             session.id,
+            result,
             surface="acp",
-            tools=len(calls),
-            errors=errors,
-            corrected=corrected,
-            aborted=bool(getattr(result, "aborted", False)),
-            allowance=result.usage.allowance,
         )
         return result
 

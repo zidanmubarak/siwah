@@ -15,6 +15,41 @@ from .kernel.evolution import EvolutionEngine
 from .paths import harness_dir
 
 
+def record_session_canary(
+    config: Config,
+    store: Any,
+    session_id: str,
+    result: Any,
+    *,
+    surface: str,
+) -> dict[str, Any] | None:
+    """Derive a canary sample from a completed run and its stored tool calls."""
+
+    from .adapt.observer import _CORRECTION_HINTS
+
+    calls = store.get_tool_calls(session_id)
+    errors = sum(
+        1
+        for call in calls
+        if call.get("status") == "error"
+        or (isinstance(call.get("result"), dict) and call["result"].get("ok") is False)
+    )
+    text = str(getattr(result, "text", "") or "").casefold()
+    corrected = any(hint in text for hint in _CORRECTION_HINTS)
+    usage = getattr(result, "usage", None)
+    allowance = float(getattr(usage, "allowance", 0.0) or 0.0)
+    return record_surface_canary(
+        config,
+        session_id,
+        surface=surface,
+        tools=len(calls),
+        errors=errors,
+        corrected=corrected,
+        aborted=bool(getattr(result, "aborted", False)),
+        allowance=allowance,
+    )
+
+
 def record_surface_canary(
     config: Config,
     session_id: str,
@@ -98,4 +133,4 @@ def record_surface_canary(
     return report
 
 
-__all__ = ["record_surface_canary"]
+__all__ = ["record_session_canary", "record_surface_canary"]

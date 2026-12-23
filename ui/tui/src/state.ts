@@ -14,6 +14,7 @@ import {
   type Checkpoint,
   type ContextBreakdown,
   type EventEnvelope,
+  type EvolutionDiff,
   type ExportFormat,
   errorSuggestion,
   type McpServerStatus,
@@ -976,6 +977,16 @@ export class TuiStore {
     } catch (error) {
       this.closeDialog()
       this.notify(errorSuggestion(error), "error")
+    }
+  }
+
+  async evolutionDiff(tag?: string | null): Promise<EvolutionDiff | null> {
+    if (!this.api) return null
+    try {
+      return await this.api.evolutionDiff(tag)
+    } catch (error) {
+      this.notify(errorSuggestion(error), "error")
+      return null
     }
   }
 

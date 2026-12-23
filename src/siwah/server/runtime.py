@@ -1638,6 +1638,37 @@ class DaemonRuntime:
             "after_tokens": after,
         }
 
+    def evolution_diff(self, tag: str | None = None) -> dict[str, Any]:
+        import re
+
+        state = load_state()
+        repo = HarnessRepository(harness_dir())
+        target = tag or state.tag or repo.latest_evolution_tag()
+        if not target:
+            return {"tag": None, "previous_tag": None, "diff": "", "truncated": False}
+        if not re.fullmatch(r"[A-Za-z0-9._-]{1,80}", target):
+            raise ValueError("invalid evolution tag")
+        if not (repo.root / ".git").exists():
+            return {"tag": target, "previous_tag": None, "diff": "", "truncated": False}
+        previous = repo.previous_revision(target)
+        base = previous or f"{target}^"
+        result = subprocess.run(
+            ["git", "diff", "--no-color", f"{base}..{target}"],
+            cwd=repo.root,
+            capture_output=True,
+            text=True,
+        )
+        diff = result.stdout if result.returncode == 0 else ""
+        truncated = len(diff) > 60_000
+        if truncated:
+            diff = diff[:60_000] + "\n... diff truncated\n"
+        return {
+            "tag": target,
+            "previous_tag": previous,
+            "diff": diff,
+            "truncated": truncated,
+        }
+
     def plan(self, session_id: str) -> dict[str, Any]:
         session = self.store.get_session(session_id)
         if session is None:

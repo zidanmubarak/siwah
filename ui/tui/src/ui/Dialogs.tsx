@@ -1321,14 +1321,54 @@ function groupedEvolution(events: unknown[]): { text: string; count: number }[] 
 function EvolutionDialog(props: { onClose: () => void }) {
   const store = useStore()
   const theme = useTheme()
+  const [preview, setPreview] = createSignal<{
+    loading: boolean
+    diff?: string
+    tag?: string
+    error?: string
+  } | null>(null)
+  const [confirming, setConfirming] = createSignal(false)
+  const loadDiff = async () => {
+    setPreview({ loading: true })
+    const result = await store.evolutionDiff()
+    if (!result) {
+      setPreview({ loading: false, error: "Diff unavailable for this revision." })
+      return
+    }
+    setPreview({ loading: false, diff: result.diff ?? "", tag: result.tag ?? undefined })
+  }
   useKeyboard((key) => {
     if (key.name === "escape") {
       key.stopPropagation()
-      props.onClose()
+      if (confirming() || preview()) {
+        setConfirming(false)
+        setPreview(null)
+      } else {
+        props.onClose()
+      }
+      return
+    }
+    if (confirming()) {
+      if (key.name === "y") {
+        key.stopPropagation()
+        setConfirming(false)
+        setPreview(null)
+        void store.rollbackEvolution()
+      } else if (key.name === "n") {
+        key.stopPropagation()
+        setConfirming(false)
+        setPreview(null)
+      }
+      return
     }
     if (key.name === "r") {
       key.stopPropagation()
-      void store.rollbackEvolution()
+      setConfirming(true)
+      void loadDiff()
+    }
+    if (key.name === "d") {
+      key.stopPropagation()
+      void loadDiff()
     }
     if (key.name === "p") {
       key.stopPropagation()
@@ -1339,30 +1379,59 @@ function EvolutionDialog(props: { onClose: () => void }) {
   const status = () =>
     store.evolution()?.paused ? "paused" : (store.evolution()?.status ?? "idle")
   return (
-    <Modal title="evolve" width={80} height={20}>
+    <Modal title="evolve" width={84} height={24}>
       <box flexDirection="column" gap={1}>
         <Notice>
           <text fg={theme.text}>
             {`tag ${store.evolution()?.tag ?? "evo-0"} · ${status()} · auto evolution`}
           </text>
         </Notice>
-        <text fg={theme.dim}>
-          Propose → gate → canary → promote. r rolls back the harness; p pauses or resumes.
-        </text>
-        <Show when={events().length === 0} fallback={null}>
-          <text fg={theme.dim}>No evolution cycles yet.</text>
-        </Show>
-        <For each={groupedEvolution(events())}>
-          {(event) => (
-            <box border={["left"]} borderColor={theme.border} paddingLeft={1}>
-              <text fg={theme.muted} wrapMode="word">
-                {event.count > 1 ? `${event.text} ×${event.count}` : event.text}
+        <Show when={preview()} fallback={null}>
+          {(current) => (
+            <box flexDirection="column" gap={1}>
+              <text fg={theme.muted}>
+                {`diff ${current().tag ?? store.evolution()?.tag ?? "latest"}`}
               </text>
+              <Show when={!current().loading} fallback={<text fg={theme.dim}>Loading diff…</text>}>
+                <Show
+                  when={current().error}
+                  fallback={
+                    <text fg={theme.text} wrapMode="word">
+                      {current().diff || "No diff available for this revision."}
+                    </text>
+                  }
+                >
+                  <text fg={theme.error}>{current().error}</text>
+                </Show>
+              </Show>
+              <Show
+                when={confirming()}
+                fallback={<text fg={theme.dim}>d diff · r review rollback · p pause/resume</text>}
+              >
+                <text fg={theme.warning}>y approves rollback of this revision · n cancels</text>
+              </Show>
             </box>
           )}
-        </For>
-        <box flexGrow={1} />
-        <text fg={theme.dim}>r rollback · p pause/resume · Esc closes</text>
+        </Show>
+        <Show when={!preview()}>
+          <text fg={theme.dim}>
+            Propose → gate → canary → promote. d diff · r rollback · p pause/resume.
+          </text>
+          <Show when={events().length === 0} fallback={null}>
+            <text fg={theme.dim}>No evolution cycles yet.</text>
+          </Show>
+          <For each={groupedEvolution(events())}>
+            {(event) => (
+              <box border={["left"]} borderColor={theme.border} paddingLeft={1}>
+                <text fg={theme.muted} wrapMode="word">
+                  {event.count > 1 ? `${event.text} ×${event.count}` : event.text}
+                </text>
+              </box>
+            )}
+          </For>
+          <box flexGrow={1} />
+          <text fg={theme.dim}>d diff · r review rollback · p pause/resume · Esc closes</text>
+        </Show>
       </box>
     </Modal>
   )

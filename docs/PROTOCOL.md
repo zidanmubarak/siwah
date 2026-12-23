@@ -115,6 +115,7 @@ supervisor and the request carries `X-Siwah-Challenge`, the response includes
 | `GET` | `/v1/mcp` | MCP server status |
 | `POST` | `/v1/mcp/{name}/restart` | Restart one MCP server |
 | `GET` | `/v1/evolution` | Evolution timeline and status |
+| `GET` | `/v1/evolution/diff` | Diff for an evolution tag or the current revision |
 | `POST` | `/v1/evolution/pause` | Pause or resume evolution |
 | `POST` | `/v1/evolution/rollback` | Roll back a tag or the previous harness revision |
 | `GET` | `/v1/update` | Check the latest release tag; `refresh=true` bypasses the cache |

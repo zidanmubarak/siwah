@@ -46,6 +46,7 @@ export type McpStatus = Schemas["McpStatusResponse"]
 export type TeamBoard = Schemas["TeamBoardResponse"]
 export type ContextBreakdown = Schemas["ContextBreakdownResponse"]
 export type BranchSummary = Schemas["BranchSummaryResponse"]
+export type EvolutionDiff = Schemas["EvolutionDiffResponse"]
 export type MessageAttachment = Schemas["MessageAttachment"]
 type SessionExport = Schemas["SessionExportResponse"]
 export type ExportFormat = "markdown" | "json" | "jsonl" | "html" | "patch" | "handoff"
@@ -607,6 +608,11 @@ export class SiwahApi {
         body: JSON.stringify({ tag: tag ?? null }),
       },
     )
+  }
+
+  evolutionDiff(tag?: string | null) {
+    const query = tag ? `?tag=${encodeURIComponent(tag)}` : ""
+    return this.request<EvolutionDiff>(`/v1/evolution/diff${query}`)
   }
 
   commands(cwd?: string) {

@@ -368,6 +368,7 @@ def run(
             if ultra is not None:
                 buffers: dict[int, io.StringIO] = {}
                 permission_lock = asyncio.Lock()
+                attempt_sessions: list[tuple[str, Any]] = []
 
                 async def attempt(path: Path, index: int):
                     child = store.create_session(
@@ -446,9 +447,21 @@ def run(
                         extend_budget=max_steps is None or max_steps == 0,
                         task_budget=task_budget,
                     )
+                    attempt_sessions.append((child.id, result))
                     return result.error is None
 
                 result = await BestOfN(workspace, runner=attempt, attempts=ultra).run()
+                from ..canary_feed import record_session_canary
+
+                for child_id, attempt_result in attempt_sessions:
+                    report = record_session_canary(
+                        config, store, child_id, attempt_result, surface="cli-ultra"
+                    )
+                    if report is not None and report.get("rolled_back") and not json_output:
+                        typer.echo(
+                            "[siwah] canary rollback: " + "; ".join(report.get("reasons") or []),
+                            err=True,
+                        )
                 if not json_output:
                     for item in result.attempts:
                         text = buffers.get(item.index)
@@ -472,29 +485,9 @@ def run(
                 max_allowance=spend_limit,
             )
             if isinstance(result, RunResult):
-                from ..adapt.observer import _CORRECTION_HINTS
-                from ..canary_feed import record_surface_canary
+                from ..canary_feed import record_session_canary
 
-                calls = store.get_tool_calls(session.id)
-                errors = sum(
-                    1
-                    for call in calls
-                    if call.get("status") == "error"
-                    or (isinstance(call.get("result"), dict) and call["result"].get("ok") is False)
-                )
-                corrected = any(
-                    hint in (result.text or "").casefold() for hint in _CORRECTION_HINTS
-                )
-                report = record_surface_canary(
-                    config,
-                    session.id,
-                    surface="cli",
-                    tools=len(calls),
-                    errors=errors,
-                    corrected=corrected,
-                    aborted=bool(result.aborted),
-                    allowance=result.usage.allowance,
-                )
+                report = record_session_canary(config, store, session.id, result, surface="cli")
                 if report is not None and report.get("rolled_back"):
                     typer.echo(
                         "[siwah] canary rollback: " + "; ".join(report.get("reasons") or []),

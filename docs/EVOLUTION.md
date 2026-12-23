@@ -181,8 +181,10 @@ siwah evolve --live --seed --probe-limit 2
 - A promoted harness revision is committed and tagged `evo-N`.
 
 The TUI `/evolve` panel summarizes and groups audit events (candidate, gate
-result, pause/resume, rollback), shows whether automatic evolution is paused, and
-supports `r` rollback and `p` pause/resume.
+result, pause/resume, rollback), shows whether automatic evolution is paused,
+and supports `p` pause/resume, `d` diff preview, and `r` rollback. Pressing `r`
+loads the diff for the current tag and requires `y` to approve the rollback or
+`n` to cancel; the diff comes from `GET /v1/evolution/diff`.
 
 ## Level 2
 
@@ -293,9 +295,9 @@ reported allowance. Headless `siwah run` sessions and ACP runs feed the same
 monitor when a canary is active (`evolve.canary_surface` audit events record the
 surface). When the configured sample count is reached and a threshold is
 breached, the engine rolls the harness repository back to the previous revision
-and updates the evolution state. `siwah run --ultra` Best-of-N attempts and
-Level 2 cycles do not feed this monitor. `siwah rollback evo-N` remains
-available for deliberate manual rollback.
+and updates the evolution state. `siwah run --ultra` attempts feed the same
+monitor sequentially after Best-of-N finishes; Level 2 cycles do not feed it.
+`siwah rollback evo-N` remains available for deliberate manual rollback.
 
 ## Audit and state
 
@@ -319,8 +321,8 @@ replacement for reviewing a diff.
 
 - The gate is heuristic, not a proof of safety or quality.
 - The synthetic seed cycle is a smoke fixture, not a benchmark.
-- Canary sampling covers daemon, headless `siwah run`, and ACP runs for active
-  promotions; `--ultra` attempts and Level 2 cycles do not feed it.
+- Canary sampling covers daemon, headless `siwah run` including `--ultra`
+  attempts, and ACP runs for active promotions; Level 2 cycles do not feed it.
 - Level 2 recovery from a delayed daemon boot failure is journaled by the
   supervisor in `~/.siwah/boot-journal.jsonl`: unfinished or failed previous
   boots are recovered on the next start (`boot.journal_recovered`), capped at

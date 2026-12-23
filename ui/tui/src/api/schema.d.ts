@@ -174,6 +174,23 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  "/v1/evolution/diff": {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** Evolution Diff */
+    get: operations["evolution_diff_v1_evolution_diff_get"]
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   "/v1/evolution/pause": {
     parameters: {
       query?: never
@@ -1213,6 +1230,23 @@ export interface components {
     EventSchemaResponse: {
       /** Events */
       events?: components["schemas"]["EventEnvelope"][]
+    }
+    /** EvolutionDiffResponse */
+    EvolutionDiffResponse: {
+      /**
+       * Diff
+       * @default
+       */
+      diff: string
+      /** Previous Tag */
+      previous_tag?: string | null
+      /** Tag */
+      tag?: string | null
+      /**
+       * Truncated
+       * @default false
+       */
+      truncated: boolean
     }
     /** EvolutionPauseRequest */
     EvolutionPauseRequest: {
@@ -2495,6 +2529,39 @@ export interface operations {
         }
         content: {
           "application/json": components["schemas"]["EvolutionSummary"]
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"]
+        }
+      }
+    }
+  }
+  evolution_diff_v1_evolution_diff_get: {
+    parameters: {
+      query?: {
+        tag?: string | null
+      }
+      header?: {
+        Authorization?: string | null
+      }
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          "application/json": components["schemas"]["EvolutionDiffResponse"]
         }
       }
       /** @description Validation Error */

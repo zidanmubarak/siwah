@@ -70,6 +70,7 @@ from .schema import (
     EffortRequest,
     EffortResponse,
     EventSchemaResponse,
+    EvolutionDiffResponse,
     EvolutionPauseRequest,
     EvolutionRollbackRequest,
     EvolutionRollbackResponse,
@@ -1281,6 +1282,22 @@ def create_app(
             paused=is_paused(),
             events=events,
         )
+
+    @app.get(
+        "/v1/evolution/diff",
+        response_model=EvolutionDiffResponse,
+        dependencies=[dependency],
+        tags=["siwah"],
+    )
+    async def evolution_diff(tag: str | None = Query(default=None)) -> EvolutionDiffResponse:
+        daemon = require_runtime()
+        try:
+            payload = daemon.evolution_diff(tag)
+        except ValueError as exc:
+            raise HTTPException(
+                400, detail={"code": "evolution_diff_failed", "message": str(exc)}
+            ) from exc
+        return EvolutionDiffResponse.model_validate(payload)
 
     @app.post(
         "/v1/evolution/pause",

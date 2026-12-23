@@ -612,6 +612,13 @@ class EvolutionSummary(BaseModel):
     observations: list[dict[str, Any]] = Field(default_factory=list)
 
 
+class EvolutionDiffResponse(BaseModel):
+    tag: str | None = None
+    previous_tag: str | None = None
+    diff: str = ""
+    truncated: bool = False
+
+
 class EvolutionPauseRequest(BaseModel):
     paused: bool = True
 
