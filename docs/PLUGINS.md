@@ -74,7 +74,38 @@ recorded source while preserving the enabled/disabled state. Remote sources are
 downloaded over HTTP(S); GitHub shorthand and `https://github.com/owner/repo`
 URLs download the repository archive. `remove` asks for confirmation unless you
 pass `--yes`. `disable` leaves the files in place and makes the loaders ignore
-them.
+them. `install` prints a capability summary and warns when a plugin defines
+hooks or MCP servers.
+
+## Plugin catalogs
+
+A plugin catalog is a JSON file or HTTP(S) endpoint with a `plugins` list:
+
+```json
+{
+  "plugins": [
+    {
+      "name": "demo",
+      "version": "1.2.3",
+      "description": "Demo bundle",
+      "source": "github:owner/demo@main",
+      "checksum": "<sha256 from siwah plugin info>",
+      "tags": ["demo"]
+    }
+  ]
+}
+```
+
+```bash
+siwah plugin search demo --index ./plugins-index.json
+siwah plugin install demo --index ./plugins-index.json
+SIWAH_PLUGIN_INDEX=https://example.com/plugins.json siwah plugin search
+```
+
+If the catalog entry has `checksum`, installation verifies the installed plugin
+tree against it and removes the copy on mismatch. Direct paths, archives,
+GitHub sources, and URLs still work without a catalog. Review the capability
+summary and any hook/MCP warning before enabling a third-party plugin.
 
 Claude Code plugin bundles (`.claude-plugin/plugin.json`, `skills/`,
 `commands/`, `agents/`, `hooks/`, `.mcp.json`) are converted on install:

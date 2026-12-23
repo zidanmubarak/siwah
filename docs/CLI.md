@@ -756,6 +756,8 @@ siwah models privacy MODEL_REF --training false|true|unknown [--retention-days N
 siwah skills add SOURCE [--skill NAME ... | --all] [--ref REF] [--path SUBDIR]
                          [--global] [--list] [--dry-run] [--yes] [--force]
 siwah skills list [--verbose] [--json]
+siwah skills search [QUERY] [--catalog URL_OR_PATH] [--json]
+siwah skills install NAME [--catalog URL_OR_PATH] [--ref REF] [--global] [--yes] [--force]
 siwah skills info NAME [--global] [--json]
 siwah skills verify [NAME] [--global] [--json]
 siwah skills update [NAME | --all] [--check] [--force] [--global]
@@ -933,10 +935,11 @@ require the normal network permission and their content is untrusted data.
 ## `plugin`
 
 ```text
-siwah plugin install PATH_OR_ZIP_OR_URL [--force]
+siwah plugin install PATH_OR_ZIP_OR_URL [--force] [--index URL_OR_PATH] [--checksum SHA256]
 siwah plugin update NAME
 siwah plugin list
 siwah plugin info NAME
+siwah plugin search [QUERY] [--index URL_OR_PATH] [--json]
 siwah plugin enable NAME
 siwah plugin disable NAME
 siwah plugin remove NAME [--yes]
@@ -945,11 +948,13 @@ siwah plugin remove NAME [--yes]
 Plugins are declarative bundles of skills, commands, subagents, hooks, and MCP
 servers. They are copied to `~/.siwah/plugins/<name>/`; no Python code is
 imported. `install` accepts a directory, zip file, `github:owner/repo[@branch]`,
-or HTTP(S) URL, records the source and SHA-256 checksum, and converts Claude
-Code plugin bundles. `update` reinstalls from the recorded source. `list` shows
-enabled/disabled/invalid status, `info` shows component counts, and `remove`
-asks for confirmation unless `--yes` is passed. Loaders read plugins at session
-start, so start a new session after changing one. See [Plugins](PLUGINS.md).
+HTTP(S) URL, or a name from a plugin catalog (`--index` or
+`SIWAH_PLUGIN_INDEX`), records the source and SHA-256 checksum, prints a
+capability summary, and converts Claude Code plugin bundles. `update` reinstalls
+from the recorded source. `list` shows enabled/disabled/invalid status, `info`
+shows component counts, and `remove` asks for confirmation unless `--yes` is
+passed. Loaders read plugins at session start, so start a new session after
+changing one. See [Plugins](PLUGINS.md).
 
 ## `kernel`
 

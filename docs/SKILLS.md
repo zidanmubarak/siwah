@@ -99,6 +99,38 @@ errors.
 The default project target is `<workspace>/.siwah/skills/<name>/`. The global
 target is `~/.siwah/harness/skills/<name>/`.
 
+## Skill catalogs
+
+A skill catalog is a JSON file or HTTP(S) endpoint with a `skills` list:
+
+```json
+{
+  "skills": [
+    {
+      "name": "async-python-patterns",
+      "description": "Async Python patterns",
+      "source": "owner/repo",
+      "ref": "v1.2.3",
+      "path": "skills",
+      "tags": ["python", "async"]
+    }
+  ]
+}
+```
+
+Search and install by name with `--catalog`, or set `SIWAH_SKILL_CATALOG`:
+
+```bash
+siwah skills search async --catalog ./skills-index.json
+siwah skills install async-python-patterns --catalog ./skills-index.json --global --yes
+```
+
+Catalog entries point at the same sources accepted by `skills add` (Git
+repositories or local directories); the normal validation and lockfile rules
+still apply. The catalog itself is untrusted data: names, descriptions, and
+sources are displayed for review, and no skill is installed without the usual
+confirmation or `--yes`.
+
 `--dry-run` fetches and validates but writes nothing. Without `--yes`, siwah
 shows the source, resolved commit, file count, size, and target, then asks for
 confirmation. A non-interactive run without `--yes` exits with code 2.

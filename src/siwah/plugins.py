@@ -392,6 +392,7 @@ def install_plugin(
     source: Path | str,
     *,
     force: bool = False,
+    expected_checksum: str | None = None,
 ) -> PluginInfo:
     source_text = str(source).strip()
     if not source_text:
@@ -433,12 +434,40 @@ def install_plugin(
             target,
             ignore=shutil.ignore_patterns(*_IGNORED_NAMES, "*.pyc", "*.pyo"),
         )
+        if expected_checksum is not None:
+            actual = plugin_checksum(target)
+            if actual.casefold() != expected_checksum.strip().casefold():
+                shutil.rmtree(target, ignore_errors=True)
+                raise PluginError(
+                    f"plugin checksum mismatch: expected {expected_checksum}, got {actual}"
+                )
         _write_provenance(target, recorded_source)
         return load_plugin(target)
     finally:
         for path in (converted, extracted, downloaded):
             if path is not None:
                 shutil.rmtree(path, ignore_errors=True)
+
+
+def plugin_capabilities(path: Path) -> dict[str, Any]:
+    mcp_path = path / "mcp.json"
+    mcp_servers = 0
+    if mcp_path.is_file():
+        try:
+            payload = json.loads(mcp_path.read_text(encoding="utf-8"))
+            servers = payload.get("servers", {})
+            mcp_servers = len(servers) if isinstance(servers, dict) else 0
+        except (OSError, json.JSONDecodeError):
+            mcp_servers = 0
+    counts = {
+        "skills": len(list((path / "skills").glob("*/SKILL.md"))),
+        "commands": len(list((path / "commands").glob("*.md"))),
+        "subagents": len(list((path / "subagents").glob("*.md"))),
+        "hooks": len(list((path / "hooks").glob("*.json"))),
+        "mcp_servers": mcp_servers,
+    }
+    counts["executable_surfaces"] = counts["hooks"] + counts["mcp_servers"]
+    return counts
 
 
 def update_plugin(name: str) -> PluginInfo:
@@ -491,6 +520,7 @@ __all__ = [
     "list_plugins",
     "load_plugin",
     "plugin_command_roots",
+    "plugin_capabilities",
     "plugin_checksum",
     "plugin_hook_roots",
     "plugin_mcp_servers",

@@ -72,9 +72,9 @@ telemetry, and no hardcoded model IDs, prices, or limits.
   dirty-repository refusal.
 - **Extensibility:** editable prompts, guidance, skills, commands, subagents,
   profiles, hooks, and MCP; plugin installs from directories, zips, GitHub
-  repositories, or URLs with recorded source/checksum provenance, `plugin
-  update`, and Claude Code bundle conversion; project overrides under `.siwah/`;
-  background jobs.
+  repositories, URLs, or catalogs with source/checksum verification, capability
+  warnings, `plugin update`, and Claude Code bundle conversion; skill catalogs
+  for search and install; project overrides under `.siwah/`; background jobs.
 - **Third-party skills:** `siwah skills add owner/repo --skill NAME` installs
   a project skill with a provenance lockfile; `SIWAH_SKILLS_POLICY=locked` is
   an opt-in trust gate for unmanaged project skills.
