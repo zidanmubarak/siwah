@@ -2818,6 +2818,12 @@ export class TuiStore {
         )
         break
       }
+      case "extension.error": {
+        const name = text(data.name) || "extension"
+        const message = text(data.error) || "failed to load"
+        this.notify(`Extension ${name}: ${message}`, "warning")
+        break
+      }
       case "budget.extended": {
         const next = number(data.new_limit)
         if (next > 0) this.notify(`Step budget extended to ${next} steps`, "info")

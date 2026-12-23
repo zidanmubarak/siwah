@@ -207,6 +207,7 @@ uses the sequence number. `seq` is monotonic per session.
 | `context` | `{tokens, percent, context_window, estimated, pruned, compacted}` |
 | `context.compact` | `{through_seq, summary, source, missing_sections, tokens}` |
 | `security.taint` | `{source, markers}` when untrusted tool output matches injection patterns |
+| `extension.error` | `{name, error}` when an installed extension fails to load or handshake |
 | `verifier` | `{status, verdict?, summary?, attempt?, new_failures?}` |
 | `plan` | `{path, content}` |
 | `evolution.event` | `{kind, tag?, reason?, ok?, reasons?, sessions?, error?}` with kind `triggered`, `canary`, `canary_rollback`, or `canary_error` |

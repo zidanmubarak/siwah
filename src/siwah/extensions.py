@@ -10,7 +10,7 @@ import re
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
@@ -37,6 +37,7 @@ class ExtensionManifest(BaseModel):
     command: list[str] = Field(min_length=1, max_length=32)
     capabilities: list[str] = Field(default_factory=list)
     timeout_s: float = Field(default=30.0, ge=0.1, le=600)
+    runtime: Literal["subprocess", "wasm"] = "subprocess"
 
     @field_validator("name")
     @classmethod
@@ -71,6 +72,7 @@ class ExtensionInfo:
     path: Path
     manifest: ExtensionManifest | None = None
     error: str | None = None
+    enabled: bool = True
 
 
 def read_extension_manifest(path: Path) -> ExtensionManifest:
@@ -99,9 +101,18 @@ def list_extensions() -> list[ExtensionInfo]:
             continue
         try:
             manifest = read_extension_manifest(plugin.path)
-            extensions.append(ExtensionInfo(manifest.name, plugin.path, manifest=manifest))
+            extensions.append(
+                ExtensionInfo(
+                    manifest.name,
+                    plugin.path,
+                    manifest=manifest,
+                    enabled=plugin.enabled,
+                )
+            )
         except ExtensionError as exc:
-            extensions.append(ExtensionInfo(plugin.path.name, plugin.path, error=str(exc)))
+            extensions.append(
+                ExtensionInfo(plugin.path.name, plugin.path, error=str(exc), enabled=plugin.enabled)
+            )
     return extensions
 
 
@@ -119,6 +130,22 @@ def load_extension(name: str) -> ExtensionInfo:
 
 def _resolve_command(manifest: ExtensionManifest, base: Path) -> list[str]:
     first = manifest.command[0]
+    if manifest.runtime == "wasm":
+        root = base.resolve()
+        module = (base / first).resolve()
+        if module.is_absolute() and not module.is_relative_to(root):
+            raise ExtensionError("extension WASM module must stay inside its plugin directory")
+        if not module.is_relative_to(root):
+            raise ExtensionError("extension WASM module must stay inside its plugin directory")
+        if not module.is_file():
+            raise ExtensionError(f"extension WASM module not found: {first}")
+        wasmtime = shutil.which("wasmtime")
+        if not wasmtime:
+            raise ExtensionError(
+                "extension requires the external wasmtime CLI on PATH; "
+                'install wasmtime or use runtime = "subprocess"'
+            )
+        return [wasmtime, "run", str(module), *manifest.command[1:]]
     if Path(first).is_absolute():
         if not Path(first).is_file():
             raise ExtensionError(f"extension executable not found: {first}")

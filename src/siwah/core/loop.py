@@ -303,6 +303,46 @@ class AgentLoop:
         self._job_managers: dict[str, JobManager] = {}
         self._mcp_manager = McpManager.load()
         self._policies: dict[str, PermissionPolicy] = {}
+        self._loaded_extensions: set[str] = set()
+
+    async def _load_extension_tools(self, emit: EventSink) -> None:
+        from ..extensions import ExtensionError, list_extension_tools, list_extensions
+        from ..redaction import redact_secrets
+        from ..tools.extension import ExtensionTool, extension_tool_name
+
+        for info in list_extensions():
+            if info.error or not info.enabled or info.manifest is None:
+                continue
+            if info.name in self._loaded_extensions:
+                continue
+            manifest = info.manifest
+            if (
+                "tools.list" not in manifest.capabilities
+                or "tools.call" not in manifest.capabilities
+            ):
+                self._loaded_extensions.add(info.name)
+                continue
+            try:
+                specs = await list_extension_tools(info.name)
+            except ExtensionError as exc:
+                self._loaded_extensions.add(info.name)
+                await emit(
+                    "extension.error",
+                    {"name": info.name, "error": redact_secrets(str(exc))},
+                )
+                continue
+            self._loaded_extensions.add(info.name)
+            for spec in specs:
+                name = extension_tool_name(info.name, str(spec["name"]))
+                self.tools.register(
+                    ExtensionTool(
+                        name,
+                        info.name,
+                        str(spec["name"]),
+                        spec,
+                        timeout_s=manifest.timeout_s,
+                    )
+                )
 
     async def close_jobs(self) -> None:
         for manager in self._job_managers.values():
@@ -446,6 +486,7 @@ class AgentLoop:
         )
         profile = self._profile(model_ref)
         await self._warm_catalog(model_ref)
+        await self._load_extension_tools(emit)
         context = _LoopToolContext(
             workspace=workspace,
             policy=policy,

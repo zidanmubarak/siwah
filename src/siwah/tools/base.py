@@ -143,6 +143,12 @@ class ToolRegistry:
     def specs(self) -> list[ToolSpec]:
         return [tool.spec() for tool in self._tools.values()]
 
+    def register(self, tool: Tool) -> bool:
+        if tool.name in self._tools:
+            return False
+        self._tools[tool.name] = tool
+        return True
+
     def get(self, name: str) -> Tool | None:
         return self._tools.get(name)
 

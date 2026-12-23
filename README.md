@@ -75,9 +75,9 @@ telemetry, and no hardcoded model IDs, prices, or limits.
   profiles, hooks, and MCP; plugin installs from directories, zips, GitHub
   repositories, URLs, or catalogs with source/checksum verification, capability
   warnings, `plugin update`, and Claude Code bundle conversion; safe subprocess
-  extensions with JSON-RPC capability manifests (`siwah extension`); skill
-  catalogs for search and install; project overrides under `.siwah/`;
-  background jobs.
+  and optional external-wasmtime extensions with JSON-RPC capability manifests
+  (`siwah extension`), exposed as permission-checked agent tools; skill catalogs
+  for search and install; project overrides under `.siwah/`; background jobs.
 - **Third-party skills:** `siwah skills add owner/repo --skill NAME` installs
   a project skill with a provenance lockfile; `SIWAH_SKILLS_POLICY=locked` is
   an opt-in trust gate for unmanaged project skills.

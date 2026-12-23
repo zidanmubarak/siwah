@@ -14,9 +14,15 @@ the plugin loader does not start them automatically.
   "description": "Example tools",
   "command": ["python", "server.py"],
   "capabilities": ["tools.list", "tools.call"],
-  "timeout_s": 30
+  "timeout_s": 30,
+  "runtime": "subprocess"
 }
 ```
+
+- `runtime` is `subprocess` by default. `wasm` runs a WASM module inside the
+  plugin directory through the external `wasmtime` CLI (`wasmtime run MODULE`
+  with arguments from `command[1:]`) and fails closed with a clear error when
+  `wasmtime` is not on `PATH`. The WASM runtime is not bundled by siwah.
 
 - `name` must match the plugin directory name.
 - `command` is an argv list, not a shell string. Absolute executables and PATH
@@ -57,11 +63,20 @@ siwah extension call demo echo --args '{"text":"hello"}'
 `plugin install` includes `extensions=...` in its capability summary and warns
 when a bundle contains extensions, hooks, or MCP servers.
 
+## Agent tools
+
+At the start of a run, enabled plugins with both `tools.list` and `tools.call`
+capabilities are loaded as agent tools named `ext_<extension>_<tool>` (truncated
+with a hash if needed). Tool calls are permission-checked with kind `network`
+and preview `extension <extension>/<tool>`; a denied call never starts the
+extension. Load or handshake failures emit `extension.error` (redacted) and a
+TUI toast without failing the run. Newly installed extensions are picked up on
+the next run; disabled plugins are skipped.
+
 ## Known limitations
 
-- Only subprocess JSON-RPC extensions are implemented. A WASM runtime is not
-  bundled, and extensions are not exposed as agent tools automatically yet;
-  they are inspected and called through the CLI API.
+- WASM support depends on an external `wasmtime` executable on `PATH`; siwah
+  does not bundle a WASM runtime or grant WASI filesystem/network preopens.
 - The filtered environment and capability manifest limit accidental secret
   exposure and undeclared host calls, but an extension process still runs with
   the user's OS permissions. Use OS-native sandboxing and trusted sources for
