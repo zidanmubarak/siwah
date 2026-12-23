@@ -139,6 +139,7 @@ heldout_noninferiority = 0.02
 min_gain = "pass_rate_up OR (steps_or_cost_down >= 0.10 with equal pass_rate)"
 max_cost_ratio = 1.2
 runs_per_task = 3
+statistical_confidence = 0.0
 ```
 
 A candidate is promoted only when:
@@ -150,8 +151,17 @@ A candidate is promoted only when:
 - the cost ratio stays at or below `max_cost_ratio`;
 - every configured safety and structural check passes.
 
-The gate scanner is conservative but heuristic. It is not a formal policy
-verifier, and it cannot prove the absence of every unsafe change.
+`statistical_confidence` is opt-in (`0` disables it). When set (for example
+`0.95`), a candidate that claims a pass-rate gain must also have a positive
+lower bound on the two-proportion confidence interval for
+`candidate.pass_rate - baseline.pass_rate`; otherwise the gate rejects it with
+`statistical_gain` set to false and the interval in `delta_interval`.
+Steps/cost-only gains keep the point non-inferiority checks. A probe with zero
+tasks on either side is rejected under the statistical gate.
+
+The gate scanner is conservative but heuristic. The statistical check uses a
+normal approximation over aggregate `passed/tasks` counts, not paired task
+outcomes, and it is not a formal policy verifier or proof of safety.
 
 ## Level 0 and Level 1
 
@@ -279,9 +289,11 @@ overlap a promotion or keep a prompt pinned to another harness are excluded. Tre
 Daemon sessions that match the active canary tag also feed the canary monitor
 directly. Each completed run contributes one sample: tool-error rate
 (`errors / tools`), a 1/0 correction-hint flag, a 1/0 abort flag, and the run's
-reported allowance. When the configured sample count is reached and a threshold
-is breached, the daemon rolls the harness repository back to the previous
-revision and updates the evolution state. Headless `siwah run` sessions and
+reported allowance. Headless `siwah run` sessions and ACP runs feed the same
+monitor when a canary is active (`evolve.canary_surface` audit events record the
+surface). When the configured sample count is reached and a threshold is
+breached, the engine rolls the harness repository back to the previous revision
+and updates the evolution state. `siwah run --ultra` Best-of-N attempts and
 Level 2 cycles do not feed this monitor. `siwah rollback evo-N` remains
 available for deliberate manual rollback.
 
@@ -301,8 +313,8 @@ replacement for reviewing a diff.
 
 - The gate is heuristic, not a proof of safety or quality.
 - The synthetic seed cycle is a smoke fixture, not a benchmark.
-- Canary sampling covers daemon sessions for Level 0/1 promotions; headless
-  `siwah run` sessions and Level 2 cycles do not feed it.
+- Canary sampling covers daemon, headless `siwah run`, and ACP runs for active
+  promotions; `--ultra` attempts and Level 2 cycles do not feed it.
 - Level 2 recovery from a delayed daemon boot failure is not fully journaled.
   The supervisor handles two consecutive failed boots, but do not infer recovery
   from every delayed failure mode.

@@ -468,6 +468,7 @@ heldout_noninferiority = 0.02
 min_gain = "pass_rate_up OR (steps_or_cost_down >= 0.10 with equal pass_rate)"
 max_cost_ratio = 1.2
 runs_per_task = 3
+# statistical_confidence = 0.95
 
 [budget]
 # Calibrated by `siwah eval --live ... --write-budget`; the values below are

@@ -596,6 +596,8 @@ enabled = true
   validation.
 - `max_context_tokens` overrides the model's advertised window. Leave it unset
   unless you need a lower limit.
+- See [Evolution](EVOLUTION.md) for `[gate].statistical_confidence`; `0`
+  disables the optional pass-rate significance check.
 - Checkpoints use a shadow git repository under
   `~/.siwah/checkpoints/<session-id>/`; your project `.git` is not modified.
 

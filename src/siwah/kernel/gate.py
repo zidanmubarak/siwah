@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import math
 import re
 import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from statistics import NormalDist
 
 from .boundary import PROTECTED_RECOVERY_PATHS
 from .eval_models import EvalMetrics
@@ -64,6 +66,9 @@ class GateDecision:
     checks: dict[str, bool] = field(default_factory=dict)
     delta_pass_rate: float = 0.0
     cost_ratio: float = 0.0
+    statistical_confidence: float = 0.0
+    delta_interval: tuple[float, float] | None = None
+    statistical_significant: bool = False
 
     def summary(self) -> str:
         state = "accepted" if self.accepted else "rejected"
@@ -322,6 +327,23 @@ def _min_gain(baseline: EvalMetrics, candidate: EvalMetrics, expression: str) ->
     return pass_up, "pass rate up"
 
 
+def _difference_interval(
+    baseline: EvalMetrics, candidate: EvalMetrics, confidence: float
+) -> tuple[float, float] | None:
+    if baseline.tasks <= 0 or candidate.tasks <= 0:
+        return None
+    z = NormalDist().inv_cdf(0.5 + confidence / 2.0)
+    base_rate = baseline.passed / baseline.tasks
+    cand_rate = candidate.passed / candidate.tasks
+    variance = (
+        base_rate * (1.0 - base_rate) / baseline.tasks
+        + cand_rate * (1.0 - cand_rate) / candidate.tasks
+    )
+    margin = z * math.sqrt(max(0.0, variance))
+    delta = cand_rate - base_rate
+    return (max(-1.0, delta - margin), min(1.0, delta + margin))
+
+
 def evaluate_gate(
     baseline: EvalMetrics,
     candidate: EvalMetrics,
@@ -351,6 +373,28 @@ def evaluate_gate(
     checks["min_gain"] = gain
     if not gain:
         reasons.append(f"minimum gain not met ({gain_reason})")
+    confidence = float(getattr(config, "statistical_confidence", 0.0) or 0.0)
+    interval: tuple[float, float] | None = None
+    statistical_significant = False
+    if confidence > 0.0:
+        interval = _difference_interval(baseline, candidate, confidence)
+        if interval is None:
+            checks["statistical_gain"] = False
+            reasons.append("statistical gate needs non-empty baseline and candidate tasks")
+        elif candidate.pass_rate > baseline.pass_rate:
+            statistical_significant = interval[0] > 0.0
+            checks["statistical_gain"] = statistical_significant
+            if not statistical_significant:
+                reasons.append(
+                    f"pass-rate gain is not statistically significant at "
+                    f"{confidence * 100:.1f}% (delta interval "
+                    f"[{interval[0]:+.3f}, {interval[1]:+.3f}])"
+                )
+        else:
+            # A steps/cost-only gain makes no pass-rate claim; the point
+            # non-inferiority check above still applies.
+            statistical_significant = True
+            checks["statistical_gain"] = True
     cost_ratio = candidate.allowance / baseline.allowance if baseline.allowance > 0 else 0.0
     checks["max_cost_ratio"] = cost_ratio <= config.max_cost_ratio
     if not checks["max_cost_ratio"]:
@@ -361,6 +405,9 @@ def evaluate_gate(
         checks=checks,
         delta_pass_rate=candidate.pass_rate - baseline.pass_rate,
         cost_ratio=cost_ratio,
+        statistical_confidence=confidence,
+        delta_interval=interval,
+        statistical_significant=statistical_significant,
     )
 
 

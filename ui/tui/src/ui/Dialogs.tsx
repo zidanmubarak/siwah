@@ -1293,6 +1293,10 @@ function summarizeEvolution(event: unknown): string {
     text = `Promoted · ${tag || candidate || "candidate"}`
   } else if (kind === "evolve.canary") {
     text = `Canary · ${tag || candidate || "candidate"}`
+  } else if (kind === "evolve.canary_surface") {
+    const surface = evolutionText(data.surface) || "run"
+    const sessions = typeof data.sessions === "number" ? data.sessions : 0
+    text = `Canary sample · ${surface}${sessions ? ` (${sessions})` : ""}`
   } else if (kind === "evolve.level2.rollback") {
     text = `Level 2 rolled back · ${tag || candidate || "candidate"}`
   } else if (kind === "evolve.rollback_manual") {

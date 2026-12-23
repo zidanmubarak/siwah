@@ -1,6 +1,6 @@
 """Human-owned evolution policy schemas; never candidate-editable code."""
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class BudgetConfig(BaseModel):
@@ -22,6 +22,9 @@ class GateConfig(BaseModel):
     min_gain: str = "pass_rate_up OR (steps_or_cost_down >= 0.10 with equal pass_rate)"
     max_cost_ratio: float = 1.2
     runs_per_task: int = 3
+    # 0 disables the statistical gate; 0 < value <= 0.999 enables a two-proportion
+    # confidence interval requirement for pass-rate gains.
+    statistical_confidence: float = Field(default=0.0, ge=0.0, le=0.999)
 
 
 class CanaryConfig(BaseModel):

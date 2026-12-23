@@ -458,7 +458,7 @@ def run(
                         if content:
                             typer.echo(content)
                 return result
-            return await agent.run(
+            result = await agent.run(
                 session,
                 prompt,
                 emit=renderer.emit,
@@ -469,6 +469,36 @@ def run(
                 extend_budget=max_steps is None or max_steps == 0,
                 max_allowance=spend_limit,
             )
+            if isinstance(result, RunResult):
+                from ..adapt.observer import _CORRECTION_HINTS
+                from ..canary_feed import record_surface_canary
+
+                calls = store.get_tool_calls(session.id)
+                errors = sum(
+                    1
+                    for call in calls
+                    if call.get("status") == "error"
+                    or (isinstance(call.get("result"), dict) and call["result"].get("ok") is False)
+                )
+                corrected = any(
+                    hint in (result.text or "").casefold() for hint in _CORRECTION_HINTS
+                )
+                report = record_surface_canary(
+                    config,
+                    session.id,
+                    surface="cli",
+                    tools=len(calls),
+                    errors=errors,
+                    corrected=corrected,
+                    aborted=bool(result.aborted),
+                    allowance=result.usage.allowance,
+                )
+                if report is not None and report.get("rolled_back"):
+                    typer.echo(
+                        "[siwah] canary rollback: " + "; ".join(report.get("reasons") or []),
+                        err=True,
+                    )
+            return result
         finally:
             close_jobs = getattr(agent, "close_jobs", None)
             if close_jobs is not None:
