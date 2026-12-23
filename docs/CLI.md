@@ -189,6 +189,7 @@ and can overwrite later edits or untracked files that are in the way.
 | [`sandbox`](#sandbox) | Inspect the command sandbox backend |
 | [`extension`](#extension) | Inspect and call safe subprocess extensions |
 | [`sbom`](#sbom) | Generate and verify a local SBOM |
+| [`notifications`](#notifications) | Read local evolution notifications |
 | [`cron`](#cron) | Schedule local agent jobs |
 | [`serve`](#serve) | Start the daemon and local HTTP + SSE API |
 | [`acp`](#acp) | Serve the Agent Client Protocol over stdio |
@@ -400,6 +401,19 @@ detached `<file>.sig` HMAC-SHA256 record using `~/.siwah/provenance.key` or
 `SIWAH_PROVENANCE_KEY`; `verify` checks it and exits 1 on mismatch. This is
 local tamper-evidence, not a publisher public-key signature. See
 [Security](SECURITY.md).
+
+## `notifications`
+
+```text
+siwah notifications list [--limit N] [--unread] [--json]
+siwah notifications read [IDS...]
+siwah notifications clear [--yes]
+```
+
+Lists, marks read, and clears durable notifications in
+`~/.siwah/notifications.jsonl` for evolution promotions, rejections, canary
+thresholds, rollbacks, and budget blocks. Notification payloads are redacted
+and capped at 500 entries. See [Evolution](EVOLUTION.md).
 
 ## `cron`
 

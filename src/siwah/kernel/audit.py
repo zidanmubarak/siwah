@@ -65,6 +65,10 @@ def audit_event(
         handle.write(line)
     with contextlib.suppress(OSError):
         target.chmod(0o600)
+    with contextlib.suppress(Exception):
+        from ..notifications import record_notification
+
+        record_notification(event, data or {}, path=target.with_name("notifications.jsonl"))
     return payload
 
 

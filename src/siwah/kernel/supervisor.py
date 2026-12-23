@@ -15,12 +15,14 @@ import time
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from .audit import audit_event
 from .manifest import ManifestStatus, verify_manifest
 from .paths import ensure_home, runtime_path, siwah_home
+from .secrets import redact_secrets
 from .snapshot import (
     SnapshotResult,
     create_healthy_snapshot,
@@ -41,6 +43,87 @@ class BootResult:
 RUNTIME_TOKEN_ENV = "SIWAH_RUNTIME_TOKEN"
 SUPERVISOR_NONCE_ENV = "SIWAH_SUPERVISOR_NONCE"
 STATE_DATABASE_CORRUPT_EXIT = 78
+_JOURNAL_TERMINAL_EVENTS = {
+    "boot.clean_exit",
+    "boot.state_database_corrupt",
+    "rollback.auto",
+    "rollback.manifest",
+}
+
+
+class BootJournal:
+    """Append-only journal that lets a restarted supervisor recover failures."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = Path(path)
+        self.boot_id = f"{os.getpid()}-{time.time_ns()}-{secrets.token_hex(4)}"
+
+    def _safe(self, value: Any) -> Any:
+        if isinstance(value, str):
+            return redact_secrets(value)
+        if isinstance(value, (list, tuple)):
+            return [self._safe(item) for item in value]
+        if isinstance(value, dict):
+            return {str(key): self._safe(item) for key, item in value.items()}
+        return value
+
+    def append(self, event: str, **data: Any) -> None:
+        entry = {
+            "ts": datetime.now(UTC).isoformat(),
+            "boot_id": self.boot_id,
+            "event": event,
+            **self._safe(data),
+        }
+        with contextlib.suppress(OSError):
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            with self.path.open("a", encoding="utf-8") as handle:
+                handle.write(
+                    json.dumps(entry, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+                    + "\n"
+                )
+            with contextlib.suppress(OSError):
+                self.path.chmod(0o600)
+
+    def entries(self, limit: int = 2000) -> list[dict[str, Any]]:
+        try:
+            lines = self.path.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return []
+        records: list[dict[str, Any]] = []
+        for line in lines[-limit:]:
+            try:
+                record = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(record, dict) and isinstance(record.get("event"), str):
+                records.append(record)
+        return records
+
+    def pending_failures(self) -> dict[str, Any] | None:
+        """Summarize an unfinished or failed previous supervisor boot."""
+
+        records = self.entries()
+        previous_id = ""
+        for record in reversed(records):
+            boot_id = record.get("boot_id")
+            if isinstance(boot_id, str) and boot_id and boot_id != self.boot_id:
+                previous_id = boot_id
+                break
+        if not previous_id:
+            return None
+        previous = [record for record in records if record.get("boot_id") == previous_id]
+        if not previous:
+            return None
+        last_event = str(previous[-1].get("event") or "")
+        if last_event in _JOURNAL_TERMINAL_EVENTS:
+            return None
+        failures = sum(1 for record in previous if record.get("event") == "boot.failed")
+        return {
+            "boot_id": previous_id,
+            "failures": failures,
+            "incomplete": last_event not in _JOURNAL_TERMINAL_EVENTS,
+            "last_event": last_event,
+        }
 
 
 @dataclass(frozen=True)
@@ -205,6 +288,7 @@ class Supervisor:
         snapshot: Callable[[Path, str], str | None] = create_healthy_snapshot,
         audit: Callable[..., dict[str, Any]] = audit_event,
         max_failures: int = 2,
+        journal_path: Path | None = None,
     ) -> None:
         self.repo = Path(repo).resolve()
         self.boot = boot
@@ -213,11 +297,28 @@ class Supervisor:
         self.snapshot = snapshot
         self.audit = audit
         self.max_failures = max(1, max_failures)
+        self.journal = BootJournal(journal_path) if journal_path is not None else None
 
     def run(self) -> int:
         if not self._recover_manifest():
+            if self.journal is not None:
+                self.journal.append("rollback.manifest", ok=False)
             return 1
         failures = 0
+        if self.journal is not None:
+            pending = self.journal.pending_failures()
+            if pending is not None:
+                failures = min(int(pending.get("failures", 0)), self.max_failures - 1)
+                self.audit(
+                    "boot.journal_recovered",
+                    {
+                        "previous_boot": pending.get("boot_id"),
+                        "failures": failures,
+                        "incomplete": pending.get("incomplete"),
+                        "last_event": pending.get("last_event"),
+                    },
+                )
+            self.journal.append("supervisor.start", recovered_failures=failures)
         while True:
             try:
                 result = self.boot(self._snapshot_healthy)
@@ -225,10 +326,14 @@ class Supervisor:
                 result = BootResult(False, 1, f"{type(exc).__name__}: {exc}")
             if not result.healthy and result.exit_code == STATE_DATABASE_CORRUPT_EXIT:
                 self.audit("boot.state_database_corrupt", {"exit_code": result.exit_code})
+                if self.journal is not None:
+                    self.journal.append("boot.state_database_corrupt", exit_code=result.exit_code)
                 return result.exit_code
             if result.healthy:
                 if result.exit_code == 0:
                     self.audit("boot.clean_exit", {"exit_code": 0})
+                    if self.journal is not None:
+                        self.journal.append("boot.clean_exit", exit_code=0)
                     return 0
                 failures += 1
             else:
@@ -242,12 +347,24 @@ class Supervisor:
                     "error": result.error,
                 },
             )
+            if self.journal is not None:
+                self.journal.append(
+                    "boot.failed",
+                    failures=failures,
+                    healthy=result.healthy,
+                    exit_code=result.exit_code,
+                    error=result.error,
+                )
             if failures >= self.max_failures:
                 rolled = self.rollback(self.repo)
                 self.audit(
                     "rollback.auto",
                     {"ok": rolled.ok, "tag": rolled.tag, "detail": rolled.detail},
                 )
+                if self.journal is not None:
+                    self.journal.append(
+                        "rollback.auto", ok=rolled.ok, tag=rolled.tag, detail=rolled.detail
+                    )
                 return 1
 
     def _recover_manifest(self) -> bool:
@@ -307,6 +424,7 @@ class Supervisor:
 
 
 __all__ = [
+    "BootJournal",
     "BootResult",
     "RUNTIME_TOKEN_ENV",
     "RuntimeEndpoint",

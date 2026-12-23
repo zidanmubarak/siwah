@@ -301,9 +301,15 @@ available for deliberate manual rollback.
 
 - `~/.siwah/audit.jsonl` stores hash-chained audit events.
 - `~/.siwah/budget-state.json` stores cycle and allowance counters.
+- `~/.siwah/boot-journal.jsonl` stores supervisor boot attempts and terminal
+  outcomes so a restarted supervisor can recover pending failures.
+- `~/.siwah/notifications.jsonl` stores durable notifications for promoted,
+  rejected, rollback, canary, and budget-blocked evolution events.
 - Evolution state is persisted separately and exposed by `GET /v1/evolution`.
 - `siwah evolve log` shows recent evolution events.
 - `siwah audit --limit 20` shows the newest audit events.
+- `siwah notifications list [--unread] [--json]`, `siwah notifications read`,
+  and `siwah notifications clear [--yes]` manage local notifications.
 
 Audit events cover observation, reflection, proposal, gate results, promotion,
 pause/resume, rollback, and spend. They are data for humans and tooling, not a
@@ -315,9 +321,11 @@ replacement for reviewing a diff.
 - The synthetic seed cycle is a smoke fixture, not a benchmark.
 - Canary sampling covers daemon, headless `siwah run`, and ACP runs for active
   promotions; `--ultra` attempts and Level 2 cycles do not feed it.
-- Level 2 recovery from a delayed daemon boot failure is not fully journaled.
-  The supervisor handles two consecutive failed boots, but do not infer recovery
-  from every delayed failure mode.
+- Level 2 recovery from a delayed daemon boot failure is journaled by the
+  supervisor in `~/.siwah/boot-journal.jsonl`: unfinished or failed previous
+  boots are recovered on the next start (`boot.journal_recovered`), capped at
+  `max_failures - 1`, and the next failed boot triggers rollback. The journal is
+  best-effort if the filesystem itself cannot be written.
 - Rendered system prompts are pinned when a session starts; this is not a
   snapshot of all harness and config state.
 - Model-specific overlays for complex model IDs may not resolve consistently

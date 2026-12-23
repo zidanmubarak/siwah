@@ -182,6 +182,7 @@ extension_app = typer.Typer(
     help="Inspect and call safe subprocess extensions.", no_args_is_help=True
 )
 sbom_app = typer.Typer(help="Generate and verify a local SBOM.", no_args_is_help=True)
+notifications_app = typer.Typer(help="Read local evolution notifications.", no_args_is_help=True)
 app.add_typer(auth_app, name="auth")
 app.add_typer(models_app, name="models")
 app.add_typer(skills_app, name="skills")
@@ -197,6 +198,7 @@ app.add_typer(benchmark_app, name="benchmark")
 app.add_typer(sandbox_app, name="sandbox")
 app.add_typer(extension_app, name="extension")
 app.add_typer(sbom_app, name="sbom")
+app.add_typer(notifications_app, name="notifications")
 console = Console()
 
 
@@ -4167,6 +4169,64 @@ def sbom_verify(
         typer.echo(f"SBOM signature invalid: {detail}", err=True)
         raise typer.Exit(1)
     typer.echo("SBOM signature ok")
+
+
+@notifications_app.command("list")
+def notifications_list(
+    limit: int = typer.Option(20, "--limit", min=1, max=500, help="Maximum notifications."),
+    unread: bool = typer.Option(False, "--unread", help="Only unread notifications."),
+    json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON."),
+) -> None:
+    """List durable evolution notifications."""
+
+    from ..notifications import list_notifications
+
+    records = list_notifications(limit=limit, unread_only=unread)
+    if json_output:
+        typer.echo(json.dumps(records, indent=2, ensure_ascii=False))
+        return
+    if not records:
+        typer.echo("No notifications.")
+        return
+    table = Table(title="notifications")
+    table.add_column("when")
+    table.add_column("kind")
+    table.add_column("title")
+    table.add_column("body")
+    for record in records:
+        table.add_row(
+            str(record.get("ts", ""))[:19],
+            "unread" if not record.get("read") else "read",
+            str(record.get("title", "")),
+            str(record.get("body", "")),
+        )
+    console.print(table)
+
+
+@notifications_app.command("read")
+def notifications_read(
+    ids: list[str] | None = typer.Argument(None, help="Notification ids; omit to mark all read."),
+) -> None:
+    """Mark notifications read."""
+
+    from ..notifications import mark_read
+
+    changed = mark_read(ids or None)
+    typer.echo(f"marked {changed} notification(s) read")
+
+
+@notifications_app.command("clear")
+def notifications_clear(
+    yes: bool = typer.Option(False, "--yes", help="Skip confirmation."),
+) -> None:
+    """Delete all local notifications."""
+
+    from ..notifications import clear_notifications, notifications_path
+
+    if not yes and sys.stdin.isatty():
+        typer.confirm(f"Delete all notifications in {notifications_path()}?", abort=True)
+    removed = clear_notifications()
+    typer.echo(f"removed {removed} notification(s)")
 
 
 @app.command("openapi")
