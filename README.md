@@ -18,9 +18,8 @@
   <a href="https://bun.sh/"><img src="https://img.shields.io/badge/bun-1.3.14%2B-black.svg" alt="Bun 1.3.14+"></a>
 </p>
 
-> **Status:** `1.5.4` is the current public release. The source bootstrap is the
-> primary install; the same release is published to PyPI and verified from a
-> clean environment.
+> **Status:** `1.6.0` is the current version. The source bootstrap is the
+> primary install.
 
 **siwah** is a coding agent that runs in your terminal. A local Python daemon
 owns sessions, tools, provider calls, permissions, checkpoints, and accounting.
@@ -494,10 +493,10 @@ and [Releasing](docs/RELEASING.md).
 
 ## Status and roadmap
 
-`1.5.4` is the current public release. The source bootstrap is the supported
-install. Near-term work focuses on delayed-boot recovery for Level 2, broader
-provider families, stronger isolation, and macOS terminal verification. No
-dates are promised. See [CHANGELOG.md](CHANGELOG.md).
+`1.6.0` is the current version. The source bootstrap is the supported
+install. Near-term work focuses on broader provider families, stronger
+isolation, and macOS terminal verification. No dates are promised. See
+[CHANGELOG.md](CHANGELOG.md).
 
 ## Contributing
 
