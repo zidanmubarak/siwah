@@ -67,9 +67,21 @@ def record_surface_canary(
     ``ok: False`` dictionary rather than raising into the run path.
     """
 
+    from .core_canary import record_core_canary
+
+    core_report = record_core_canary(
+        config,
+        session_id,
+        surface=surface,
+        tools=tools,
+        errors=errors,
+        corrected=corrected,
+        aborted=aborted,
+        allowance=allowance,
+    )
     state = load_state()
     if state.status != "canary" or not state.canary_tag:
-        return None
+        return core_report
     sample = CanarySample(
         session_id=f"{surface}:{session_id}",
         tool_error_rate=(errors / tools) if tools else 0.0,

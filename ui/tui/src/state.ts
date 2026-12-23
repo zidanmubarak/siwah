@@ -2843,6 +2843,9 @@ export class TuiStore {
             ? data.reasons.map((item) => text(item)).join("; ")
             : text(data.reasons, "canary threshold exceeded")
           this.notify(`Harness rolled back${tag ? ` from ${tag}` : ""}: ${reasons}`, "warning")
+        } else if (kind === "core_canary_rollback") {
+          const reason = text(data.reason, "canary threshold exceeded")
+          this.notify(`Core harness rolled back${tag ? ` from ${tag}` : ""}: ${reason}`, "warning")
         } else if (kind === "canary_error") {
           this.notify(`Canary check failed: ${text(data.error, "unknown error")}`, "warning")
         } else if (kind === "canary") {

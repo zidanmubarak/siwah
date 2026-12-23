@@ -695,6 +695,28 @@ class DaemonRuntime:
                         allowance=allowance,
                         emit=emit,
                     )
+                from ..core_canary import record_core_canary
+
+                core_report = record_core_canary(
+                    self.config,
+                    session.id,
+                    surface="daemon",
+                    tools=tools,
+                    errors=errors,
+                    corrected=corrected,
+                    aborted=cancelled,
+                    allowance=allowance,
+                )
+                if core_report is not None and core_report.get("rolled_back"):
+                    with contextlib.suppress(Exception):
+                        await emit(
+                            "evolution.event",
+                            {
+                                "kind": "core_canary_rollback",
+                                "tag": core_report.get("tag"),
+                                "reason": "; ".join(core_report.get("reasons") or []),
+                            },
+                        )
             if not cancelled:
                 other_active = any(
                     not task.done()

@@ -1667,7 +1667,15 @@ def evolve(
         if result.reason:
             typer.echo(result.reason)
         if result.promotion:
+            from ..core_canary import start_core_canary
+
+            start_core_canary(
+                result.promotion.tag,
+                result.promotion.commit,
+                result.promotion.previous_commit,
+            )
             typer.echo(f"promoted as {result.promotion.tag}")
+            typer.echo(f"core canary active ({config.canary.sessions} sessions)")
         if result.checks:
             typer.echo(json.dumps(result.checks, ensure_ascii=False))
         raise typer.Exit(0 if result.status == "promoted" else 1)

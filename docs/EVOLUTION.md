@@ -296,8 +296,12 @@ monitor when a canary is active (`evolve.canary_surface` audit events record the
 surface). When the configured sample count is reached and a threshold is
 breached, the engine rolls the harness repository back to the previous revision
 and updates the evolution state. `siwah run --ultra` attempts feed the same
-monitor sequentially after Best-of-N finishes; Level 2 cycles do not feed it.
-`siwah rollback evo-N` remains available for deliberate manual rollback.
+monitor sequentially after Best-of-N finishes. Level 2 cycles use a separate
+core canary: a successful promotion writes `~/.siwah/core-canary.json`, daemon
+and CLI/ACP runs feed it, and when `[canary].sessions` samples are reached a
+threshold breach rolls the core repository back to the previous commit and
+deletes the promoted tag. `siwah rollback evo-N` remains available for
+deliberate manual rollback.
 
 ## Audit and state
 
@@ -322,7 +326,10 @@ replacement for reviewing a diff.
 - The gate is heuristic, not a proof of safety or quality.
 - The synthetic seed cycle is a smoke fixture, not a benchmark.
 - Canary sampling covers daemon, headless `siwah run` including `--ultra`
-  attempts, and ACP runs for active promotions; Level 2 cycles do not feed it.
+  attempts, and ACP runs for active promotions, plus daemon/CLI/ACP runs after
+  Level 2 promotions through `~/.siwah/core-canary.json`. A core canary rollback
+  is refused when the repository is dirty and is audited as
+  `evolve.core_canary_rollback`.
 - Level 2 recovery from a delayed daemon boot failure is journaled by the
   supervisor in `~/.siwah/boot-journal.jsonl`: unfinished or failed previous
   boots are recovered on the next start (`boot.journal_recovered`), capped at
