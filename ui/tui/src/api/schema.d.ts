@@ -791,6 +791,23 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  "/v1/sessions/{session_id}/summary": {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** Branch Summary */
+    get: operations["branch_summary_v1_sessions__session_id__summary_get"]
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   "/v1/sessions/{session_id}/team": {
     parameters: {
       query?: never
@@ -942,6 +959,34 @@ export interface components {
     AuthStatusResponse: {
       /** Providers */
       providers?: components["schemas"]["AuthProviderStatus"][]
+    }
+    /** BranchSummaryResponse */
+    BranchSummaryResponse: {
+      /** Branch Root */
+      branch_root?: string | null
+      /** Fork Point Seq */
+      fork_point_seq?: number | null
+      /** Forked From */
+      forked_from?: string | null
+      /**
+       * Messages
+       * @default 0
+       */
+      messages: number
+      /** Session Id */
+      session_id: string
+      /**
+       * Summary
+       * @default
+       */
+      summary: string
+      /** Title */
+      title?: string | null
+      /**
+       * Tokens
+       * @default 0
+       */
+      tokens: number
     }
     /** Capabilities */
     Capabilities: {
@@ -3862,6 +3907,39 @@ export interface operations {
         }
         content: {
           "application/json": components["schemas"]["ShellResponse"]
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"]
+        }
+      }
+    }
+  }
+  branch_summary_v1_sessions__session_id__summary_get: {
+    parameters: {
+      query?: never
+      header?: {
+        Authorization?: string | null
+      }
+      path: {
+        session_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          "application/json": components["schemas"]["BranchSummaryResponse"]
         }
       }
       /** @description Validation Error */

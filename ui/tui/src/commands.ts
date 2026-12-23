@@ -12,7 +12,8 @@ export const commands: Command[] = [
     name: "/sessions",
     description: "Browse current-project sessions (Tab: all)",
   },
-  { name: "/tree", description: "Browse sessions grouped by project" },
+  { name: "/tree", description: "Browse conversation branches and fork lineage" },
+  { name: "/summary", description: "Summarize the current conversation branch" },
   { name: "/new", description: "Start a new session" },
   { name: "/turns", description: "Jump to a previous chat or restore its files" },
   { name: "/checkpoints", description: "Browse workspace recovery checkpoints" },
@@ -182,6 +183,7 @@ Prompt
   /permissions   cycle ask -> auto-edit -> yolo (AUTO badge in yolo)
   /reasoning     show or hide model reasoning
   /context       break down the current context window
+  /summary       summarize the current conversation branch
   /update        check GitHub and install a newer version
   /quit          exit siwah
 

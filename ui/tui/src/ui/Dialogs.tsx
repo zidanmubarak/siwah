@@ -577,6 +577,8 @@ export function DialogHost(
         return <AgentsDialog onClose={close} />
       case "context":
         return <ContextDialog onClose={close} />
+      case "summary":
+        return <BranchSummaryDialog onClose={close} />
       case "skill":
         return <SkillContentDialog name={current.name} onClose={close} />
       case "memory":
@@ -1041,38 +1043,65 @@ function SessionDialog(props: { onClose: () => void }) {
 function SessionTreeDialog(props: { onClose: () => void }) {
   const store = useStore()
   const [showAll, setShowAll] = createSignal(false)
-  const groups = createMemo(() => {
-    const source = showAll() ? store.sessions() : store.projectSessions()
-    const grouped = new Map<string, Session[]>()
-    for (const session of source) {
-      const key = projectName(session.cwd)
-      grouped.set(key, [...(grouped.get(key) ?? []), session])
+  const forkMeta = (session: Session) => {
+    const metadata = (session.metadata ?? {}) as Record<string, unknown>
+    return {
+      parent: typeof metadata.forked_from === "string" ? metadata.forked_from : undefined,
+      forkPoint: typeof metadata.fork_point_seq === "number" ? metadata.fork_point_seq : undefined,
     }
-    return [...grouped.entries()].sort(([left], [right]) => left.localeCompare(right))
+  }
+  const forest = createMemo(() => {
+    const active = store.session()
+    let source = showAll() ? store.sessions() : store.projectSessions()
+    if (active && !source.some((session) => session.id === active.id)) {
+      source = [active, ...source]
+    }
+    const byId = new Map(source.map((session) => [session.id, session]))
+    const children = new Map<string, Session[]>()
+    const roots: Session[] = []
+    for (const session of source) {
+      const parent = forkMeta(session).parent
+      if (parent && parent !== session.id && byId.has(parent)) {
+        children.set(parent, [...(children.get(parent) ?? []), session])
+      } else {
+        roots.push(session)
+      }
+    }
+    const byCreated = (items: Session[]) =>
+      [...items].sort((left, right) => left.created_at.localeCompare(right.created_at))
+    return { roots: byCreated(roots), children }
   })
   const items = () => {
     const active = store.session()?.id
-    return [
+    const rows: ListItem[] = [
       { label: "+ new session", detail: "start in the current project", value: "__new__" },
-      ...groups().flatMap(([project, sessions]) => [
-        {
-          label: `▸ ${project}`,
-          detail: `${sessions.length} session${sessions.length === 1 ? "" : "s"}`,
-          value: `__project__:${project}`,
-        },
-        ...sessions.map((session) => ({
-          label: `  ${session.id === active ? "●" : "○"} ${session.title ?? session.id}`,
-          detail: [
-            store.sessionRunning(session) ? "Running" : "",
-            relativeTime(session.updated_at),
-            session.model,
-          ]
-            .filter(Boolean)
-            .join(" · "),
-          value: session.id,
-        })),
-      ]),
     ]
+    const visit = (session: Session, depth: number, last: boolean) => {
+      const meta = forkMeta(session)
+      const glyph = depth === 0 ? "" : last ? "└─ " : "├─ "
+      const detail = [
+        meta.forkPoint !== undefined ? `fork@${meta.forkPoint}` : "",
+        store.sessionRunning(session) ? "Running" : "",
+        relativeTime(session.updated_at),
+        session.model,
+      ]
+        .filter(Boolean)
+        .join(" · ")
+      rows.push({
+        label: `${"  ".repeat(depth)}${glyph}${session.id === active ? "●" : "○"} ${session.title ?? session.id}`,
+        detail,
+        value: session.id,
+      })
+      const kids = [...(forest().children.get(session.id) ?? [])].sort((left, right) =>
+        left.created_at.localeCompare(right.created_at),
+      )
+      for (let index = 0; index < kids.length; index += 1) {
+        const child = kids[index]
+        if (child) visit(child, depth + 1, index === kids.length - 1)
+      }
+    }
+    for (const root of forest().roots) visit(root, 0, true)
+    return rows
   }
   useKeyboard((key) => {
     if (key.name === "tab") {
@@ -1082,18 +1111,57 @@ function SessionTreeDialog(props: { onClose: () => void }) {
   })
   return (
     <ListDialog
-      title="session tree"
+      title="conversation tree"
       searchable
       items={items()}
       hint="Tab all/current"
       onSelect={(value) => {
-        if (value.startsWith("__project__:")) return
         props.onClose()
         if (value === "__new__") void store.createSession()
         else void store.openSession(value)
       }}
       onClose={props.onClose}
     />
+  )
+}
+
+function BranchSummaryDialog(props: { onClose: () => void }) {
+  const store = useStore()
+  const theme = useTheme()
+  const data = () => store.branchSummary()
+  return (
+    <>
+      <Modal title="branch summary" width={90} height={26} onDismiss={props.onClose}>
+        <box flexDirection="column">
+          <Show
+            when={!store.branchSummaryLoading()}
+            fallback={<text fg={theme.dim}>Summarizing branch…</text>}
+          >
+            <Show
+              when={data()}
+              fallback={
+                <text fg={theme.error}>
+                  {store.branchSummaryError() ?? "Open a session to summarize its branch."}
+                </text>
+              }
+            >
+              {(current) => (
+                <box flexDirection="column">
+                  <text fg={theme.muted}>
+                    {`${current().messages ?? 0} messages · ${formatTokens(current().tokens ?? 0)} tok` +
+                      (current().forked_from ? ` · forked from ${current().forked_from}` : "")}
+                  </text>
+                  <text fg={theme.text} wrapMode="word">
+                    {current().summary ?? ""}
+                  </text>
+                </box>
+              )}
+            </Show>
+          </Show>
+        </box>
+      </Modal>
+      <EscapeHint onClose={props.onClose} />
+    </>
   )
 }
 

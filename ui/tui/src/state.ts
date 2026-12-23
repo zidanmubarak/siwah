@@ -9,6 +9,7 @@ import { actorText, boundedActorText, childTrace } from "./actorActivity"
 import {
   ApiError,
   type AuthStatus,
+  type BranchSummary,
   type ChatMessage,
   type Checkpoint,
   type ContextBreakdown,
@@ -158,6 +159,7 @@ export type DialogState =
   | { type: "mcp" }
   | { type: "agents" }
   | { type: "context" }
+  | { type: "summary" }
 
 export type ToastTone = "info" | "success" | "warning" | "error"
 
@@ -347,6 +349,9 @@ export class TuiStore {
   readonly contextBreakdown = callableSignal<ContextBreakdown | null>(null)
   readonly contextLoading = callableSignal(false)
   readonly contextError = callableSignal<string | null>(null)
+  readonly branchSummary = callableSignal<BranchSummary | null>(null)
+  readonly branchSummaryLoading = callableSignal(false)
+  readonly branchSummaryError = callableSignal<string | null>(null)
   private modelLoad: Promise<void> | null = null
   private modelReady: Promise<void> | null = null
   private startupAuth: Promise<void> | null = null
@@ -1024,6 +1029,24 @@ export class TuiStore {
       }
     } catch (error) {
       this.mcpError(errorSuggestion(error))
+    }
+  }
+
+  async reloadBranchSummary(): Promise<void> {
+    const api = this.api
+    const session = this.session()
+    if (!api || !session) {
+      this.branchSummary(null)
+      return
+    }
+    this.branchSummaryLoading(true)
+    this.branchSummaryError(null)
+    try {
+      this.branchSummary(await api.branchSummary(session.id))
+    } catch (error) {
+      this.branchSummaryError(errorSuggestion(error))
+    } finally {
+      this.branchSummaryLoading(false)
     }
   }
 

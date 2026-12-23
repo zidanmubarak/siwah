@@ -53,6 +53,7 @@ from .schema import (
     AuthLoginRequest,
     AuthProviderStatus,
     AuthStatusResponse,
+    BranchSummaryResponse,
     Capabilities,
     ChangesResponse,
     ChatGPTAccount,
@@ -409,6 +410,19 @@ def create_app(
         return MessageListResponse(
             messages=[MessageView.model_validate(item) for item in daemon.messages(session_id)]
         )
+
+    @app.get(
+        "/v1/sessions/{session_id}/summary",
+        response_model=BranchSummaryResponse,
+        dependencies=[dependency],
+        tags=["siwah"],
+    )
+    async def branch_summary(session_id: str) -> BranchSummaryResponse:
+        daemon = require_runtime()
+        session = daemon.get_session(session_id)
+        if session is None:
+            raise HTTPException(404, detail={"code": "session_not_found", "message": session_id})
+        return BranchSummaryResponse.model_validate(daemon.branch_summary(session))
 
     @app.get(
         "/v1/sessions/{session_id}/context",

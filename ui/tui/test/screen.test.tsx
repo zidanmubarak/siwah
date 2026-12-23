@@ -982,6 +982,76 @@ test("context dialog shows a section breakdown", async () => {
   }
 })
 
+test("conversation tree dialog shows fork lineage", async () => {
+  const store = readyStore()
+  const base = store.session()
+  if (!base) throw new Error("missing session fixture")
+  store.sessions([
+    base,
+    {
+      ...base,
+      id: "ses_branch",
+      title: "explore fix",
+      created_at: "2026-01-01T01:00:00Z",
+      updated_at: "2026-01-01T01:00:00Z",
+      metadata: { forked_from: "ses_demo", fork_point_seq: 4 },
+    },
+    {
+      ...base,
+      id: "ses_grand",
+      title: "grandchild",
+      created_at: "2026-01-01T02:00:00Z",
+      updated_at: "2026-01-01T02:00:00Z",
+      metadata: { forked_from: "ses_branch", fork_point_seq: 2 },
+    },
+  ])
+  store.openDialog({ type: "tree" })
+  const setup = await testRender(() => <App store={store} initialize={false} />, {
+    width: 110,
+    height: 30,
+  })
+  try {
+    await setup.renderOnce()
+    const frame = setup.captureCharFrame()
+    expect(frame).toContain("conversation tree")
+    expect(frame).toContain("fix parser")
+    expect(frame).toContain("explore fix")
+    expect(frame).toContain("fork@4")
+    expect(frame).toContain("grandchild")
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
+test("branch summary dialog shows the deterministic summary", async () => {
+  const store = readyStore()
+  store.branchSummary({
+    session_id: "ses_demo",
+    title: "fix parser",
+    forked_from: null,
+    branch_root: null,
+    fork_point_seq: null,
+    messages: 3,
+    summary: "# Branch summary: fix parser\n\n## Goal\nFix the parser.",
+    tokens: 42,
+  })
+  store.openDialog({ type: "summary" })
+  const setup = await testRender(() => <App store={store} initialize={false} />, {
+    width: 100,
+    height: 30,
+  })
+  try {
+    await setup.renderOnce()
+    const frame = setup.captureCharFrame()
+    expect(frame).toContain("branch summary")
+    expect(frame).toContain("fix parser")
+    expect(frame).toContain("3 messages")
+    expect(frame).toContain("Fix the parser")
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
 test("agents dialog shows team tasks, members, and messages", async () => {
   const store = readyStore()
   store.messages([])

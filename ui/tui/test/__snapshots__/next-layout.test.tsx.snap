@@ -170,8 +170,8 @@ exports[`next layout places permission in the transcript and styles the help mod
               /permissions   cycle ask -> auto-edit -> yolo (AUTO badge in yolo)                    
               /reasoning     show or hide model reasoning                                           
               /context       break down the current context window                                  
+              /summary       summarize the current conversation branch                              
               /update        check GitHub and install a newer version                               
-              /quit          exit siwah                                                             
                                                                                                     
                                                                                                     
                                                                                                     

@@ -287,6 +287,14 @@ function Shell(props: { layout: TuiLayout }) {
         await store.reloadSessions()
         store.openDialog({ type: "tree" })
         return
+      case "/summary":
+        if (!store.session()) {
+          store.notify("Open a session before summarizing", "warning")
+          return false
+        }
+        store.openDialog({ type: "summary" })
+        void store.reloadBranchSummary()
+        return
       case "/new":
         await store.createSession()
         store.notify("New session", "success")

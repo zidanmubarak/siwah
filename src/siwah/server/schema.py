@@ -121,6 +121,17 @@ class ContextSection(BaseModel):
     detail: str = ""
 
 
+class BranchSummaryResponse(BaseModel):
+    session_id: str
+    title: str | None = None
+    forked_from: str | None = None
+    branch_root: str | None = None
+    fork_point_seq: int | None = None
+    messages: int = 0
+    summary: str = ""
+    tokens: int = 0
+
+
 class ContextBreakdownResponse(BaseModel):
     sections: list[ContextSection] = Field(default_factory=list)
     total: int = 0

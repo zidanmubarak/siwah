@@ -122,6 +122,16 @@ siwah export SESSION_ID --format handoff
 Use the handoff as context in a new session. A continuation note contains
 conversation and progress data for review.
 
+### Conversation tree and branch summary
+
+`/tree` shows the current project's sessions as a fork lineage: forks record
+`forked_from`, `branch_root`, and `fork_point_seq` in session metadata and are
+indented under their parent with `fork@N`. Tab switches between the current
+project and all sessions; selecting a branch opens it. `/summary` shows a
+deterministic `# Branch summary` for the active branch (goal, decisions, files
+touched, todos, open errors) with fork lineage and message count, backed by
+`GET /v1/sessions/{session_id}/summary`.
+
 ### Edit a Jupyter or Colab notebook
 
 Ask Siwah to inspect a local `.ipynb` file. Its `read_notebook` and

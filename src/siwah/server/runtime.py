@@ -997,6 +997,48 @@ class DaemonRuntime:
             "context_percent": context_percent,
         }
 
+    def branch_summary(self, session: Session) -> dict[str, Any]:
+        from ..core.context import estimate_tokens, fallback_summary
+
+        metadata = session.metadata or {}
+        messages = self.store.get_messages(session.id)
+        content_messages = messages[1:] if messages and messages[0].role == "system" else messages
+        todos = metadata.get("todos")
+        todo_text = ""
+        if isinstance(todos, list):
+            lines = []
+            for item in todos:
+                if isinstance(item, dict):
+                    status = str(item.get("status") or "pending")
+                    text = str(item.get("content") or "").strip()
+                    if text:
+                        lines.append(f"- [{status}] {text}")
+            todo_text = "\n".join(lines)
+        body = fallback_summary(content_messages, todo_text)
+        forked_from = metadata.get("forked_from")
+        branch_root = metadata.get("branch_root")
+        fork_point = metadata.get("fork_point_seq")
+        header = [f"# Branch summary: {session.title or session.id}", ""]
+        header.append(f"- session: `{session.id}`")
+        if isinstance(forked_from, str) and forked_from:
+            header.append(f"- forked from: `{forked_from}`")
+        if isinstance(branch_root, str) and branch_root:
+            header.append(f"- branch root: `{branch_root}`")
+        if isinstance(fork_point, int):
+            header.append(f"- fork point seq: {fork_point}")
+        header.append(f"- messages: {len(content_messages)}")
+        summary = "\n".join(header) + "\n\n" + body
+        return {
+            "session_id": session.id,
+            "title": session.title,
+            "forked_from": forked_from if isinstance(forked_from, str) else None,
+            "branch_root": branch_root if isinstance(branch_root, str) else None,
+            "fork_point_seq": fork_point if isinstance(fork_point, int) else None,
+            "messages": len(content_messages),
+            "summary": summary,
+            "tokens": estimate_tokens(summary),
+        }
+
     def context_breakdown(self, session: Session) -> dict[str, Any]:
         from ..core.context import context_tokens, estimate_tokens
         from ..harness.lessons import lessons_context

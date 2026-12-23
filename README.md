@@ -52,8 +52,8 @@ telemetry, and no hardcoded model IDs, prices, or limits.
 - **Review and isolation:** `siwah review` with Markdown/JSON/SARIF output,
   read-only review tools, GitHub PR workflow, persistent session worktrees
   (`siwah run --worktree`, `siwah worktree`), declarative parallel multi-agent
-  workflows (`siwah workflow`), and a local `siwah benchmark` harness for
-  verified coding tasks with JSON/Markdown reports.
+  workflows (`siwah workflow`), a local `siwah benchmark` harness for verified
+  coding tasks, and conversation branches with `/tree` lineage and `/summary`.
 - **Terminal:** OpenTUI + Solid document layout, flowing Markdown transcript,
   compact tool cards, semantic diffs, inline permission, adaptive composer,
   two-line status footer, Mermaid art, session tree, image paste, custom themes,
@@ -96,7 +96,8 @@ left rule and expandable output, and permission requests appear inline.
   scrollable for long prompts.
 - Usage, context, model, mode, permission, repository, and shortcuts live in a
   separate two-line footer.
-- `Ctrl+P` opens the command palette; `/tree` groups sessions by project.
+- `Ctrl+P` opens the command palette; `/tree` shows conversation branches
+  and fork lineage, and `/summary` summarizes the active branch.
 - `/theme` switches between Obsidian Dark (default), Ivory Light, Classic Navy,
   Terminal Native, and custom JSON themes.
 - `SIWAH_TUI_LAYOUT=classic` or `"layout": "classic"` in

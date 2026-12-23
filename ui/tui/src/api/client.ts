@@ -45,6 +45,7 @@ export type McpServerStatus = Schemas["McpServerStatus"]
 export type McpStatus = Schemas["McpStatusResponse"]
 export type TeamBoard = Schemas["TeamBoardResponse"]
 export type ContextBreakdown = Schemas["ContextBreakdownResponse"]
+export type BranchSummary = Schemas["BranchSummaryResponse"]
 export type MessageAttachment = Schemas["MessageAttachment"]
 type SessionExport = Schemas["SessionExportResponse"]
 export type ExportFormat = "markdown" | "json" | "jsonl" | "html" | "patch" | "handoff"
@@ -273,6 +274,10 @@ export class SiwahApi {
 
   contextBreakdown(sessionId: string) {
     return this.request<ContextBreakdown>(`/v1/sessions/${encodeURIComponent(sessionId)}/context`)
+  }
+
+  branchSummary(sessionId: string) {
+    return this.request<BranchSummary>(`/v1/sessions/${encodeURIComponent(sessionId)}/summary`)
   }
 
   updateSession(sessionId: string, body: UpdateSession) {

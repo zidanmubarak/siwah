@@ -735,12 +735,20 @@ class Store:
             mode=source.mode,
             title=title or (f"{source.title} (fork)" if source.title else "Fork"),
         )
-        with self._lock:
-            source_metadata = dict(source.metadata)
-            if source_metadata:
-                self.update_session(forked.id, metadata=source_metadata)
+        source_metadata = dict(source.metadata)
+        forked_metadata = {
+            key: value
+            for key, value in source_metadata.items()
+            if key not in {"forked_from", "branch_root", "fork_point_seq"}
+        }
+        forked_metadata["forked_from"] = source.id
+        forked_metadata["branch_root"] = str(source_metadata.get("branch_root") or source.id)
+        forked_metadata["fork_point_seq"] = self.max_message_seq(session_id)
         for message in self.get_messages(session_id):
             self.append_message(forked.id, message)
+        with self._lock:
+            if forked_metadata:
+                self.update_session(forked.id, metadata=forked_metadata)
         return self.get_session(forked.id) or forked
 
     def delete_session(self, session_id: str) -> bool:
