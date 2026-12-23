@@ -75,7 +75,8 @@ downloaded over HTTP(S); GitHub shorthand and `https://github.com/owner/repo`
 URLs download the repository archive. `remove` asks for confirmation unless you
 pass `--yes`. `disable` leaves the files in place and makes the loaders ignore
 them. `install` prints a capability summary and warns when a plugin defines
-hooks or MCP servers.
+hooks, MCP servers, or executable extensions. A plugin may also contain an
+`extension.json` subprocess extension; see [Extensions](EXTENSIONS.md).
 
 ## Plugin catalogs
 

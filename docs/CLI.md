@@ -187,6 +187,7 @@ and can overwrite later edits or untracked files that are in the way.
 | [`policy`](#policy) | Evaluate permission profiles, rules, and domains |
 | [`benchmark`](#benchmark) | Run local coding benchmark tasks |
 | [`sandbox`](#sandbox) | Inspect the command sandbox backend |
+| [`extension`](#extension) | Inspect and call safe subprocess extensions |
 | [`cron`](#cron) | Schedule local agent jobs |
 | [`serve`](#serve) | Start the daemon and local HTTP + SSE API |
 | [`acp`](#acp) | Serve the Agent Client Protocol over stdio |
@@ -370,6 +371,20 @@ Prints the selected sandbox backend and whether it is available. Explicit
 `seatbelt` requires macOS `sandbox-exec`, `bwrap` requires bubblewrap, `wsl`
 requires Windows with `wsl.exe`, and `windows-job` requires Windows. Exit 1 when
 the selected backend is unavailable. See [Configuration](CONFIGURATION.md).
+
+## `extension`
+
+```text
+siwah extension list [--json]
+siwah extension tools NAME [--json]
+siwah extension call NAME TOOL [--args JSON] [--timeout SECONDS]
+```
+
+Inspects and calls a subprocess extension declared by `extension.json` inside
+an installed plugin. `list` validates manifests and capabilities; `tools` runs
+the JSON-RPC handshake and lists tool schemas; `call` invokes one tool and
+prints its JSON result. Calls are refused unless the manifest declares the
+required capability. See [Extensions](EXTENSIONS.md).
 
 ## `cron`
 

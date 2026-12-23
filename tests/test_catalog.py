@@ -83,6 +83,7 @@ def test_plugin_capabilities_counts_surfaces(tmp_path, monkeypatch):
         "subagents": 1,
         "hooks": 1,
         "mcp_servers": 1,
+        "extensions": 0,
         "executable_surfaces": 2,
     }
 

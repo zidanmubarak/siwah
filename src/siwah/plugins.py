@@ -465,8 +465,9 @@ def plugin_capabilities(path: Path) -> dict[str, Any]:
         "subagents": len(list((path / "subagents").glob("*.md"))),
         "hooks": len(list((path / "hooks").glob("*.json"))),
         "mcp_servers": mcp_servers,
+        "extensions": 1 if (path / "extension.json").is_file() else 0,
     }
-    counts["executable_surfaces"] = counts["hooks"] + counts["mcp_servers"]
+    counts["executable_surfaces"] = counts["hooks"] + counts["mcp_servers"] + counts["extensions"]
     return counts
 
 
