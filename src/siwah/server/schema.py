@@ -140,6 +140,8 @@ class ContextBreakdownResponse(BaseModel):
     provider_input_tokens: int | None = None
     cache_read_tokens: int = 0
     cache_write_tokens: int = 0
+    cache_hit_percent: float | None = None
+    uncached_input_tokens: int | None = None
     cost: float = 0.0
     allowance: float = 0.0
 
@@ -150,6 +152,9 @@ class UsageResponse(BaseModel):
     reasoning_tokens: int = 0
     cache_read_tokens: int = 0
     cache_write_tokens: int = 0
+    cache_hit_percent: float | None = None
+    uncached_input_tokens: int | None = None
+    avg_input_tokens: float | None = None
     allowance: float = 0.0
     cost: float = 0.0
     allowance_steps: int | None = None

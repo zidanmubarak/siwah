@@ -1008,6 +1008,11 @@ class DaemonRuntime:
     def usage(self, session: Session) -> dict[str, Any]:
         totals = self.store.usage_totals(session.id)
         context_window = self._context_window(session.model)
+        configured = self.config.context.max_context_tokens
+        if context_window and configured and configured > 0:
+            context_window = min(context_window, configured)
+        elif not context_window:
+            context_window = configured
         # OpenAI-style prompt/input tokens already include the cache-read subset.
         provider, _, model = (session.model or "").partition("/")
         context_tokens = (
@@ -1018,8 +1023,18 @@ class DaemonRuntime:
         context_percent = None
         if context_window and context_tokens is not None:
             context_percent = round(min(100.0, (context_tokens / context_window) * 100.0), 2)
+        cache_hit_percent = (
+            round(totals.cache_read_tokens / totals.input_tokens * 100.0, 1)
+            if totals.input_tokens > 0
+            else None
+        )
         return {
             **totals.model_dump(mode="json"),
+            "cache_hit_percent": cache_hit_percent,
+            "uncached_input_tokens": max(0, totals.input_tokens - totals.cache_read_tokens),
+            "avg_input_tokens": (
+                round(totals.input_tokens / totals.steps, 1) if totals.steps > 0 else None
+            ),
             "context_window": context_window,
             "context_tokens": context_tokens,
             "context_percent": context_percent,
@@ -1068,7 +1083,12 @@ class DaemonRuntime:
         }
 
     def context_breakdown(self, session: Session) -> dict[str, Any]:
-        from ..core.context import context_tokens, estimate_tokens
+        from ..core.context import (
+            ContextManager,
+            estimate_image_tokens,
+            estimate_tokens,
+            is_stub,
+        )
         from ..harness.lessons import lessons_context
         from ..harness.memory import agents_context, memory_context
         from ..harness.prompt import (
@@ -1122,11 +1142,46 @@ class DaemonRuntime:
             )
             for spec in specs
         )
-        messages = self.store.get_messages(session.id)
-        messages_tokens = context_tokens(messages, system_prompt="", tools=[])
-        summary = session.metadata.get("context_summary")
-        if isinstance(summary, str) and summary.strip():
-            messages_tokens += estimate_tokens(summary)
+        messages = self.store.get_context_messages(session.id)
+        ContextManager(self.config.context).prune(messages)
+        counts = {"user": 0, "assistant": 0, "system": 0}
+        messages_tokens = 0
+        tool_call_tokens = 0
+        tool_call_count = 0
+        tool_result_tokens = 0
+        inline_tools = 0
+        stubbed_tools = 0
+        image_tokens = 0
+        image_count = 0
+        summary_tokens = 0
+        for message in messages:
+            content = message.content or ""
+            if message.role == "system" and content.startswith("[compacted context]"):
+                summary_tokens += estimate_tokens(content)
+                continue
+            for attachment in message.attachments:
+                if attachment.mime.startswith("image/"):
+                    image_count += 1
+                    image_tokens += estimate_image_tokens(attachment)
+            if message.role == "tool":
+                tool_result_tokens += estimate_tokens(content)
+                if is_stub(content):
+                    stubbed_tools += 1
+                else:
+                    inline_tools += 1
+                continue
+            if message.role == "assistant":
+                counts["assistant"] += 1
+                messages_tokens += estimate_tokens(content)
+                for call in message.tool_calls:
+                    tool_call_count += 1
+                    tool_call_tokens += estimate_tokens(
+                        json.dumps(call.arguments, ensure_ascii=False, separators=(",", ":"))
+                    )
+                continue
+            counts[message.role] = counts.get(message.role, 0) + 1
+            messages_tokens += estimate_tokens(content)
+        chat_count = counts["user"] + counts["assistant"]
         sections = [
             {
                 "name": "system",
@@ -1156,10 +1211,41 @@ class DaemonRuntime:
             {
                 "name": "messages",
                 "tokens": messages_tokens,
-                "detail": f"{len(messages)} messages"
-                + (" plus context summary" if isinstance(summary, str) and summary.strip() else ""),
+                "detail": f"{chat_count} messages ({counts['user']} user, {counts['assistant']} assistant)",
             },
         ]
+        if tool_call_tokens:
+            sections.append(
+                {
+                    "name": "tool calls",
+                    "tokens": tool_call_tokens,
+                    "detail": f"{tool_call_count} historical tool call argument blocks",
+                }
+            )
+        if tool_result_tokens:
+            sections.append(
+                {
+                    "name": "tool results",
+                    "tokens": tool_result_tokens,
+                    "detail": f"{inline_tools} inline, {stubbed_tools} stubbed (reopen with tool_output)",
+                }
+            )
+        if image_tokens:
+            sections.append(
+                {
+                    "name": "images",
+                    "tokens": image_tokens,
+                    "detail": f"{image_count} recent image attachments",
+                }
+            )
+        if summary_tokens:
+            sections.append(
+                {
+                    "name": "summary",
+                    "tokens": summary_tokens,
+                    "detail": "compacted transcript summary",
+                }
+            )
         usage = self.usage(session)
         return {
             "sections": sections,
@@ -1169,6 +1255,8 @@ class DaemonRuntime:
             "provider_input_tokens": usage.get("context_tokens"),
             "cache_read_tokens": usage.get("cache_read_tokens", 0),
             "cache_write_tokens": usage.get("cache_write_tokens", 0),
+            "cache_hit_percent": usage.get("cache_hit_percent"),
+            "uncached_input_tokens": usage.get("uncached_input_tokens", 0),
             "cost": usage.get("cost", 0.0),
             "allowance": usage.get("allowance", 0.0),
         }

@@ -377,7 +377,11 @@ class AgentLoop:
         return profile.context_window if profile else None
 
     def _context_limit(self, model_ref: str | None, override: str | None) -> int | None:
-        return self._context_window(override or model_ref) or self.config.context.max_context_tokens
+        window = self._context_window(override or model_ref)
+        configured = self.config.context.max_context_tokens
+        if window and configured and configured > 0:
+            return min(window, configured)
+        return window or configured
 
     async def _warm_catalog(self, model_ref: str | None) -> None:
         """Best-effort catalog load so context limits work in non-interactive runs."""
@@ -736,7 +740,9 @@ class AgentLoop:
                     context_window=context_window,
                     pruned=pruned,
                 )
-                if compactions < 3 and context_manager.should_compact(state.tokens, context_window):
+                if compactions < 12 and context_manager.should_compact(
+                    state.tokens, context_window
+                ):
                     messages = await self._compact(
                         session,
                         messages,

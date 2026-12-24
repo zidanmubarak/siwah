@@ -11,6 +11,9 @@ Changelog, and the project uses semantic versioning.
 - Classify retryable in-band stream errors (rate limit, overloaded/unavailable, timeout) and allow the router to reset partial previews and retry them.
 - Reset the escalation failure counter after each successful provider response.
 - Align collapsed tool error diagnostics and display-limit notes with expanded output, show a disclosure marker on expandable tool rows, collapse repeated blank Markdown lines, and show line counts on collapsed reasoning rows.
+- Lower default context budgets (`keep_recent_tool_results=8`, `auto_compact_percent=65`, `max_context_tokens=150000`), prune tool results in cache-friendly batches, and count image attachment tokens in context estimates.
+- Expand context and usage meters: `/context` now reflects the pruned active request with separate tool-call, tool-result, image, and summary sections, and `/context` plus `/cost` expose cache-hit percentage, uncached input, and average input per step.
+- Shrink historical tool-call arguments once their results are stubbed, omit image payloads outside the latest three user messages from model context, honor `context.max_context_tokens` as a cap even when a model advertises a larger window, and allow more than three automatic compactions in long runs.
 - Render long transcripts in pages (latest 180 messages with an explicit earlier-messages control), tighten user-card spacing, add a scroll-position percentage and off-screen run-notice hint in the activity line, auto-hide completed task strips, add copy controls to expanded shell output, and stop background work before the TUI exits.
 
 ## [1.6.0] — 2026-12-23

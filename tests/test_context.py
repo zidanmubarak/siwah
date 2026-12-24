@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import json
+import struct
 from pathlib import Path
 
 import pytest
@@ -8,12 +11,15 @@ import pytest
 from siwah.config import AgentConfig, ContextConfig, PermissionsConfig
 from siwah.core.context import (
     STUB_PREFIX,
+    ContextManager,
     compaction_prompt,
+    context_tokens,
+    estimate_image_tokens,
     fallback_summary,
     prune_tool_messages,
 )
 from siwah.core.storage import Store
-from siwah.core.types import Message, StreamOutcome, Usage
+from siwah.core.types import Message, MessageAttachment, StreamOutcome, ToolCall, Usage
 from siwah.permissions.policy import Approval, PermissionRequest
 from siwah.tools.base import Tool, ToolContext, ToolRegistry, ToolResult
 from siwah.tools.output import ToolOutputTool
@@ -97,6 +103,127 @@ def test_prune_tool_messages_keeps_recent_results():
     assert messages[1].content is not None and messages[1].content.startswith(STUB_PREFIX)
     assert messages[2].content == "new-1"
     assert messages[3].content == "new-2"
+
+
+def test_prune_tool_messages_shrinks_old_args_and_images():
+    large = "x" * 500
+    messages = [
+        Message(
+            role="user",
+            content="old screenshot",
+            attachments=[MessageAttachment(mime="image/png", data="YWJj", name="old-shot.png")],
+        ),
+        Message(
+            role="assistant",
+            tool_calls=[
+                ToolCall(
+                    id="call_1",
+                    name="write_file",
+                    arguments={"path": "a.js", "content": large},
+                    raw_arguments=json.dumps({"path": "a.js", "content": large}),
+                )
+            ],
+        ),
+        Message(role="tool", content="old-" + large, tool_call_id="call_1"),
+        Message(role="user", content="second"),
+        Message(
+            role="assistant",
+            tool_calls=[
+                ToolCall(
+                    id="call_2",
+                    name="write_file",
+                    arguments={"path": "b.js", "content": large},
+                )
+            ],
+        ),
+        Message(role="tool", content="recent-result", tool_call_id="call_2"),
+        Message(role="user", content="third"),
+        Message(
+            role="user",
+            content="latest screenshot",
+            attachments=[MessageAttachment(mime="image/png", data="ZGVm", name="latest.png")],
+        ),
+    ]
+    pruned = prune_tool_messages(messages, keep_recent=1)
+    assert pruned == 1
+    assert messages[0].attachments == []
+    assert "old-shot.png" in (messages[0].content or "")
+    assert "earlier image omitted" in (messages[0].content or "")
+    old_args = messages[1].tool_calls[0].arguments
+    assert len(old_args["content"]) < len(large)
+    assert "pruned" in old_args["content"]
+    assert messages[1].tool_calls[0].raw_arguments is None
+    assert messages[4].tool_calls[0].arguments["content"] == large
+    assert messages[5].content == "recent-result"
+    assert messages[7].attachments and messages[7].attachments[0].name == "latest.png"
+
+
+def test_max_context_tokens_caps_advertised_model_window(config, store, sample_repo, monkeypatch):
+    cfg = config.model_copy(update={"context": ContextConfig(max_context_tokens=1000)})
+    loop = make_loop(cfg, store, ScriptedAdapter([], cfg.providers["mock"]))
+    monkeypatch.setattr(loop, "_context_window", lambda _model: 1_000_000)
+    assert loop._context_limit("mock/model-a", None) == 1000
+
+
+@pytest.mark.asyncio
+async def test_auto_compaction_continues_past_third_checkpoint(config, store, sample_repo):
+    cfg = config.model_copy(
+        update={
+            "context": ContextConfig(
+                keep_recent_tool_results=2,
+                auto_compact_percent=10,
+                max_context_tokens=10,
+            ),
+            "agent": config.agent.model_copy(update={"max_steps": 7}),
+        }
+    )
+    adapter = ScriptedAdapter(
+        [
+            *[
+                outcome(tool_calls=[tool_call("read_file", {"path": "README.md"}, f"read_{i}")])
+                for i in range(6)
+            ],
+            outcome(text="Done."),
+        ],
+        cfg.providers["mock"],
+    )
+    loop = make_loop(cfg, store, adapter)
+    session = store.create_session(cwd=str(sample_repo), model="mock/model-a")
+    events: list[str] = []
+
+    async def emit(event_type: str, _data: dict) -> None:
+        events.append(event_type)
+
+    result = await loop.run(session, "Keep compacting", emit=emit)
+    assert result.error is None
+    assert events.count("context.compact") >= 4
+
+
+def test_context_manager_prunes_in_cache_friendly_batches():
+    manager = ContextManager(ContextConfig(keep_recent_tool_results=2))
+    messages = [
+        Message(role="tool", content=f"result {index}", tool_call_id=f"call_{index}")
+        for index in range(4)
+    ]
+    assert manager.prune(messages) == 0
+    messages.append(Message(role="tool", content="result 4", tool_call_id="call_4"))
+    assert manager.prune(messages) == 3
+    assert all((message.content or "").startswith(STUB_PREFIX) for message in messages[:3])
+    assert [message.content for message in messages[3:]] == ["result 3", "result 4"]
+
+
+def test_context_tokens_include_recent_image_estimates():
+    header = (
+        b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\rIHDR" + struct.pack(">II", 1264, 805) + b"\x00" * 4
+    )
+    attachment = MessageAttachment(
+        mime="image/png",
+        data=base64.b64encode(header).decode(),
+        name="screen.png",
+    )
+    assert estimate_image_tokens(attachment) == 1105
+    message = Message(role="user", content="inspect this", attachments=[attachment])
+    assert context_tokens([message], system_prompt="", tools=[]) >= 1105
 
 
 def test_fallback_summary_is_structured():

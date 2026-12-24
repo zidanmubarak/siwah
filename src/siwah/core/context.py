@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import math
 import re
+import struct
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -13,27 +16,175 @@ from ..harness.memory import redact_secrets
 from .types import Message, ToolSpec
 
 STUB_PREFIX = "[tool output omitted from context; handle="
+IMAGE_HISTORY_USER_MESSAGES = 3
+MAX_TOOL_ARGUMENT_CHARS = 160
+MAX_TOOL_ARGUMENTS_CHARS = 800
+OMITTED_IMAGE_PREFIX = "[earlier image omitted from context; re-paste if needed:"
 
 
 def estimate_tokens(value: str) -> int:
     return max(1, math.ceil(len(value) / 4))
 
 
+def _image_dimensions(data: str, mime: str) -> tuple[int, int] | None:
+    try:
+        raw = base64.b64decode(data[:4096], validate=False)
+    except (ValueError, binascii.Error):
+        return None
+    if mime == "image/png" and raw[:8] == b"\x89PNG\r\n\x1a\n" and len(raw) >= 24:
+        width, height = struct.unpack(">II", raw[16:24])
+        return (width, height) if width > 0 and height > 0 else None
+    if mime == "image/jpeg" and raw[:2] == b"\xff\xd8":
+        index = 2
+        while index + 9 < len(raw):
+            if raw[index] != 0xFF:
+                index += 1
+                continue
+            marker = raw[index + 1]
+            index += 2
+            if marker in (0xD8, 0xD9) or 0xD0 <= marker <= 0xD7:
+                continue
+            if index + 2 > len(raw):
+                break
+            length = struct.unpack(">H", raw[index : index + 2])[0]
+            if marker in (
+                0xC0,
+                0xC1,
+                0xC2,
+                0xC3,
+                0xC5,
+                0xC6,
+                0xC7,
+                0xC9,
+                0xCA,
+                0xCB,
+                0xCD,
+                0xCE,
+                0xCF,
+            ):
+                if index + 7 <= len(raw):
+                    height, width = struct.unpack(">HH", raw[index + 3 : index + 7])
+                    return (width, height) if width > 0 and height > 0 else None
+                break
+            index += length
+    return None
+
+
+def estimate_image_tokens(attachment: object) -> int:
+    """Estimate vision tokens for an image attachment without a model call."""
+
+    mime = str(getattr(attachment, "mime", "") or "")
+    data = str(getattr(attachment, "data", "") or "")
+    dimensions = _image_dimensions(data, mime)
+    if dimensions is not None:
+        width, height = dimensions
+        tiles = math.ceil(width / 512) * math.ceil(height / 512)
+        return 85 + 170 * tiles
+    if not data:
+        return 0
+    return max(64, min(1105, len(data) // 256))
+
+
 def tool_stub(tool_call_id: str) -> str:
-    return (
-        f"{STUB_PREFIX}{tool_call_id}] Call tool_output with this handle to reopen the full result."
-    )
+    return f"{STUB_PREFIX}{tool_call_id}] Use tool_output to reopen it."
 
 
 def is_stub(content: str | None) -> bool:
     return bool(content and content.startswith(STUB_PREFIX))
 
 
-def prune_tool_messages(messages: list[Message], keep_recent: int) -> int:
-    """Replace all but the newest tool results with reopenable stubs.
+def _clip_argument(value: object) -> tuple[object, bool]:
+    if isinstance(value, str):
+        if len(value) <= MAX_TOOL_ARGUMENT_CHARS:
+            return value, False
+        kept = len(value) - MAX_TOOL_ARGUMENT_CHARS
+        return value[:MAX_TOOL_ARGUMENT_CHARS] + f"… [pruned {kept} chars]", True
+    if isinstance(value, list):
+        changed = False
+        items = []
+        for item in value:
+            clipped, item_changed = _clip_argument(item)
+            items.append(clipped)
+            changed = changed or item_changed
+        return items, changed
+    if isinstance(value, dict):
+        changed = False
+        mapping = {}
+        for key, item in value.items():
+            clipped, item_changed = _clip_argument(item)
+            mapping[key] = clipped
+            changed = changed or item_changed
+        return mapping, changed
+    return value, False
 
-    Mutates the supplied in-memory messages; the database keeps the full result.
-    Returns the number of messages pruned.
+
+def _prune_tool_call_arguments(messages: list[Message], pruned_ids: set[str]) -> None:
+    """Shrink arguments of tool calls whose results are already stubs.
+
+    Tool-call arguments are resent on every request. Large historical writes
+    and edits otherwise become a silent, growing prompt cost even after their
+    results are pruned.
+    """
+
+    if not pruned_ids:
+        return
+    for message in messages:
+        if message.role != "assistant" or not message.tool_calls:
+            continue
+        for call in message.tool_calls:
+            if call.id not in pruned_ids:
+                continue
+            clipped, changed = _clip_argument(call.arguments)
+            if not isinstance(clipped, dict):
+                clipped = {"value": clipped}
+            rendered = json.dumps(clipped, ensure_ascii=False, separators=(",", ":"))
+            if len(rendered) > MAX_TOOL_ARGUMENTS_CHARS:
+                clipped = {"_pruned": rendered[: MAX_TOOL_ARGUMENTS_CHARS - 20] + "…"}
+                changed = True
+            if changed or call.raw_arguments is not None:
+                call.arguments = clipped
+                call.raw_arguments = None
+
+
+def _prune_old_images(messages: list[Message]) -> None:
+    """Drop image payloads outside the most recent user turns.
+
+    Images are stored as base64 data URLs and are resent with every request.
+    Earlier screenshots stay visible in session history, but are replaced in
+    model context by a short text note so long sessions do not keep paying for
+    stale pixels.
+    """
+
+    user_messages = [message for message in messages if message.role == "user"]
+    for message in user_messages[: max(0, len(user_messages) - IMAGE_HISTORY_USER_MESSAGES)]:
+        images = [item for item in message.attachments if item.mime.startswith("image/")]
+        if not images:
+            continue
+        names = ", ".join(item.name or item.mime for item in images)
+        note = f"{OMITTED_IMAGE_PREFIX} {names}]"
+        content = (message.content or "").strip()
+        if note not in content:
+            message.content = f"{content}\n{note}".strip()
+        message.attachments = [
+            item for item in message.attachments if not item.mime.startswith("image/")
+        ]
+
+
+def prune_tool_messages(
+    messages: list[Message], keep_recent: int, *, high_water: int | None = None
+) -> int:
+    """Replace old tool results with reopenable stubs.
+
+    Also prunes image payloads from older user turns and shrinks historical
+    tool-call arguments whose results are stubbed. Mutates the supplied
+    in-memory messages; the database keeps the full result and attachments.
+
+    `high_water` enables cache-friendly batched pruning: no tool result is
+    touched until the inline count exceeds it, then the window drops back to
+    `keep_recent`. Between batches the prompt stays append-only, so provider
+    prefix caching can reuse the whole previous request. A `high_water` equal
+    to `keep_recent` (or `None`) prunes immediately on the next result.
+    Returns the number of tool messages pruned.
     """
 
     indexes = [
@@ -41,11 +192,29 @@ def prune_tool_messages(messages: list[Message], keep_recent: int) -> int:
         for index, message in enumerate(messages)
         if message.role == "tool" and not is_stub(message.content)
     ]
-    prune = indexes[:-keep_recent] if keep_recent > 0 else indexes
+    threshold = keep_recent if high_water is None else high_water
+    prune = (
+        indexes[:-keep_recent]
+        if keep_recent > 0 and (threshold <= 0 or len(indexes) > threshold)
+        else (indexes if keep_recent <= 0 else [])
+    )
+    pruned_ids: set[str] = set()
     for index in prune:
         message = messages[index]
-        message.content = tool_stub(message.tool_call_id or f"tool_{index}")
+        call_id = message.tool_call_id or f"tool_{index}"
+        pruned_ids.add(call_id)
+        message.content = tool_stub(call_id)
+    _prune_tool_call_arguments(messages, pruned_ids)
+    _prune_old_images(messages)
     return len(prune)
+
+
+def cache_friendly_high_water(keep_recent: int) -> int:
+    """Keep a small extra batch of inline results before pruning triggers."""
+
+    if keep_recent <= 0:
+        return 0
+    return keep_recent + max(2, keep_recent // 2)
 
 
 def context_tokens(
@@ -63,6 +232,11 @@ def context_tokens(
     )
     for message in messages:
         total += estimate_tokens(message.content or "")
+        total += sum(
+            estimate_image_tokens(item)
+            for item in message.attachments
+            if item.mime.startswith("image/")
+        )
         for call in message.tool_calls:
             total += estimate_tokens(json.dumps(call.arguments, ensure_ascii=False))
     return total
@@ -288,7 +462,8 @@ class ContextManager:
         self.config = config
 
     def prune(self, messages: list[Message]) -> int:
-        return prune_tool_messages(messages, self.config.keep_recent_tool_results)
+        keep = self.config.keep_recent_tool_results
+        return prune_tool_messages(messages, keep, high_water=cache_friendly_high_water(keep))
 
     def state(
         self,

@@ -977,6 +977,37 @@ test("context dialog shows a section breakdown", async () => {
     expect(frame).toContain("system")
     expect(frame).toContain("20 built-in tool schemas")
     expect(frame).toContain("Provider input")
+    expect(frame).toContain("50%")
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
+test("cost dialog reports cache hit and average input per step", async () => {
+  const store = readyStore()
+  store.messages([])
+  store.usage((current) =>
+    current
+      ? {
+          ...current,
+          cache_hit_percent: 66.7,
+          uncached_input_tokens: 400,
+          avg_input_tokens: 400,
+        }
+      : current,
+  )
+  store.openDialog({ type: "cost" })
+  const setup = await testRender(() => <App store={store} initialize={false} />, {
+    width: 100,
+    height: 34,
+  })
+  try {
+    await setup.renderOnce()
+    const frame = setup.captureCharFrame()
+    expect(frame).toContain("cache hit")
+    expect(frame).toContain("66.7%")
+    expect(frame).toContain("uncached input")
+    expect(frame).toContain("avg input/step")
   } finally {
     setup.renderer.destroy()
   }

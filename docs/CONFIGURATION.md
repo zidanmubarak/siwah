@@ -577,9 +577,9 @@ commands require their own shell approval, even in `auto-edit` mode.
 
 ```toml
 [context]
-keep_recent_tool_results = 50
-auto_compact_percent = 95
-# max_context_tokens = 200000
+keep_recent_tool_results = 8
+auto_compact_percent = 65
+max_context_tokens = 150000
 summary_max_chars = 32000
 
 [checkpoints]
@@ -587,15 +587,25 @@ enabled = true
 ```
 
 - `keep_recent_tool_results` controls how many recent tool results stay inline
-  before older ones are pruned to stubs.
-- `auto_compact_percent` is the context threshold at which siwah compacts
-  automatically. The TUI shows `compact` and a warning color at that point.
+  before older ones are pruned to stubs. Pruning happens in cache-friendly
+  batches: inline results can grow by half the window (plus two) before the
+  window drops back, so most turns keep an append-only prompt prefix. Old
+  tool-call arguments are shortened and image payloads outside the last three
+  user messages are replaced in model context by a short note.
+- `auto_compact_percent` defaults to `65` of the effective context window and
+  is the threshold at which siwah compacts automatically. The TUI shows
+  `compact` and a warning color at that point.
   Fast-model summaries missing any of the five canonical sections are completed
   from the deterministic fallback, and the previous checkpoint is preserved
   under `## Previous context`. Manual `siwah compact`/`/compact` uses the same
   validation.
-- `max_context_tokens` overrides the model's advertised window. Leave it unset
-  unless you need a lower limit.
+- `max_context_tokens` defaults to `150000` and caps the effective context
+  window, even when the model advertises a larger one. Raise it explicitly for
+  tasks that need a larger window.
+- `/context` reports the active request estimate with separate sections for
+  tool-call arguments, inline or stubbed tool results, recent images, and the
+  compacted summary. `/cost` reports cache-hit percentage, uncached input, and
+  average input per step alongside provider cost and allowance.
 - See [Evolution](EVOLUTION.md) for `[gate].statistical_confidence`; `0`
   disables the optional pass-rate significance check.
 - Checkpoints use a shadow git repository under

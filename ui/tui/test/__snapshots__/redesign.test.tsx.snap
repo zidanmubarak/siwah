@@ -3,7 +3,6 @@
 exports[`cost redesigned surface snapshot: cost-workbench 1`] = `
 "                                                                                
                                                                                 
-                                                                                
           cost                                                   esc ×          
                                                                                 
            Provider-reported cost                                   —           
@@ -15,13 +14,14 @@ exports[`cost redesigned surface snapshot: cost-workbench 1`] = `
                                                                                 
           Token usage                                                           
           input                                                      —          
+          cache hit                                                  —          
+          uncached input                                             —          
           output                                                     —          
           reasoning                                                  —          
-          cache read                                                 —          
+          write                                                      —          
           steps                                                      —          
+          avg input/step                                             —          
           Esc closes                                                            
-                                                                                
-                                                                                
                                                                                 
                                                                                 
                                                                                 

@@ -564,6 +564,17 @@
             "title": "Allowance",
             "type": "number"
           },
+          "cache_hit_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache Hit Percent"
+          },
           "cache_read_tokens": {
             "default": 0,
             "title": "Cache Read Tokens",
@@ -623,6 +634,17 @@
             "default": 0,
             "title": "Total",
             "type": "integer"
+          },
+          "uncached_input_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uncached Input Tokens"
           }
         },
         "title": "ContextBreakdownResponse",
@@ -3029,6 +3051,28 @@
             ],
             "title": "Allowance Steps"
           },
+          "avg_input_tokens": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Input Tokens"
+          },
+          "cache_hit_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache Hit Percent"
+          },
           "cache_read_tokens": {
             "default": 0,
             "title": "Cache Read Tokens",
@@ -3112,6 +3156,17 @@
             "default": 0,
             "title": "Steps",
             "type": "integer"
+          },
+          "uncached_input_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uncached Input Tokens"
           }
         },
         "title": "UsageResponse",

@@ -1130,6 +1130,8 @@ export interface components {
        * @default 0
        */
       allowance: number
+      /** Cache Hit Percent */
+      cache_hit_percent?: number | null
       /**
        * Cache Read Tokens
        * @default 0
@@ -1158,6 +1160,8 @@ export interface components {
        * @default 0
        */
       total: number
+      /** Uncached Input Tokens */
+      uncached_input_tokens?: number | null
     }
     /** ContextSection */
     ContextSection: {
@@ -2135,6 +2139,10 @@ export interface components {
       allowance: number
       /** Allowance Steps */
       allowance_steps?: number | null
+      /** Avg Input Tokens */
+      avg_input_tokens?: number | null
+      /** Cache Hit Percent */
+      cache_hit_percent?: number | null
       /**
        * Cache Read Tokens
        * @default 0
@@ -2183,6 +2191,8 @@ export interface components {
        * @default 0
        */
       steps: number
+      /** Uncached Input Tokens */
+      uncached_input_tokens?: number | null
     }
     /** ValidationError */
     ValidationError: {

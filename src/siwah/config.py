@@ -136,9 +136,9 @@ class VerifyConfig(BaseModel):
 class ContextConfig(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
-    keep_recent_tool_results: int = 50
-    auto_compact_percent: float = 95.0
-    max_context_tokens: int | None = None
+    keep_recent_tool_results: int = 8
+    auto_compact_percent: float = 65.0
+    max_context_tokens: int | None = 150_000
     summary_max_chars: int = 32_000
 
 
@@ -456,8 +456,9 @@ auto = true
 max_repair_steps = 3
 
 [context]
-keep_recent_tool_results = 50
-auto_compact_percent = 95
+keep_recent_tool_results = 8
+auto_compact_percent = 65
+max_context_tokens = 150000
 
 [checkpoints]
 enabled = true

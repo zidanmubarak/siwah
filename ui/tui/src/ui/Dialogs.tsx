@@ -15,6 +15,7 @@ import {
   ApiError,
   type ChatGPTAccount,
   type Checkpoint,
+  type ContextBreakdown,
   type MessageAttachment,
   type Session,
 } from "../api/client"
@@ -1187,6 +1188,38 @@ function CostDialog(props: { onClose: () => void }) {
     const partial = reported > 0 && reported < (usage()?.steps ?? 0)
     return `$${(value ?? 0).toFixed(6)}${partial ? " (partial)" : ""}`
   }
+  const tokenValue = (value?: number | null) =>
+    value === null || value === undefined ? "—" : formatTokens(value)
+  const cacheHit = () => {
+    const data = usage()
+    if (!data) return "—"
+    const ratio = data.cache_hit_percent ?? undefined
+    const percent =
+      ratio !== undefined
+        ? ratio
+        : (data.input_tokens ?? 0) > 0
+          ? ((data.cache_read_tokens ?? 0) / (data.input_tokens ?? 1)) * 100
+          : null
+    return percent === null
+      ? tokenValue(data.cache_read_tokens)
+      : `${tokenValue(data.cache_read_tokens)} (${percent.toFixed(1)}%)`
+  }
+  const uncached = () => {
+    const data = usage()
+    if (!data) return "—"
+    return tokenValue(
+      data.uncached_input_tokens ??
+        Math.max(0, (data.input_tokens ?? 0) - (data.cache_read_tokens ?? 0)),
+    )
+  }
+  const averageInput = () => {
+    const data = usage()
+    if (!data) return "—"
+    if (data.avg_input_tokens !== null && data.avg_input_tokens !== undefined) {
+      return tokenValue(data.avg_input_tokens)
+    }
+    return (data.steps ?? 0) > 0 ? tokenValue((data.input_tokens ?? 0) / (data.steps ?? 1)) : "—"
+  }
   useKeyboard((key) => {
     if (key.name === "escape") {
       key.stopPropagation()
@@ -1194,7 +1227,7 @@ function CostDialog(props: { onClose: () => void }) {
     }
   })
   return (
-    <Modal title="cost" width={66} height={21}>
+    <Modal title="cost" width={66} height={26}>
       <box flexDirection="column" width="100%">
         <Notice>
           <MetricRow
@@ -1218,11 +1251,14 @@ function CostDialog(props: { onClose: () => void }) {
           {store.contextSummary()}
         </text>
         <SectionLabel>Token usage</SectionLabel>
-        <MetricRow label="input" value={usage()?.input_tokens ?? "—"} />
-        <MetricRow label="output" value={usage()?.output_tokens ?? "—"} />
-        <MetricRow label="reasoning" value={usage()?.reasoning_tokens ?? "—"} />
-        <MetricRow label="cache read" value={usage()?.cache_read_tokens ?? "—"} />
+        <MetricRow label="input" value={tokenValue(usage()?.input_tokens)} />
+        <MetricRow label="cache hit" value={cacheHit()} />
+        <MetricRow label="uncached input" value={uncached()} />
+        <MetricRow label="output" value={tokenValue(usage()?.output_tokens)} />
+        <MetricRow label="reasoning" value={tokenValue(usage()?.reasoning_tokens)} />
+        <MetricRow label="write" value={tokenValue(usage()?.cache_write_tokens)} />
         <MetricRow label="steps" value={usage()?.steps ?? "—"} />
+        <MetricRow label="avg input/step" value={averageInput()} />
         <Show when={store.usingChatGPTPlan()}>
           <text fg={theme.accent} wrapMode="word">
             Manage usage · https://chatgpt.com/settings/usage
@@ -2046,9 +2082,22 @@ function ContextDialog(props: { onClose: () => void }) {
   const store = useStore()
   const theme = useTheme()
   const data = () => store.contextBreakdown()
+  const share = (tokens: number, total: number) =>
+    total > 0 ? `${Math.round((tokens / total) * 100)}%` : "0%"
+  const cacheHit = (current: ContextBreakdown) => {
+    const percent =
+      current.cache_hit_percent ??
+      ((current.provider_input_tokens ?? 0) > 0
+        ? ((current.cache_read_tokens ?? 0) / (current.provider_input_tokens ?? 1)) * 100
+        : null)
+    return percent === null
+      ? formatTokens(current.cache_read_tokens ?? 0)
+      : `${formatTokens(current.cache_read_tokens ?? 0)} (${percent.toFixed(1)}%)`
+  }
+  const modalHeight = () => Math.min(30, Math.max(25, 12 + (data()?.sections?.length ?? 0) * 2))
   return (
     <>
-      <Modal title="context breakdown" width={88} height={25} onDismiss={props.onClose}>
+      <Modal title="context breakdown" width={88} height={modalHeight()} onDismiss={props.onClose}>
         <box flexDirection="column">
           <Show
             when={!store.contextLoading()}
@@ -2070,7 +2119,10 @@ function ContextDialog(props: { onClose: () => void }) {
                         <box flexDirection="row" justifyContent="space-between">
                           <text fg={theme.text}>{section.name ?? ""}</text>
                           <text fg={theme.accent}>
-                            {`${formatTokens(section.tokens ?? 0)} tok`}
+                            {`${formatTokens(section.tokens ?? 0)} tok · ${share(
+                              section.tokens ?? 0,
+                              current().total ?? 0,
+                            )}`}
                           </text>
                         </box>
                         <Show when={section.detail}>
@@ -2090,11 +2142,17 @@ function ContextDialog(props: { onClose: () => void }) {
                   </text>
                   <Show when={current().provider_input_tokens !== null}>
                     <text fg={theme.muted}>
-                      {`Provider input ${formatTokens(current().provider_input_tokens ?? 0)} tok · cache read ${formatTokens(current().cache_read_tokens ?? 0)} · write ${formatTokens(current().cache_write_tokens ?? 0)}`}
+                      {`Provider input ${formatTokens(current().provider_input_tokens ?? 0)} tok · cache hit ${cacheHit(
+                        current(),
+                      )} · uncached ${formatTokens(current().uncached_input_tokens ?? 0)} · write ${formatTokens(
+                        current().cache_write_tokens ?? 0,
+                      )}`}
                     </text>
                   </Show>
                   <text fg={theme.muted}>
-                    {`Cost ${current().cost ?? 0} · allowance ${current().allowance ?? 0}`}
+                    {`Cost $${(current().cost ?? 0).toFixed(6)} · allowance $${(
+                      current().allowance ?? 0
+                    ).toFixed(6)}`}
                   </text>
                 </box>
               )}
