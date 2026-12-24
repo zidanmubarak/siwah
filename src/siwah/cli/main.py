@@ -36,6 +36,7 @@ from ..config import (
     load_config,
     update_budget_config,
 )
+from ..config_audit import config_warnings
 from ..core.cron import (
     CronBusy,
     CronError,
@@ -3748,13 +3749,18 @@ def doctor() -> None:
     problems = 0
     console.print(f"siwah {__version__}")
     console.print(f"home: {siwah_home()}")
+    config_ok = True
     try:
         config = load_config()
     except ConfigError as exc:
         console.print(f"[red]config error:[/red] {exc}")
         config = Config()
+        config_ok = False
         problems += 1
     console.print(f"config: {config_path()} ({'exists' if config_path().exists() else 'missing'})")
+    if config_ok:
+        for warning in config_warnings(config):
+            console.print(f"[yellow]config warning:[/yellow] {warning.message}")
     kernel_status = verify_manifest(repo_root())
     console.print(f"kernel: {kernel_status.summary()}")
     if kernel_status.present and not kernel_status.ok:

@@ -606,6 +606,13 @@ enabled = true
   tool-call arguments, inline or stubbed tool results, recent images, and the
   compacted summary. `/cost` reports cache-hit percentage, uncached input, and
   average input per step alongside provider cost and allowance.
+- `siwah doctor` and the TUI `/doctor` dialog print advisory config warnings for
+  unbounded interactive runs, oversized inline tool history, late or uncapped
+  compaction, and `effort = max`. Warnings do not change the exit status.
+- After an abrupt daemon stop, startup settles dangling tool calls and
+  automatically resumes the interrupted run once as a continuation. A repeated
+  interruption on the same session falls back to a `run_interrupted` error
+  notice.
 - See [Evolution](EVOLUTION.md) for `[gate].statistical_confidence`; `0`
   disables the optional pass-rate significance check.
 - Checkpoints use a shadow git repository under

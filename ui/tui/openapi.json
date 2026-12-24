@@ -1489,6 +1489,20 @@
           "capabilities": {
             "$ref": "#/components/schemas/Capabilities"
           },
+          "config_warnings": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Config Warnings"
+          },
           "daemon_started_at": {
             "title": "Daemon Started At",
             "type": "string"

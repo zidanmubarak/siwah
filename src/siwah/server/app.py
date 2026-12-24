@@ -23,6 +23,7 @@ from ..adapt.state import is_paused, load_state, set_paused
 from ..auth import AuthError
 from ..commands import list_commands_for
 from ..config import Config, ConfigError, add_default_providers, load_config
+from ..config_audit import config_warnings
 from ..core.selected_undo import UndoConflict, UndoUnavailable
 from ..core.session_export import ExportFormat, render_session_export
 from ..core.storage import Session
@@ -143,6 +144,7 @@ def create_app(
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         if runtime is not None:
+            await runtime.recover_interrupted_runs()
             await runtime.start_cron()
         yield
         if runtime is not None:
@@ -255,6 +257,7 @@ def create_app(
             protocol=PROTOCOL_VERSION,
             daemon_started_at=runtime.started_at if runtime else "1970-01-01T00:00:00Z",
             default_effort=runtime.config.agent.effort if runtime else None,
+            config_warnings=[warning.message for warning in config_warnings(config)],
             capabilities=Capabilities(
                 sse_resume=True,
                 permission_modes=["ask", "auto-edit", "yolo"],

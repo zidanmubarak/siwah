@@ -29,6 +29,7 @@ class MetaResponse(BaseModel):
     protocol: str = "0.1"
     daemon_started_at: str
     default_effort: str | None = None
+    config_warnings: list[str] | None = None
     capabilities: Capabilities
 
 

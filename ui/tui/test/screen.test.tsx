@@ -983,6 +983,32 @@ test("context dialog shows a section breakdown", async () => {
   }
 })
 
+test("doctor dialog shows config warnings", async () => {
+  const store = readyStore()
+  store.meta((current) =>
+    current
+      ? {
+          ...current,
+          config_warnings: ["agent.effort=max can produce very large reasoning output"],
+        }
+      : current,
+  )
+  store.auth({ providers: [] })
+  store.openDialog({ type: "doctor" })
+  const setup = await testRender(() => <App store={store} initialize={false} />, {
+    width: 100,
+    height: 34,
+  })
+  try {
+    await setup.renderOnce()
+    const frame = setup.captureCharFrame()
+    expect(frame).toContain("Config warnings")
+    expect(frame).toContain("effort=max")
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
 test("cost dialog reports cache hit and average input per step", async () => {
   const store = readyStore()
   store.messages([])

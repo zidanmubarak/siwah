@@ -72,6 +72,9 @@ QUESTION_TIMEOUT_S = 300.0
 MAX_QUEUED_PROMPTS = 16
 QUEUE_RETRY_DELAY_S = 0.5
 BACKGROUND_RETRY_DELAY_S = 0.5
+INTERRUPTED_TOOL_MESSAGE = (
+    "Run interrupted before this tool result was recorded. Check the workspace before retrying."
+)
 
 
 @dataclass(frozen=True)
@@ -181,6 +184,157 @@ class DaemonRuntime:
 
     def list_sessions(self, limit: int = 50) -> list[Session]:
         return self.store.list_sessions(limit=limit, include_subagents=False)
+
+    def _settle_interrupted_tools(self, session_id: str) -> int:
+        """Close dangling tool calls left by a crash so context stays valid."""
+
+        views = self.store.get_message_views(session_id)
+        recorded = {
+            view.get("tool_call_id")
+            for view in views
+            if view.get("role") == "tool" and view.get("tool_call_id")
+        }
+        settled = 0
+        for view in views:
+            if view.get("role") != "assistant":
+                continue
+            for call in view.get("tool_calls") or []:
+                if not isinstance(call, dict):
+                    continue
+                call_id = call.get("id")
+                if not isinstance(call_id, str) or not call_id or call_id in recorded:
+                    continue
+                arguments = call.get("arguments")
+                if not isinstance(arguments, dict):
+                    arguments = {}
+                result = {
+                    "ok": False,
+                    "output": INTERRUPTED_TOOL_MESSAGE,
+                    "error": INTERRUPTED_TOOL_MESSAGE,
+                }
+                self.store.record_tool_call(
+                    session_id=session_id,
+                    tool_call_id=call_id,
+                    message_id=str(view.get("id") or "") or None,
+                    name=str(call.get("name") or "tool"),
+                    arguments=arguments,
+                    result=result,
+                    status="cancelled",
+                    duration_ms=None,
+                )
+                self.store.append_message(
+                    session_id,
+                    Message(role="tool", content=INTERRUPTED_TOOL_MESSAGE, tool_call_id=call_id),
+                )
+                recorded.add(call_id)
+                settled += 1
+        return settled
+
+    async def recover_interrupted_runs(self) -> list[str]:
+        """Repair stale running sessions after an abrupt daemon stop.
+
+        Runs interrupted by a hard crash leave their `running` status and
+        `active_run` marker behind. At boot we settle dangling tool calls and
+        resume one continuation automatically; repeated interruptions on the
+        same session fall back to an error notice instead of looping.
+        """
+
+        resumed: list[str] = []
+        for session in self.store.list_sessions(limit=200):
+            metadata = dict(session.metadata or {})
+            marker = metadata.pop("active_run", None)
+            if session.status != "running":
+                if marker is not None:
+                    self.store.update_session(session.id, metadata=metadata)
+                continue
+            settled = self._settle_interrupted_tools(session.id)
+            attempts = int(metadata.get("auto_resume_attempts") or 0)
+            now = datetime.now(UTC).isoformat()
+            if isinstance(marker, dict) and attempts < 1:
+                metadata["auto_resume_attempts"] = attempts + 1
+                metadata["run_recovery"] = {
+                    "action": "auto_resume",
+                    "at": now,
+                    "settled_tools": settled,
+                }
+                self.store.update_session(session.id, status="idle", metadata=metadata)
+                updated = self.store.get_session(session.id)
+                if updated is None:
+                    continue
+                self.store.append_trajectory(
+                    session.id,
+                    {"type": "recovery", "action": "auto_resume", "settled_tools": settled},
+                )
+                try:
+                    self._start_run(updated, "", continuation=True)
+                except Exception as exc:
+                    current = self.store.get_session(session.id)
+                    failed_metadata = dict(current.metadata if current else metadata)
+                    failed_metadata["last_run_error"] = {
+                        "code": "run_interrupted",
+                        "message": (
+                            f"Could not resume the interrupted run: {redact_secrets(str(exc))}"
+                        ),
+                        "retryable": True,
+                        "steps": 0,
+                        "at": now,
+                    }
+                    self.store.update_session(session.id, status="error", metadata=failed_metadata)
+                else:
+                    resumed.append(session.id)
+                continue
+            message = (
+                "Automatic resume was already attempted and the run was interrupted again. "
+                "Send a message to continue."
+                if isinstance(marker, dict)
+                else "The daemon stopped before this run finished. Send a message to continue."
+            )
+            metadata["last_run_error"] = {
+                "code": "run_interrupted",
+                "message": message,
+                "retryable": True,
+                "steps": 0,
+                "at": now,
+            }
+            metadata["run_recovery"] = {
+                "action": "needs_retry",
+                "at": now,
+                "settled_tools": settled,
+            }
+            self.store.update_session(session.id, status="error", metadata=metadata)
+            self.store.append_trajectory(
+                session.id,
+                {"type": "recovery", "action": "needs_retry", "settled_tools": settled},
+            )
+        return resumed
+
+    def _set_active_run_marker(
+        self, session: Session, run_id: str, *, continuation: bool
+    ) -> Session:
+        current = self.store.get_session(session.id) or session
+        metadata = dict(current.metadata or {})
+        if not continuation:
+            metadata.pop("auto_resume_attempts", None)
+            metadata.pop("run_recovery", None)
+        metadata["active_run"] = {
+            "run_id": run_id,
+            "started_at": datetime.now(UTC).isoformat(),
+            "continuation": continuation,
+        }
+        self.store.update_session(session.id, metadata=metadata)
+        return self.store.get_session(session.id) or current
+
+    def _clear_active_run_marker(self, session_id: str, run_id: str) -> None:
+        current = self.store.get_session(session_id)
+        if current is None:
+            return
+        metadata = dict(current.metadata or {})
+        marker = metadata.get("active_run")
+        if not isinstance(marker, dict) or marker.get("run_id") != run_id:
+            return
+        metadata.pop("active_run", None)
+        metadata.pop("auto_resume_attempts", None)
+        self.store.update_session(session_id, metadata=metadata)
 
     def bus(self, session_id: str) -> EventBus:
         return self._buses.setdefault(
@@ -314,6 +468,7 @@ class DaemonRuntime:
             if title:
                 self.store.update_session(session.id, title=title)
         run_id = f"run_{uuid.uuid4().hex}"
+        session = self._set_active_run_marker(session, run_id, continuation=continuation)
         self._active_run_ids[session.id] = run_id
         self._aborting.discard(session.id)
         self._steering[run_id] = {}
@@ -362,6 +517,8 @@ class DaemonRuntime:
                     self.store.update_session(session.id, status="idle")
                     await emit("run.end", {"reason": "aborted"})
                 raise
+            finally:
+                self._clear_active_run_marker(session.id, run_id)
 
         task = asyncio.create_task(run())
         self._tasks[session.id] = task

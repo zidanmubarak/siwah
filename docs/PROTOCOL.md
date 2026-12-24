@@ -37,6 +37,7 @@ described here is an implementation detail.
   "protocol": "0.1",
   "daemon_started_at": "2026-11-19T00:00:00Z",
   "default_effort": null,
+  "config_warnings": [],
   "capabilities": {
     "sse_resume": true,
     "permission_modes": ["ask", "auto-edit", "yolo"],
@@ -151,8 +152,12 @@ Notes:
   checkout, performs `git merge --ff-only`, rebuilds the TUI when Bun is
   available, and returns `restart_required`. It never embeds a GitHub token and
   relies on the normal git credential helper.
-- `/v1/meta` includes `default_effort` from `[agent].effort`. Model summaries
-  include `efforts`, the values advertised by the provider.
+- `/v1/meta` includes `default_effort` from `[agent].effort` and advisory
+  `config_warnings` for cost or reliability traps such as unbounded
+  interactive runs, oversized inline tool history, late compaction, or
+  `effort = "max"`. Model summaries include `efforts`, the values advertised
+  by the provider. `/usage` and `/context` also report `cache_hit_percent`,
+  `uncached_input_tokens`, and (for `/usage`) `avg_input_tokens`.
 
 ## 4. SSE stream
 
@@ -357,7 +362,11 @@ headers are never included in error details.
 - Closing an SSE connection does not abort the run. The run continues and the
   client can resume from the last event ID.
 - Daemon shutdown aborts active runs, persists their state, and emits an audit
-  entry. The supervisor restarts the daemon; a session can be resumed.
+  entry. Clean shutdown cancels runs and clears the active-run marker. If the
+  daemon is killed abruptly while a run is active, startup settles any dangling
+  tool calls and resumes that run once as a continuation. A second consecutive
+  interruption falls back to an error notice (`run_interrupted`) instead of
+  looping forever.
 
 ## 10. Compatibility policy
 

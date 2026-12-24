@@ -1513,6 +1513,8 @@ export interface components {
     /** MetaResponse */
     MetaResponse: {
       capabilities: components["schemas"]["Capabilities"]
+      /** Config Warnings */
+      config_warnings?: string[] | null
       /** Daemon Started At */
       daemon_started_at: string
       /** Default Effort */

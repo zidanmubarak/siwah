@@ -1273,6 +1273,7 @@ function CostDialog(props: { onClose: () => void }) {
 function DoctorDialog(props: { onClose: () => void }) {
   const store = useStore()
   const theme = useTheme()
+  const warnings = () => store.meta()?.config_warnings ?? []
   useKeyboard((key) => {
     if (key.name === "escape") {
       key.stopPropagation()
@@ -1280,7 +1281,7 @@ function DoctorDialog(props: { onClose: () => void }) {
     }
   })
   return (
-    <Modal title="doctor" width={76} height={18}>
+    <Modal title="doctor" width={76} height={Math.min(30, 18 + warnings().length * 2)}>
       <box flexDirection="column">
         <text
           fg={theme.text}
@@ -1297,6 +1298,16 @@ function DoctorDialog(props: { onClose: () => void }) {
             </text>
           )}
         </For>
+        <Show when={warnings().length > 0}>
+          <SectionLabel>Config warnings</SectionLabel>
+          <For each={warnings()}>
+            {(warning) => (
+              <text fg={theme.warning} wrapMode="word">
+                {warning}
+              </text>
+            )}
+          </For>
+        </Show>
         <text fg={theme.dim}>Esc closes</text>
       </box>
     </Modal>
