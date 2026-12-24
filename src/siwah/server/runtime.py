@@ -662,6 +662,8 @@ class DaemonRuntime:
             cancelled = True
             raise
         except Exception as exc:  # the loop already reports most failures
+            self.loop._remember_error(session.id, "internal_error", str(exc))
+            self.store.update_session(session.id, status="error")
             await emit(
                 "error",
                 {"code": "internal_error", "message": str(exc), "retryable": False},

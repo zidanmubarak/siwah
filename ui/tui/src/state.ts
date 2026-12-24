@@ -1383,6 +1383,17 @@ export class TuiStore {
       this.hiddenSessions((current) => current.filter((item) => item !== sessionId))
       this.selectDraft(active.id, sameSession)
       this.session(active)
+      const persistedError = record(active.metadata?.last_run_error)
+      if (active.status === "error" && Object.keys(persistedError).length > 0) {
+        const message = text(persistedError.message, "The run failed without an error message.")
+        const code = text(persistedError.code)
+        this.runNotice({
+          id: ++this.runNoticeId,
+          tone: "error",
+          title: "Run failed",
+          text: code && code !== "error" ? `${message} [${code}]` : message,
+        })
+      }
       this.sessionLoading = false
       this.running(active.status === "running")
       this.pendingMode((active.mode as "build" | "plan") ?? "build")
@@ -1892,12 +1903,27 @@ export class TuiStore {
     )
   }
 
+  /** Stop background work before the TUI exits so the terminal is restored. */
+  shutdown(): void {
+    this.streamAbort?.abort()
+    this.streamAbort = null
+    if (this.streamTimer !== null) {
+      clearTimeout(this.streamTimer)
+      this.streamTimer = null
+    }
+    this.streamBuffers.clear()
+    for (const timer of this.toastTimers.values()) clearTimeout(timer)
+    this.toastTimers.clear()
+  }
+
   private queueDelta(id: string, field: "content" | "reasoning", value: string): void {
     if (!id || !value) return
     // Fresh stream data means the retry wait is over; do not keep the
     // "retrying" activity line after the next attempt has started writing.
     this.providerRetry(null)
-    if (!this.messages().some((message) => message.id === id)) {
+    const current = this.messages()
+    const last = current[current.length - 1]
+    if (last?.id !== id && !current.some((message) => message.id === id)) {
       this.updateMessage(id, (message) => ({ ...message, [field]: message[field] + value }))
       return
     }
@@ -1919,17 +1945,21 @@ export class TuiStore {
     if (this.streamBuffers.size === 0) return
     const buffers = this.streamBuffers
     this.streamBuffers = new Map()
-    this.messages((current) =>
-      current.map((message) => {
+    this.messages((current) => {
+      let next: UiMessage[] | null = null
+      for (let index = 0; index < current.length; index += 1) {
+        const message = current[index]
         const buffer = buffers.get(message.id)
-        if (!buffer) return message
-        return {
+        if (!buffer) continue
+        if (!next) next = current.slice()
+        next[index] = {
           ...message,
           content: message.content + buffer.content,
           reasoning: message.reasoning + buffer.reasoning,
         }
-      }),
-    )
+      }
+      return next ?? current
+    })
   }
 
   cancelRunningTools(): void {
@@ -2890,9 +2920,11 @@ export class TuiStore {
         }
         return [...current, update(created)]
       }
-      return current.map((message, messageIndex) =>
-        messageIndex === index ? update(message) : message,
-      )
+      const updated = update(current[index])
+      if (updated === current[index]) return current
+      const next = current.slice()
+      next[index] = updated
+      return next
     })
   }
 

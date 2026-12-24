@@ -797,6 +797,26 @@ test("opening a session restores tool activity and older replay cannot roll it b
   expect(tools()[0].backgroundJob?.lines).toBe(12)
 })
 
+test("opening an errored session restores its persisted failure notice", async () => {
+  const errored = session("a", {
+    status: "error",
+    metadata: {
+      last_run_error: {
+        code: "provider_http_error",
+        message: "upstream closed the stream unexpectedly",
+        retryable: false,
+        steps: 42,
+        at: "2026-12-24T02:31:56+00:00",
+      },
+    },
+  })
+  const store = ready({ session: async () => errored }, null)
+  await store.openSession("a")
+  expect(store.runNotice()?.title).toBe("Run failed")
+  expect(store.runNotice()?.text).toContain("upstream closed the stream unexpectedly")
+  expect(store.runNotice()?.text).toContain("provider_http_error")
+})
+
 test("/skill:NAME loads the skill body and sends the optional request", async () => {
   const sent: string[] = []
   const store = ready({

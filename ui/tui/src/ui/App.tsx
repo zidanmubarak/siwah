@@ -154,12 +154,25 @@ function Shell(props: { layout: TuiLayout }) {
   let transcript: ScrollBoxRenderable | undefined
   const scrollAcceleration = new TranscriptScrollAcceleration()
   const [awayFromLatest, setAwayFromLatest] = createSignal(false)
+  const [scrollPosition, setScrollPosition] = createSignal(100)
+  const TRANSCRIPT_WINDOW = 180
+  const [renderLimit, setRenderLimit] = createSignal(TRANSCRIPT_WINDOW)
+  let windowSessionId: string | null = null
+  createEffect(() => {
+    const id = store.session()?.id ?? null
+    if (id === windowSessionId) return
+    windowSessionId = id
+    setRenderLimit(TRANSCRIPT_WINDOW)
+  })
   const trackScroll = (node: ScrollBoxRenderable) => {
     transcript = node
     const update = () => {
       if (node.isDestroyed) return
-      setAwayFromLatest(
-        node.scrollTop + node.verticalScrollBar.viewportSize < node.scrollHeight - 1,
+      const max = Math.max(1, node.scrollHeight - node.verticalScrollBar.viewportSize)
+      const away = node.scrollTop < max - 1
+      setAwayFromLatest(away)
+      setScrollPosition(
+        away ? Math.min(99, Math.max(1, Math.round((node.scrollTop / max) * 100))) : 100,
       )
     }
     node.verticalScrollBar.on("change", update)
@@ -187,10 +200,16 @@ function Shell(props: { layout: TuiLayout }) {
   createEffect(() => {
     const id = store.focusMessage()
     if (!id) return
-    queueMicrotask(() => {
+    const all = store.messages()
+    const index = all.findIndex((item) => item.id === id)
+    if (index >= 0) {
+      const needed = all.length - index + 10
+      if (needed > renderLimit()) setRenderLimit(needed)
+    }
+    setTimeout(() => {
       transcript?.scrollChildIntoView(`msg-${id}`, { align: "start" })
       store.focusMessage(null)
-    })
+    }, 0)
   })
 
   const clearPrompt = () => {
@@ -336,9 +355,10 @@ function Shell(props: { layout: TuiLayout }) {
         promptHandle?.pasteImage()
         return
       case "/quit":
+        store.shutdown()
         renderer.destroy()
-        process.exit(0)
-        return
+        setTimeout(() => process.exit(0), 20)
+        return true
       case "/cost":
         await store.refreshUsage()
         store.openDialog({ type: "cost" })
@@ -643,7 +663,17 @@ function Shell(props: { layout: TuiLayout }) {
   })
 
   const messages = () => store.messages()
-  const showTodoPanel = () => store.todos().length > 0
+  const transcriptMessages = createMemo(() => {
+    const all = messages()
+    const limit = renderLimit()
+    return all.length > limit ? all.slice(-limit) : all
+  })
+  const hiddenMessages = () => Math.max(0, messages().length - transcriptMessages().length)
+  const todosAllDone = () => {
+    const items = store.todos()
+    return items.length > 0 && items.every((item) => item.status === "done")
+  }
+  const showTodoPanel = () => store.todos().length > 0 && !store.todosHidden() && !todosAllDone()
   const small = () => dimensions().width < 60
   // Viewport size changes density, never the empty-state layout or input owner.
   const zen = () => messages().length === 0 && store.todos().length === 0 && !activityVisible()
@@ -708,6 +738,7 @@ function Shell(props: { layout: TuiLayout }) {
     <ActivityBar
       gate={gateActive()}
       away={messages().length > 0 && awayFromLatest()}
+      position={scrollPosition()}
       jumpKey={keybinds.jumpLatest}
       cancelKey={keybinds.cancel}
       onJump={scrollToLatest}
@@ -750,6 +781,26 @@ function Shell(props: { layout: TuiLayout }) {
             {renderWelcome()}
           </Show>
           <Show when={messages().length > 0} fallback={null}>
+            <Show when={hiddenMessages() > 0}>
+              <box
+                id="transcript-earlier"
+                flexDirection="row"
+                width="100%"
+                paddingX={2}
+                height={1}
+                flexShrink={0}
+                onMouseDown={(event) => {
+                  event.stopPropagation()
+                  if (event.button === 0) {
+                    setRenderLimit((value) => value + TRANSCRIPT_WINDOW)
+                  }
+                }}
+              >
+                <text fg={theme.muted} wrapMode="none">
+                  {`↑ ${hiddenMessages()} earlier messages · click to load`}
+                </text>
+              </box>
+            </Show>
             <scrollbox
               id="transcript"
               ref={trackScroll}
@@ -768,9 +819,9 @@ function Shell(props: { layout: TuiLayout }) {
               scrollbarOptions={{ visible: false }}
               verticalScrollbarOptions={{ visible: false }}
             >
-              <Index each={messages()}>
+              <Index each={transcriptMessages()}>
                 {(message, index) => {
-                  const previous = () => messages()[index - 1]
+                  const previous = () => transcriptMessages()[index - 1]
                   const separate = () => {
                     const prior = previous()
                     return Boolean(

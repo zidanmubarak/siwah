@@ -41,6 +41,8 @@ test("collapsed shell output uses a single header and opens without replacing th
     store.toggleTool("terminal")
     await setup.renderOnce()
     expect(setup.captureCharFrame()).toContain("output fixture")
+    expect(setup.captureCharFrame()).toContain("output · 1 line")
+    expect(setup.captureCharFrame()).toContain("copy")
     expect(setup.renderer.root.findDescendantById("tool-terminal")).toBe(card)
     store.toggleTool("terminal")
     await setup.renderOnce()

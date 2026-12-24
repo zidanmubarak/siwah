@@ -175,6 +175,7 @@ test("scroll activity and jump-to-latest leave the input frame and draft unchang
     const rows = setup.captureCharFrame().split("\n")
     const activity = rows.findIndex((line) => line.includes("↓ latest"))
     expect(activity).toBeGreaterThanOrEqual(0)
+    expect(rows[activity]).toMatch(/\d+%/)
     expect(activity).toBeLessThan(panel.y)
     expect([panel.y, panel.height]).toEqual(bounds)
     expect(store.promptText()).toBe("keep this draft")

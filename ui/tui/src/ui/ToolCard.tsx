@@ -3,7 +3,7 @@ import { createMemo, createSignal, Index, Show } from "solid-js"
 import type { DiffBlock, ToolView } from "../state"
 import { clipCells, clipLines, fileType, toolCallSummary } from "../util"
 import { ActorDetail } from "./ActorDetail"
-import { CodeBlock } from "./CodeBlock"
+import { CodeBlock, CopyControl } from "./CodeBlock"
 import { useDimensions, useStore, useTheme } from "./context"
 import { DiffView, parseUnifiedDiff } from "./DiffView"
 
@@ -50,12 +50,18 @@ export function ToolCard(props: { tool: ToolView; diff?: DiffBlock; alternate?: 
   const expanded = () => store.isToolExpanded(props.tool.id)
   const status = () => terminalStatus(props.tool.status)
   const statusColor = () => theme[status().tone]
-  const metadata = () => {
+  const metadata = (): string => {
     const state = props.tool.status
     const duration = terminalDuration(props.tool.durationMs, state)
+    const hasDetail =
+      Boolean(props.diff) ||
+      (props.tool.output || "").trim().length > 0 ||
+      (props.tool.status === "error" && Boolean(props.tool.error?.trim()))
+    const disclosure = hasDetail ? (expanded() ? "▾" : "▸") : ""
     const value = [
       state === "ok" ? (expanded() || theme.name === "mono" ? "done" : "") : state,
       duration,
+      disclosure,
     ]
       .filter(Boolean)
       .join(" · ")
@@ -287,13 +293,30 @@ export function ToolCard(props: { tool: ToolView; diff?: DiffBlock; alternate?: 
           <Show
             when={isCode() && props.tool.status !== "error"}
             fallback={
-              <Index each={lines()}>
-                {(line) => (
-                  <text fg={theme.muted} wrapMode="word">
-                    {line() || " "}
+              <box flexDirection="column" width="100%" minWidth={0}>
+                <box
+                  flexDirection="row"
+                  gap={1}
+                  minWidth={0}
+                  backgroundColor={theme.panelAlt}
+                  paddingX={1}
+                >
+                  <text fg={theme.muted} flexGrow={1} minWidth={0} wrapMode="none">
+                    {clipCells(
+                      `output · ${outputLines().length} ${outputLines().length === 1 ? "line" : "lines"}`,
+                      Math.max(1, bodyWidth() - 10),
+                    )}
                   </text>
-                )}
-              </Index>
+                  <CopyControl source={() => props.tool.output} />
+                </box>
+                <Index each={lines()}>
+                  {(line) => (
+                    <text fg={theme.muted} wrapMode="word">
+                      {line() || " "}
+                    </text>
+                  )}
+                </Index>
+              </box>
             }
           >
             <CodeBlock
@@ -314,19 +337,22 @@ export function ToolCard(props: { tool: ToolView; diff?: DiffBlock; alternate?: 
           outputLines().length > MAX_TOOL_LINES
         }
       >
-        <text fg={theme.dim} paddingLeft={4} wrapMode="none">
-          {`… ${outputLines().length - MAX_TOOL_LINES} lines omitted (display limit ${MAX_TOOL_LINES})`}
-        </text>
+        <box marginLeft={4} paddingLeft={1}>
+          <text fg={theme.dim} wrapMode="none">
+            {`… ${outputLines().length - MAX_TOOL_LINES} lines omitted (display limit ${MAX_TOOL_LINES})`}
+          </text>
+        </box>
       </Show>
       <Show when={errorDetail()}>
-        <text
-          id={`tool-error-${props.tool.id}`}
-          fg={theme.error}
-          wrapMode={expanded() ? "word" : "none"}
-          paddingLeft={4}
-        >
-          {expanded() ? errorDetail() : clipCells(errorDetail(), bodyWidth())}
-        </text>
+        <box marginLeft={4} paddingLeft={1} minWidth={0}>
+          <text
+            id={`tool-error-${props.tool.id}`}
+            fg={theme.error}
+            wrapMode={expanded() ? "word" : "none"}
+          >
+            {expanded() ? errorDetail() : `× ${clipCells(errorDetail(), bodyWidth())}`}
+          </text>
+        </box>
       </Show>
     </box>
   )

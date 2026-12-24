@@ -2,12 +2,12 @@
 
 exports[`next layout removes the top bar and renders user prompts as cards: next-conversation-100x32 1`] = `
 "                                                                                                    
-                                                                                                    
    › Fix the cancellation path so a pending approval leaves no dangling tool call.                  
-                                                                                                    
                                                                                                     
   The loop persists the assistant tool call before dispatch. Cancellation must settle every         
   unrecorded call.                                                                                  
+                                                                                                    
+                                                                                                    
                                                                                                     
                                                                                                     
                                                                                                     
@@ -38,18 +38,18 @@ exports[`next layout removes the top bar and renders user prompts as cards: next
 
 exports[`next layout keeps tool cards outside the assistant rule: next-tools-120x34 1`] = `
 "                                                                                                                        
-                                                                                                                        
    › Fix the cancellation path so a pending approval leaves no dangling tool call.                                      
-                                                                                                                        
                                                                                                                         
   I found the subtraction bug.                                                                                          
                                                                                                                         
-  ● read    math_utils.py                                                                                         12ms  
+  ● read    math_utils.py                                                                                     12ms · ▸  
                                                                                                                         
     math_utils.py                                                                            +1 -1 split · auto copy    
      Before                                                   After                                                     
    @@ -1 +1 @@                                                                                                          
       1 - return a - b                                         1 + return a + b                                         
+                                                                                                                        
+                                                                                                                        
                                                                                                                         
                                                                                                                         
                                                                                                                         
@@ -112,12 +112,12 @@ exports[`next layout renders a mermaid fence as diagram art: next-mermaid-100x32
 
 exports[`next layout places permission in the transcript and styles the help modal: next-inline-permission-100x30 1`] = `
 "                                                                                                    
-                                                                                                    
    › Fix the cancellation path so a pending approval leaves no dangling tool call.                  
-                                                                                                    
                                                                                                     
   The loop persists the assistant tool call before dispatch. Cancellation must settle every         
   unrecorded call.                                                                                  
+                                                                                                    
+                                                                                                    
                                                                                                     
                                                                                                     
                                                                                                     

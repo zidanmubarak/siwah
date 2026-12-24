@@ -113,7 +113,6 @@ export function MessageView(props: {
           minWidth={0}
           flexShrink={0}
           paddingX={1}
-          paddingY={dimensions().width >= 78 && dimensions().height >= 28 ? 1 : 0}
           backgroundColor={theme.panelAlt}
           gap={1}
           onMouseDown={(event) => {
@@ -258,6 +257,13 @@ export function MessageView(props: {
                 <text fg={theme.muted} wrapMode="none">
                   reasoning
                 </text>
+                <Show when={!message().streaming}>
+                  <text fg={theme.dim} wrapMode="none">
+                    {`· ${
+                      message().reasoning.trim().split("\n").length
+                    } ${message().reasoning.trim().split("\n").length === 1 ? "line" : "lines"}`}
+                  </text>
+                </Show>
               </box>
               <Show when={message().reasoningOpen}>
                 <box paddingLeft={1} border={["left"]} borderColor={theme.border} marginLeft={1}>

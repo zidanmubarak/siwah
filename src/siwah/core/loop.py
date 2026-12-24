@@ -568,7 +568,10 @@ class AgentLoop:
             )
             context.verifier = verifier
         context_manager = ContextManager(self.config.context)
-        self.store.update_session(session.id, status="running")
+        current = self.store.get_session(session.id)
+        metadata = dict(current.metadata) if current else {}
+        metadata.pop("last_run_error", None)
+        self.store.update_session(session.id, status="running", metadata=metadata)
         await emit("status", {"state": "running"})
         if restored_todos:
             await emit("todo.update", {"items": self._todos_payload(restored_todos)})
@@ -867,6 +870,13 @@ class AgentLoop:
                     )
                     await self._session_hooks(context, "SessionEnd", "error")
                     await self._session_hooks(context, "Stop", "error")
+                    self._remember_error(
+                        session.id,
+                        exc.code or "provider_error",
+                        str(exc),
+                        retryable=exc.retryable,
+                        steps=steps,
+                    )
                     self.store.update_session(session.id, status="error")
                     await self._sync_todos(session, context, emit)
                     await emit("run.end", {"reason": "error", "error": str(exc)})
@@ -878,6 +888,7 @@ class AgentLoop:
                         error=str(exc),
                     )
 
+                consecutive_provider_failures = 0
                 # Provider call ids are untrusted and only provider-local.
                 # Allocate durable, filesystem-safe identities before any event,
                 # persistence, tool execution, or output offload uses them.
@@ -1045,8 +1056,15 @@ class AgentLoop:
                             )
                             continue
                         else:
-                            self.store.update_session(session.id, status="error")
                             summary = context.verify_report.summary if context.verify_report else ""
+                            self._remember_error(
+                                session.id,
+                                "verification_failed",
+                                summary
+                                or "The verifier is still failing; the run did not claim success",
+                                steps=steps,
+                            )
+                            self.store.update_session(session.id, status="error")
                             await emit(
                                 "error",
                                 {
@@ -1354,6 +1372,7 @@ class AgentLoop:
             )
         await self._session_hooks(context, "SessionEnd", "error")
         await self._session_hooks(context, "Stop", "error")
+        self._remember_error(session.id, "internal_error", str(error), steps=steps)
         self.store.update_session(session.id, status="error")
         await self._sync_todos(session, context, emit)
         await emit("error", {"code": "internal_error", "message": str(error), "retryable": False})
@@ -1457,6 +1476,7 @@ class AgentLoop:
         await self._sync_todos(session, context, emit)
         await self._session_hooks(context, "SessionEnd", code)
         await self._session_hooks(context, "Stop", code)
+        self._remember_error(session.id, code, reason, steps=steps)
         self.store.update_session(session.id, status="error")
         await emit("error", {"code": code, "message": reason, "retryable": False})
         await emit("run.end", {"reason": code, "error": code})
@@ -1465,6 +1485,36 @@ class AgentLoop:
             steps=steps,
             usage=self.store.usage_totals(session.id),
             error=code,
+        )
+
+    def _remember_error(
+        self,
+        session_id: str,
+        code: str,
+        message: str,
+        *,
+        retryable: bool = False,
+        steps: int = 0,
+    ) -> None:
+        current = self.store.get_session(session_id)
+        metadata = dict(current.metadata) if current else {}
+        metadata["last_run_error"] = {
+            "code": code,
+            "message": str(message)[:2000],
+            "retryable": bool(retryable),
+            "steps": steps,
+            "at": datetime.now(UTC).isoformat(),
+        }
+        self.store.update_session(session_id, metadata=metadata)
+        self.store.append_trajectory(
+            session_id,
+            {
+                "type": "error",
+                "code": code,
+                "message": str(message)[:2000],
+                "retryable": bool(retryable),
+                "steps": steps,
+            },
         )
 
     async def _session_hooks(self, context: ToolContext, event: str, reason: str) -> None:

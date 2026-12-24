@@ -180,6 +180,49 @@ test("unlimited reconnect shows the attempt without a denominator", async () => 
   }
 })
 
+test("completed task flow hides itself and long transcripts load earlier pages", async () => {
+  const done = readyStore()
+  done.todos([
+    { id: "1", content: "Inspect project", status: "done" },
+    { id: "2", content: "Run checks", status: "done" },
+  ])
+  done.messages([answer({ content: "All done" })])
+  const doneSetup = await testRender(() => <App store={done} initialize={false} />, {
+    width: 100,
+    height: 26,
+  })
+  try {
+    await doneSetup.renderOnce()
+    expect(doneSetup.renderer.root.findDescendantById("todo-panel")).toBeUndefined()
+    expect(doneSetup.captureCharFrame()).not.toContain("tasks 2/2")
+  } finally {
+    doneSetup.renderer.destroy()
+  }
+
+  const store = readyStore()
+  store.messages(
+    Array.from({ length: 240 }, (_, index) =>
+      answer({ id: `m${index}`, content: `entry ${index}` }),
+    ),
+  )
+  const setup = await testRender(() => <App store={store} initialize={false} />, {
+    width: 100,
+    height: 28,
+  })
+  try {
+    await setup.renderOnce()
+    expect(setup.captureCharFrame()).toContain("earlier messages")
+    expect(setup.captureCharFrame()).toContain("entry 239")
+    const earlier = setup.renderer.root.findDescendantById("transcript-earlier")
+    if (!earlier) throw new Error("Earlier messages control is missing")
+    await setup.mockMouse.click(earlier.x + 1, earlier.y)
+    await setup.renderOnce()
+    expect(setup.captureCharFrame()).not.toContain("earlier messages")
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
 test("task flow keeps one dock row and expands to task rows", async () => {
   const store = readyStore()
   store.todos(

@@ -485,7 +485,17 @@ function BlockView(props: { block: MarkdownBlock; width: number }) {
 
 export function MarkdownText(props: { content: string; streaming: boolean }) {
   const rows = createMemo(() => classifyMarkdown(props.content))
-  const blocks = createMemo(() => markdownBlocks(rows()))
+  const blocks = createMemo(() => {
+    const compact: MarkdownBlock[] = []
+    let previousBlank = false
+    for (const block of markdownBlocks(rows())) {
+      const blank = block.kind === "line" && !block.code && block.text.trim() === ""
+      if (blank && previousBlank) continue
+      compact.push(block)
+      previousBlank = blank
+    }
+    return compact
+  })
   const contentWidth = useContentWidth()
 
   return (

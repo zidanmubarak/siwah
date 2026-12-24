@@ -3,6 +3,16 @@
 All notable public changes are recorded here. The format follows Keep a
 Changelog, and the project uses semantic versioning.
 
+## [Unreleased]
+
+### Fixed
+
+- Persist a terminal run's failure as redacted `last_run_error` session metadata plus an error trajectory, and restore the failure notice when reopening the session; daemon-level exceptions now persist `status="error"` too.
+- Classify retryable in-band stream errors (rate limit, overloaded/unavailable, timeout) and allow the router to reset partial previews and retry them.
+- Reset the escalation failure counter after each successful provider response.
+- Align collapsed tool error diagnostics and display-limit notes with expanded output, show a disclosure marker on expandable tool rows, collapse repeated blank Markdown lines, and show line counts on collapsed reasoning rows.
+- Render long transcripts in pages (latest 180 messages with an explicit earlier-messages control), tighten user-card spacing, add a scroll-position percentage and off-screen run-notice hint in the activity line, auto-hide completed task strips, add copy controls to expanded shell output, and stop background work before the TUI exits.
+
 ## [1.6.0] — 2026-12-23
 
 ### Added

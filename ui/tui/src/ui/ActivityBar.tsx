@@ -8,6 +8,7 @@ import { advanceRunClock, elapsedLabel, type RunClock } from "./spark"
 export function ActivityBar(props: {
   gate?: boolean
   away: boolean
+  position: number
   jumpKey: string
   cancelKey: string
   onJump: () => void
@@ -85,7 +86,14 @@ export function ActivityBar(props: {
     return "waiting for model"
   })
   const shortcut = () => {
-    if (props.away) return dimensions().width < 60 ? "↓ latest" : `↓ latest · ${props.jumpKey}`
+    if (props.away) {
+      const progress = `${Math.max(1, Math.min(99, props.position))}%`
+      const notice = store.runNotice()
+      const base =
+        dimensions().width < 60 ? `↓ ${progress}` : `↓ latest · ${progress} · ${props.jumpKey}`
+      if (notice) return `${base} · ${notice.tone === "error" ? "×" : "!"} ${notice.title}`
+      return base
+    }
     if (kind() === "cancel" || props.gate) return ""
     if (kind() === "question") return `${props.cancelKey} dismiss`
     return store.running() ? `${props.cancelKey} cancel` : ""

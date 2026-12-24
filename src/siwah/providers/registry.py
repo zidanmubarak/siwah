@@ -239,11 +239,16 @@ class RoleRouter:
                         if reconnect_limit > 0 and attempt >= reconnect_limit - 1:
                             break
                     else:
-                        # Non-timeout failures after partial output stay
-                        # terminal when reconnect is disabled: replaying them
-                        # could duplicate already-visible content. A timeout is
-                        # recoverable because the partial preview is reset.
-                        if started and exc.code != "provider_timeout":
+                        # Retryable in-band stream failures (overload, rate
+                        # limit, truncated stream) are safe to replay after a
+                        # reset when no tool call has executed: partial text is
+                        # only a preview and is cleared before the next attempt.
+                        resettable_stream = exc.code in {
+                            "provider_stream_error",
+                            "provider_rate_limited",
+                            "provider_unavailable",
+                        }
+                        if started and exc.code != "provider_timeout" and not resettable_stream:
                             break
                         if exc.code == "provider_timeout":
                             timeout_attempts += 1
@@ -299,7 +304,13 @@ class RoleRouter:
                 continue
             if last_error is not None and not last_error.retryable:
                 break
-            if started and last_error is not None and last_error.code != "provider_timeout":
+            resettable_codes = {
+                "provider_timeout",
+                "provider_stream_error",
+                "provider_rate_limited",
+                "provider_unavailable",
+            }
+            if started and last_error is not None and last_error.code not in resettable_codes:
                 break
             if started:
                 # Switching providers after a timeout would duplicate the

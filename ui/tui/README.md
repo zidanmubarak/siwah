@@ -46,9 +46,10 @@ Environment:
 - Streaming markdown (headings, ordered/unordered/task lists, quotes, fenced and
   inline code, bold, italic, strikethrough, links) with reasoning folds and
   inline tool cards: a short command/path summary, an 8-line preview, and
-  click-anywhere expansion per card (up to 1,000 lines). Tool headers are bold;
-  `read_file` output uses syntax-highlighted code. One-line reasoning is plain
-  text without a fold.
+  header-click expansion per card (up to 1,000 lines); expanded shell output
+  has a copy control. Tool headers are bold; `read_file` output uses
+  syntax-highlighted code. One-line reasoning is plain text without a fold;
+  collapsed multi-line reasoning shows its line count.
 - Custom motion language: a `▁▂▃▄` dune pulse for running tools and reasoning,
   and a moving sand wave beside the model in the status bar while a run is
   active.
@@ -60,8 +61,8 @@ Environment:
   `/` fuzzy command palette; `@` workspace file completion;
   `!` direct shell; `#` quick memory note; Tab build/plan; Ctrl+P command palette;
   Ctrl+R history; Esc cancels the run; Ctrl+C copies a transcript or prompt
-  selection and never exits. Use `/quit` to exit siwah. Click anywhere in a tool
-  card to expand or collapse it.
+  selection and never exits. Use `/quit` to exit siwah. Click a tool card header
+  to expand or collapse it.
 - Image paste: Ctrl+V, Cmd+V, or Ctrl+Shift+V reads the host clipboard when the
   terminal forwards it; binary image paste and pasted image paths also work. If
   the terminal intercepts the shortcut, run `/paste-image` or paste the image
@@ -78,7 +79,11 @@ Environment:
 - Unified diff below 120 columns, side-by-side at 120+ columns.
 - `@` file completion works before the first session; the launcher pins the
   workspace to the directory where `siwah` was invoked.
-- Live todo/plan panel when terminal width is at least 100.
+- Long transcripts render the latest 180 messages first, with a clickable
+  earlier-messages row to load older pages. While scrolled away the activity
+  line shows the scroll percentage and any off-screen run notice.
+- Live todo/plan panel when terminal width is at least 100; it hides itself
+  once every task is done.
 - `/connect` lists configured providers, explains where provider config lives,
   and masks typed or pasted API keys as `*` (the key is never rendered).
 - Panels: sessions, models, cost, evolve, checkpoints, skills, memory, connect,

@@ -703,7 +703,31 @@ def _http_error(
 
 def _stream_error(error: Any, *, secrets: tuple[str, ...] = ()) -> ProviderError:
     message = str(error.get("message") or error) if isinstance(error, dict) else str(error)
-    return ProviderError(_redact(message, secrets), code="provider_stream_error", retryable=False)
+    kind = ""
+    code_value = ""
+    if isinstance(error, dict):
+        kind = str(error.get("type") or "").lower()
+        code_value = str(error.get("code") or "").lower()
+        nested = error.get("error")
+        if isinstance(nested, dict):
+            kind = kind or str(nested.get("type") or "").lower()
+            code_value = code_value or str(nested.get("code") or "").lower()
+    marker = f"{kind} {code_value} {message.casefold()}"
+    code = "provider_stream_error"
+    retryable = False
+    if any(token in marker for token in ("rate_limit", "rate limit", "too_many", "too many")):
+        code = "provider_rate_limited"
+        retryable = True
+    elif any(
+        token in marker
+        for token in ("overloaded", "server_error", "internal", "api_error", "unavailable")
+    ):
+        code = "provider_unavailable"
+        retryable = True
+    elif "timeout" in marker or "timed out" in marker:
+        code = "provider_timeout"
+        retryable = True
+    return ProviderError(_redact(message, secrets), code=code, retryable=retryable)
 
 
 def _credential_values(headers: dict[str, str]) -> tuple[str, ...]:
