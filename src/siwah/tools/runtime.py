@@ -7,6 +7,7 @@ import contextlib
 import html
 import ipaddress
 import re
+import shlex
 from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin
@@ -116,6 +117,10 @@ class BashTool(Tool):
     name = "bash"
     description = (
         "Run a shell command in the workspace and return its combined output. "
+        "Every call starts in the workspace root; the working directory is not "
+        "shared between calls. Use workspace-relative paths and pass workdir for "
+        "a subdirectory instead of prefixing the command with cd. Do not cd to "
+        "the workspace root or an absolute path to it. "
         "Commands use POSIX/bash syntax (Git Bash on Windows when available). "
         "Use background=true for servers and watchers."
     )
@@ -123,6 +128,10 @@ class BashTool(Tool):
     parameters = object_schema(
         {
             "command": string_property("Shell command to run."),
+            "workdir": string_property(
+                "Optional subdirectory relative to the workspace root. Prefer this "
+                "over a leading cd in the command."
+            ),
             "timeout_s": integer_property("Timeout in seconds (default 300, max 600).", 300),
             "background": {
                 "type": "boolean",
@@ -134,6 +143,7 @@ class BashTool(Tool):
 
     async def run(self, context: ToolContext, **arguments: Any) -> ToolResult:
         command = str(arguments["command"])
+        raw_workdir = str(arguments.get("workdir") or "").strip()
         shown_command = redact_secrets(command)
         excluded_env = (
             {
@@ -144,16 +154,29 @@ class BashTool(Tool):
             if context.router is not None
             else set()
         )
+        preview = f"$ (in {raw_workdir}) {shown_command}" if raw_workdir else f"$ {shown_command}"
         allowed, reason = await context.authorize(
             PermissionRequest(
                 tool=self.name,
                 kind="bash",
                 command=command,
-                preview=f"$ {shown_command}",
+                preview=preview,
             )
         )
         if not allowed:
             return ToolResult.failure(reason or "Command denied", error_kind="policy")
+        workspace_root = context.workspace.resolve()
+        cwd = workspace_root
+        if raw_workdir:
+            candidate = Path(raw_workdir)
+            if candidate.is_absolute():
+                return ToolResult.failure("workdir must be relative to the workspace root")
+            resolved = (workspace_root / candidate).resolve()
+            if resolved != workspace_root and workspace_root not in resolved.parents:
+                return ToolResult.failure("workdir must stay inside the workspace")
+            if not resolved.is_dir():
+                return ToolResult.failure(f"workdir does not exist: {raw_workdir}")
+            cwd = resolved
         if bool(arguments.get("background")):
             if context.sandbox is not None:
                 return ToolResult.failure(
@@ -169,6 +192,7 @@ class BashTool(Tool):
                     tool_call_id=context.tool_call_id,
                     emit=context.emit,
                     excluded_env=excluded_env,
+                    cwd=cwd,
                 )
             except RuntimeError as exc:
                 return ToolResult.failure(redact_secrets(str(exc)))
@@ -194,7 +218,7 @@ class BashTool(Tool):
                 exit_code, output = await backend.run_terminal(
                     context.session_id,
                     command,
-                    cwd=str(context.workspace),
+                    cwd=str(cwd),
                     timeout_s=timeout,
                 )
             except Exception as exc:
@@ -216,7 +240,12 @@ class BashTool(Tool):
                 output or "(no output)", data={"exit_code": 0, "remote": True}
             )
         if context.sandbox is not None:
-            sandboxed = await context.sandbox.shell(command, timeout_s=timeout)
+            sandbox_command = (
+                command
+                if cwd == workspace_root
+                else f"cd -- {shlex.quote(raw_workdir)} && {command}"
+            )
+            sandboxed = await context.sandbox.shell(sandbox_command, timeout_s=timeout)
             return ToolResult(
                 ok=sandboxed.ok,
                 output=redact_secrets(sandboxed.output),
@@ -231,7 +260,7 @@ class BashTool(Tool):
             )
         process = await asyncio.create_subprocess_exec(
             *captured_argv(shell_argv(command)),
-            cwd=str(context.workspace),
+            cwd=str(cwd),
             env=safe_environment(excluded_env),
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,

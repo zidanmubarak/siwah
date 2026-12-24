@@ -79,6 +79,7 @@ class JobManager:
         tool_call_id: str | None = None,
         emit: JobEmitter | None = None,
         excluded_env: Collection[str] = (),
+        cwd: Path | str | None = None,
     ) -> Job:
         if (
             len([job for job in self.jobs.values() if job.status == "running"])
@@ -87,7 +88,7 @@ class JobManager:
             raise RuntimeError(f"maximum background jobs ({self.config.max_jobs}) reached")
         process = await asyncio.create_subprocess_exec(
             *captured_argv(shell_argv(command)),
-            cwd=str(self.cwd),
+            cwd=str(Path(cwd) if cwd is not None else self.cwd),
             env=self.environment
             if self.environment is not None
             else safe_environment(excluded_env),

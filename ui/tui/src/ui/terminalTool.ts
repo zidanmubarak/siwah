@@ -58,7 +58,7 @@ export function terminalDuration(
 /** Keep shell commands quiet in the ledger, independent of terminal width. */
 export const LEDGER_SHELL_PREVIEW_CELLS = 52
 
-/** Display only: abbreviate a literal leading workspace cd, never rewrite the executed command. */
+/** Display only: replace a leading cd with a compact directory prefix. Never rewrite the executed command. */
 export function ledgerShellPreview(command: string, cwd?: string): string {
   const match =
     /^cd[ \t]+(?:--[ \t]+)?(?:"([^"\r\n$`\\!]+)"|'([^'\r\n]+)'|([^\s"'`$;&|<>()[\]{}*?\\!]+))[ \t]*&&[ \t]*(.+)$/s.exec(
@@ -67,19 +67,27 @@ export function ledgerShellPreview(command: string, cwd?: string): string {
   if (!match) return command
   const path = match[1] ?? match[2] ?? match[3]
   const rest = match[4]
-  if (!path || !rest?.trim() || !/^(?:\/|[A-Za-z]:[\\/])/.test(path)) return command
-  const windows = /^[A-Za-z]:[\\/]/.test(cwd ?? "") || /^[A-Za-z]:[\\/]/.test(path)
-  const normalize = (value: string) => {
-    const slash = windows ? value.replace(/\\/g, "/").replace(/^\/([A-Za-z])(?=\/)/, "$1:") : value
-    const trimmed = slash.replace(/\/+$/, "") || "/"
-    return windows ? trimmed.toLowerCase() : trimmed
+  if (!path || !rest?.trim()) return command
+  const absolute = /^(?:\/|[A-Za-z]:[\\/])/.test(path)
+  if (absolute) {
+    const windows = /^[A-Za-z]:[\\/]/.test(cwd ?? "") || /^[A-Za-z]:[\\/]/.test(path)
+    const normalize = (value: string) => {
+      const slash = windows
+        ? value.replace(/\\/g, "/").replace(/^\/([A-Za-z])(?=\/)/, "$1:")
+        : value
+      const trimmed = slash.replace(/\/+$/, "") || "/"
+      return windows ? trimmed.toLowerCase() : trimmed
+    }
+    if (cwd && normalize(path) === normalize(cwd)) return rest
+    // Keep a different/unknown directory visible, but never let a long path hide the command.
+    const parts = path.replace(/\\/g, "/").replace(/\/+$/, "").split("/")
+    const leaf = parts[parts.length - 1]
+    const short = leaf && leaf.length <= 16 ? `…/${leaf}` : "…"
+    return `${short} › ${rest}`
   }
-  if (cwd && normalize(path) === normalize(cwd)) return rest
-  // Keep a different/unknown directory visible, but never let a long path hide the command.
-  const parts = path.replace(/\\/g, "/").replace(/\/+$/, "").split("/")
-  const leaf = parts[parts.length - 1]
-  const short = leaf && leaf.length <= 16 ? `…/${leaf}` : "…"
-  return `cd ${short} && ${rest}`
+  if (path.startsWith(".") || path.includes("/.") || /[\\*?[\]]/.test(path)) return command
+  const short = path.replace(/\/+$/, "")
+  return short ? `${short} › ${rest}` : command
 }
 
 export function ledgerAction(action: string, toolName: string): string {

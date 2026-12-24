@@ -84,10 +84,11 @@ test("shell previews omit only a literal cd to the current workspace", () => {
   expect(ledgerShellPreview("cd -- '/home/me/repo' && git status", "/home/me/repo")).toBe(
     "git status",
   )
-  expect(ledgerShellPreview("cd /other/project && pytest -q", cwd)).toBe(
-    "cd …/project && pytest -q",
+  expect(ledgerShellPreview("cd /other/project && pytest -q", cwd)).toBe("…/project › pytest -q")
+  expect(ledgerShellPreview("cd /other/project && pytest -q")).toBe("…/project › pytest -q")
+  expect(ledgerShellPreview("cd lacak-v4 && sed -n '1,80p' index.html", cwd)).toBe(
+    "lacak-v4 › sed -n '1,80p' index.html",
   )
-  expect(ledgerShellPreview("cd /other/project && pytest -q")).toBe("cd …/project && pytest -q")
   for (const command of [
     "cd $HOME && ls",
     "cd .. && ls",

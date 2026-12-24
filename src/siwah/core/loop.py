@@ -209,6 +209,9 @@ def _arguments_summary(name: str, arguments: dict[str, Any]) -> str:
     if name == "bash":
         command = arguments.get("command")
         if isinstance(command, str) and command:
+            workdir = arguments.get("workdir")
+            if isinstance(workdir, str) and workdir.strip():
+                return f"$ cd {workdir.strip()} && {command}"
             return f"$ {command}"
     return json.dumps(arguments, ensure_ascii=False)[:500]
 
