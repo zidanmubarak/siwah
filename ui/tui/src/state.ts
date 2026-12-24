@@ -77,6 +77,7 @@ export type ToolView = {
   output: string
   error: string | null
   durationMs: number | null
+  startedAt?: number
   edited?: boolean
   children?: ChildProgress[]
   backgroundJob?: BackgroundJobProgress
@@ -2551,6 +2552,7 @@ export class TuiStore {
           output: "",
           error: null,
           durationMs: null,
+          startedAt: Date.parse(event.ts) || Date.now(),
         }
         // A hydrated call already owns its persisted output/status. Replaying
         // tool.start must not duplicate it or turn a completed tool into running.

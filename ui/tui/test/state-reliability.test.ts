@@ -511,6 +511,15 @@ test("successful abort waits for a final event before declaring completion", asy
   expect(store.cancelling()).toBe(false)
 })
 
+test("tool.start records a start timestamp for elapsed display", () => {
+  const store = ready()
+  event(store, 1, "message.start", { message_id: "m", role: "assistant" })
+  event(store, 2, "tool.start", { message_id: "m", tool_call_id: "call", name: "bash" })
+  const startedAt = store.messages()[0]?.toolCalls[0]?.startedAt
+  expect(startedAt).toBeGreaterThan(0)
+  expect(startedAt).toBeLessThanOrEqual(Date.now())
+})
+
 test("cancel reconciles a lost terminal event using the daemon's live session status", async () => {
   let lookups = 0
   const store = ready({

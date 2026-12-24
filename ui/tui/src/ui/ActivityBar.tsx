@@ -1,8 +1,9 @@
 import { createEffect, createMemo, createSignal, onCleanup, Show } from "solid-js"
-import { clipCells } from "../util"
+import { clipCells, toolCallSummary } from "../util"
 import { useDimensions, useStore, useTheme } from "./context"
 import { Spark } from "./Motion"
 import { advanceRunClock, elapsedLabel, type RunClock } from "./spark"
+import { ledgerShellPreview } from "./terminalTool"
 
 /** One activity line; no repeated spinner rows in the streaming transcript. */
 export function ActivityBar(props: {
@@ -79,8 +80,16 @@ export function ActivityBar(props: {
     while (index >= 0 && messages[index].role !== "assistant") index -= 1
     const active = messages[index]
     const tools = active?.toolCalls.filter((tool) => tool.status === "running") ?? []
-    if (tools.length > 0)
-      return `running ${tools[0]?.name}${tools.length > 1 ? ` +${tools.length - 1}` : ""}`
+    if (tools.length > 0) {
+      const first = tools[0]
+      const more = tools.length > 1 ? ` +${tools.length - 1}` : ""
+      const command = toolCallSummary("bash", first?.summary ?? "").replace(/^\$\s*/, "")
+      const detail =
+        first?.name === "bash" && command
+          ? ledgerShellPreview(command.split(/\r?\n/, 1)[0]?.trim() ?? "", store.session()?.cwd)
+          : ""
+      return `running ${first?.name ?? "tool"}${more}${detail ? ` · ${detail}` : ""}`
+    }
     if (active?.streaming && active.content) return "writing response"
     if (active?.streaming && active.reasoning) return "thinking"
     return "waiting for model"

@@ -1,11 +1,12 @@
 import type { BoxRenderable, MouseEvent } from "@opentui/core"
-import { createMemo, createSignal, Index, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, Index, onCleanup, Show } from "solid-js"
 import type { DiffBlock, ToolView } from "../state"
 import { clipCells, clipLines, fileType, toolCallSummary } from "../util"
 import { ActorDetail } from "./ActorDetail"
 import { CodeBlock, CopyControl } from "./CodeBlock"
 import { useDimensions, useStore, useTheme } from "./context"
 import { DiffView, parseUnifiedDiff } from "./DiffView"
+import { elapsedLabel } from "./spark"
 
 import {
   LEDGER_SHELL_PREVIEW_CELLS,
@@ -50,6 +51,17 @@ export function ToolCard(props: { tool: ToolView; diff?: DiffBlock; alternate?: 
   const expanded = () => store.isToolExpanded(props.tool.id)
   const status = () => terminalStatus(props.tool.status)
   const statusColor = () => theme[status().tone]
+  const [clock, setClock] = createSignal(Date.now())
+  createEffect(() => {
+    if (props.tool.status !== "running" || props.tool.startedAt === undefined) return
+    setClock(Date.now())
+    const timer = setInterval(() => setClock(Date.now()), 1000)
+    onCleanup(() => clearInterval(timer))
+  })
+  const elapsed = () => {
+    if (props.tool.status !== "running" || props.tool.startedAt === undefined) return ""
+    return elapsedLabel(props.tool.startedAt, clock())
+  }
   const metadata = (): string => {
     const state = props.tool.status
     const duration = terminalDuration(props.tool.durationMs, state)
@@ -59,7 +71,13 @@ export function ToolCard(props: { tool: ToolView; diff?: DiffBlock; alternate?: 
       (props.tool.status === "error" && Boolean(props.tool.error?.trim()))
     const disclosure = hasDetail ? (expanded() ? "▾" : "▸") : ""
     const value = [
-      state === "ok" ? (expanded() || theme.name === "mono" ? "done" : "") : state,
+      state === "ok"
+        ? expanded() || theme.name === "mono"
+          ? "done"
+          : ""
+        : state === "running" && elapsed()
+          ? `running ${elapsed()}`
+          : state,
       duration,
       disclosure,
     ]
@@ -116,6 +134,14 @@ export function ToolCard(props: { tool: ToolView; diff?: DiffBlock; alternate?: 
   const outputLines = createMemo(() => {
     const output = (props.tool.output || "").replace(/\r/g, "").replace(/\n+$/, "")
     return output ? output.split("\n") : []
+  })
+  const liveTail = createMemo(() => {
+    if (props.tool.status !== "running" || expanded()) return []
+    const output = outputLines()
+    if (output.length === 0) return []
+    return output
+      .slice(-2)
+      .map((line) => clipCells(line.trimEnd() || " ", Math.max(1, bodyWidth() - 2)))
   })
   const hasError = () => props.tool.status === "error" && Boolean(props.tool.error?.trim())
   const canExpand = () =>
@@ -247,6 +273,24 @@ export function ToolCard(props: { tool: ToolView; diff?: DiffBlock; alternate?: 
           <text fg={theme.text} wrapMode="word">
             {target() || " "}
           </text>
+        </box>
+      </Show>
+      <Show when={liveTail().length > 0}>
+        <box
+          id={`tool-live-${props.tool.id}`}
+          flexDirection="column"
+          backgroundColor={theme.panel}
+          marginLeft={4}
+          paddingLeft={1}
+          minWidth={0}
+        >
+          <Index each={liveTail()}>
+            {(line) => (
+              <text fg={theme.muted} wrapMode="none">
+                {line()}
+              </text>
+            )}
+          </Index>
         </box>
       </Show>
       <Index each={props.tool.children ?? []}>

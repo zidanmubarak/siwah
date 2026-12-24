@@ -983,6 +983,58 @@ test("context dialog shows a section breakdown", async () => {
   }
 })
 
+test("running bash activity names its directory and command preview", async () => {
+  const store = readyStore()
+  store.session({
+    id: "ses_activity",
+    cwd: "D:/work/project",
+    model: "mock/model-a",
+    mode: "build",
+    title: "activity",
+    status: "running",
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+    metadata: {},
+    last_event_seq: 0,
+  })
+  store.running(true)
+  store.messages([
+    {
+      id: "m1",
+      role: "assistant",
+      content: "",
+      reasoning: "",
+      streaming: true,
+      reasoningOpen: false,
+      createdAt: "2026-01-01T00:00:00Z",
+      toolCalls: [
+        {
+          id: "call_bash",
+          name: "bash",
+          summary: "$ cd lacak-v4 && npm test",
+          status: "running",
+          output: "",
+          error: null,
+          durationMs: null,
+        },
+      ],
+      diffs: [],
+    },
+  ])
+  const setup = await testRender(() => <App store={store} initialize={false} />, {
+    width: 120,
+    height: 28,
+  })
+  try {
+    await setup.renderOnce()
+    const frame = setup.captureCharFrame()
+    expect(frame).toContain("running bash")
+    expect(frame).toContain("lacak-v4 › npm test")
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
 test("doctor dialog shows config warnings", async () => {
   const store = readyStore()
   store.meta((current) =>

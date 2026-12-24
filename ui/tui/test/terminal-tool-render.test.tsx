@@ -28,6 +28,32 @@ function tool(overrides: Partial<ToolView> = {}): ToolView {
   }
 }
 
+test("running tool shows elapsed seconds and a live output tail until expanded", async () => {
+  const store = ready()
+  const running = tool({
+    status: "running",
+    durationMs: null,
+    startedAt: Date.now() - 2500,
+    output: "first line\nsecond line\nthird line\n",
+  })
+  const setup = await testRender(() => <ToolCard tool={running} />, { width: 90, height: 16 })
+  try {
+    await setup.renderOnce()
+    const frame = setup.captureCharFrame()
+    expect(frame).toContain("running 2s")
+    expect(setup.renderer.root.findDescendantById("tool-live-terminal")).toBeDefined()
+    expect(frame).toContain("second line")
+    expect(frame).toContain("third line")
+    expect(frame).not.toContain("first line")
+    store.toggleTool("terminal")
+    await setup.renderOnce()
+    expect(setup.renderer.root.findDescendantById("tool-live-terminal")).toBeUndefined()
+    expect(setup.captureCharFrame()).toContain("first line")
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
 test("collapsed shell output uses a single header and opens without replacing the tool", async () => {
   const store = ready()
   const setup = await testRender(() => <ToolCard tool={tool()} />, { width: 90, height: 16 })
