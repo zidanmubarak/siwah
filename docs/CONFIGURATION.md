@@ -609,6 +609,11 @@ enabled = true
 - `siwah doctor` and the TUI `/doctor` dialog print advisory config warnings for
   unbounded interactive runs, oversized inline tool history, late or uncapped
   compaction, and `effort = max`. Warnings do not change the exit status.
+- The default system prompt recovers intent from brief or vague requests:
+  infer the likely goal from conversation and repository evidence, make
+  reversible assumptions, and deliver a complete result instead of stopping for
+  avoidable clarification. Clarify only when a missing choice changes
+  architecture, public API, data safety, or is expensive to undo.
 - After an abrupt daemon stop, startup settles dangling tool calls and
   automatically resumes the interrupted run once as a continuation. A repeated
   interruption on the same session falls back to a `run_interrupted` error

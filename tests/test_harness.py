@@ -555,6 +555,18 @@ def test_instruction_files_expand_at_imports_and_skip_fences(tmp_path: Path, mon
     assert "@docs/architecture.md" in context
 
 
+def test_default_prompt_recovers_intent_from_vague_requests(tmp_path: Path, monkeypatch):
+    use_home(monkeypatch, tmp_path)
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    prompt = build_system_prompt(workspace)
+    assert "Intent recovery and ambiguous requests" in prompt
+    assert "vague, or incomplete requests" in prompt
+    assert "reasonable, reversible assumption" in prompt
+    assert "Never use a vague prompt as an excuse" in prompt
+    assert "never silently substitute your own goal" in prompt
+
+
 def test_sticky_user_and_project_rules_are_loaded(tmp_path: Path, monkeypatch):
     use_home(monkeypatch, tmp_path)
     root = ensure_harness()
