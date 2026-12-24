@@ -138,7 +138,7 @@ class ContextConfig(BaseModel):
 
     keep_recent_tool_results: int = 8
     auto_compact_percent: float = 65.0
-    max_context_tokens: int | None = 150_000
+    max_context_tokens: int | None = None
     summary_max_chars: int = 32_000
 
 
@@ -458,7 +458,6 @@ max_repair_steps = 3
 [context]
 keep_recent_tool_results = 8
 auto_compact_percent = 65
-max_context_tokens = 150000
 
 [checkpoints]
 enabled = true

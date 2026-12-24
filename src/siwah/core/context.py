@@ -17,9 +17,14 @@ from .types import Message, ToolSpec
 
 STUB_PREFIX = "[tool output omitted from context; handle="
 IMAGE_HISTORY_USER_MESSAGES = 3
-MAX_TOOL_ARGUMENT_CHARS = 160
-MAX_TOOL_ARGUMENTS_CHARS = 800
 OMITTED_IMAGE_PREFIX = "[earlier image omitted from context; re-paste if needed:"
+# Keep a working set of recent tool results proportional to the context budget.
+# The count setting is a floor, not a trigger: pruning runs in cache-friendly
+# batches only after inline results exceed the high watermark and stops at the
+# low watermark (or the floor, whichever keeps more).
+TOOL_PRUNE_HIGH_RATIO = 0.35
+TOOL_PRUNE_LOW_RATIO = 0.22
+MIN_INLINE_TOOL_RESULTS = 64
 
 
 def estimate_tokens(value: str) -> int:
@@ -93,37 +98,13 @@ def is_stub(content: str | None) -> bool:
     return bool(content and content.startswith(STUB_PREFIX))
 
 
-def _clip_argument(value: object) -> tuple[object, bool]:
-    if isinstance(value, str):
-        if len(value) <= MAX_TOOL_ARGUMENT_CHARS:
-            return value, False
-        kept = len(value) - MAX_TOOL_ARGUMENT_CHARS
-        return value[:MAX_TOOL_ARGUMENT_CHARS] + f"… [pruned {kept} chars]", True
-    if isinstance(value, list):
-        changed = False
-        items = []
-        for item in value:
-            clipped, item_changed = _clip_argument(item)
-            items.append(clipped)
-            changed = changed or item_changed
-        return items, changed
-    if isinstance(value, dict):
-        changed = False
-        mapping = {}
-        for key, item in value.items():
-            clipped, item_changed = _clip_argument(item)
-            mapping[key] = clipped
-            changed = changed or item_changed
-        return mapping, changed
-    return value, False
-
-
 def _prune_tool_call_arguments(messages: list[Message], pruned_ids: set[str]) -> None:
-    """Shrink arguments of tool calls whose results are already stubs.
+    """Replace arguments of tool calls whose results are already stubs.
 
-    Tool-call arguments are resent on every request. Large historical writes
-    and edits otherwise become a silent, growing prompt cost even after their
-    results are pruned.
+    Tool-call arguments are resent on every request. Keeping even a clipped
+    copy of hundreds of historical arguments is a large silent prompt cost, and
+    the model rarely benefits from those fragments. A tiny marker preserves the
+    call structure while letting the provider protocol stay valid.
     """
 
     if not pruned_ids:
@@ -134,16 +115,8 @@ def _prune_tool_call_arguments(messages: list[Message], pruned_ids: set[str]) ->
         for call in message.tool_calls:
             if call.id not in pruned_ids:
                 continue
-            clipped, changed = _clip_argument(call.arguments)
-            if not isinstance(clipped, dict):
-                clipped = {"value": clipped}
-            rendered = json.dumps(clipped, ensure_ascii=False, separators=(",", ":"))
-            if len(rendered) > MAX_TOOL_ARGUMENTS_CHARS:
-                clipped = {"_pruned": rendered[: MAX_TOOL_ARGUMENTS_CHARS - 20] + "…"}
-                changed = True
-            if changed or call.raw_arguments is not None:
-                call.arguments = clipped
-                call.raw_arguments = None
+            call.arguments = {"_pruned": True}
+            call.raw_arguments = None
 
 
 def _prune_old_images(messages: list[Message]) -> None:
@@ -170,12 +143,24 @@ def _prune_old_images(messages: list[Message]) -> None:
         ]
 
 
+def _apply_tool_prune(messages: list[Message], prune: list[int]) -> int:
+    pruned_ids: set[str] = set()
+    for index in prune:
+        message = messages[index]
+        call_id = message.tool_call_id or f"tool_{index}"
+        pruned_ids.add(call_id)
+        message.content = tool_stub(call_id)
+    _prune_tool_call_arguments(messages, pruned_ids)
+    _prune_old_images(messages)
+    return len(prune)
+
+
 def prune_tool_messages(
     messages: list[Message], keep_recent: int, *, high_water: int | None = None
 ) -> int:
     """Replace old tool results with reopenable stubs.
 
-    Also prunes image payloads from older user turns and shrinks historical
+    Also prunes image payloads from older user turns and replaces historical
     tool-call arguments whose results are stubbed. Mutates the supplied
     in-memory messages; the database keeps the full result and attachments.
 
@@ -198,15 +183,53 @@ def prune_tool_messages(
         if keep_recent > 0 and (threshold <= 0 or len(indexes) > threshold)
         else (indexes if keep_recent <= 0 else [])
     )
-    pruned_ids: set[str] = set()
-    for index in prune:
-        message = messages[index]
-        call_id = message.tool_call_id or f"tool_{index}"
-        pruned_ids.add(call_id)
-        message.content = tool_stub(call_id)
-    _prune_tool_call_arguments(messages, pruned_ids)
-    _prune_old_images(messages)
-    return len(prune)
+    return _apply_tool_prune(messages, prune)
+
+
+def prune_tool_messages_to_budget(
+    messages: list[Message],
+    keep_recent: int,
+    *,
+    context_window: int,
+) -> int:
+    """Prune old tool results only when their token budget is exceeded.
+
+    `keep_recent` is a hard floor: never prune below that many inline results.
+    When the context window is known, the tool-result working set may grow up
+    to `TOOL_PRUNE_HIGH_RATIO` of the window; once crossed, the oldest results
+    are stubbed in one batch until the inline set fits
+    `TOOL_PRUNE_LOW_RATIO` or only the floor remains. A large count cap still
+    bounds pathological runs of tiny results.
+    """
+
+    inline = [
+        (index, estimate_tokens(message.content or ""))
+        for index, message in enumerate(messages)
+        if message.role == "tool" and not is_stub(message.content)
+    ]
+    if not inline:
+        _prune_old_images(messages)
+        return 0
+    keep = max(0, keep_recent)
+    high_tokens = max(1, int(context_window * TOOL_PRUNE_HIGH_RATIO))
+    low_tokens = max(1, int(context_window * TOOL_PRUNE_LOW_RATIO))
+    count_cap = max(MIN_INLINE_TOOL_RESULTS, keep * 4)
+    total_tokens = sum(tokens for _, tokens in inline)
+    if total_tokens <= high_tokens and len(inline) <= count_cap:
+        _prune_old_images(messages)
+        return 0
+    remaining_tokens = total_tokens
+    remaining_count = len(inline)
+    prune: list[int] = []
+    for index, tokens in inline:
+        if remaining_count <= keep:
+            break
+        if remaining_tokens <= low_tokens and remaining_count <= count_cap:
+            break
+        prune.append(index)
+        remaining_tokens -= tokens
+        remaining_count -= 1
+    return _apply_tool_prune(messages, prune)
 
 
 def cache_friendly_high_water(keep_recent: int) -> int:
@@ -461,9 +484,19 @@ class ContextManager:
     def __init__(self, config: ContextConfig) -> None:
         self.config = config
 
-    def prune(self, messages: list[Message]) -> int:
+    def prune(self, messages: list[Message], *, context_window: int | None = None) -> int:
         keep = self.config.keep_recent_tool_results
-        return prune_tool_messages(messages, keep, high_water=cache_friendly_high_water(keep))
+        if context_window and context_window > 0:
+            return prune_tool_messages_to_budget(messages, keep, context_window=context_window)
+        # Unknown provider window: do not fall back to aggressive count pruning,
+        # which destroys working memory on large refactors. Keep a generous
+        # safety floor and only prune extreme transcript sizes.
+        fallback_keep = max(keep, 40)
+        return prune_tool_messages(
+            messages,
+            fallback_keep,
+            high_water=max(cache_friendly_high_water(keep), fallback_keep + 20),
+        )
 
     def state(
         self,
@@ -558,6 +591,7 @@ __all__ = [
     "merge_compaction_summary",
     "parse_summary_sections",
     "prune_tool_messages",
+    "prune_tool_messages_to_budget",
     "read_tool_output",
     "should_compact",
     "summarize_text",

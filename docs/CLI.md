@@ -652,10 +652,8 @@ siwah doctor
 
 Report the version, home, config, kernel manifest, budget, evolution settings,
 auth file, harness, project-local counts, providers, state database, artifacts,
-logs, TUI binary, Bun, and main model. Cost and reliability config warnings are
-printed for unbounded interactive runs, oversized tool history, late or
-uncapped context compaction, and `effort = max`. Exit 1 when a problem is
-detected.
+logs, TUI binary, Bun, and main model. Advisory config warnings are printed when
+`context.auto_compact_percent` is above 85. Exit 1 when a problem is detected.
 
 ## `clean`
 

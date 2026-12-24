@@ -3,6 +3,15 @@
 All notable public changes are recorded here. The format follows Keep a
 Changelog, and the project uses semantic versioning.
 
+## [Unreleased]
+
+### Fixed
+
+- Rework context pruning to preserve working memory: inline tool results are pruned in cache-friendly batches only when they exceed a budget proportional to the provider context window, `keep_recent_tool_results` is a floor, and historical pruned tool-call arguments collapse to a tiny marker. This stops long codebase inspections from becoming a re-read loop.
+- Use the provider's reported context window by default again: `context.max_context_tokens` is now unset unless explicitly configured.
+- Add working-memory guidance and non-blocking exploration reminders for runs that inspect files without editing; no new step cap or hard exploration stop is added. Interactive runs keep `interactive_max_steps = 0` (no cap).
+- Clarify that `execute_code` is for computation and batched tool calls, not a file-reading substitute, and default tool guidance points model inspection to `read_file`, `tool_output`, and scoped searches.
+
 ## [1.6.1] — 2026-12-24
 
 ### Fixed

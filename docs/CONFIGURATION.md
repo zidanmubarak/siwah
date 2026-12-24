@@ -579,19 +579,21 @@ commands require their own shell approval, even in `auto-edit` mode.
 [context]
 keep_recent_tool_results = 8
 auto_compact_percent = 65
-max_context_tokens = 150000
+# max_context_tokens = 200000  # optional override; unset uses the provider window
 summary_max_chars = 32000
 
 [checkpoints]
 enabled = true
 ```
 
-- `keep_recent_tool_results` controls how many recent tool results stay inline
-  before older ones are pruned to stubs. Pruning happens in cache-friendly
-  batches: inline results can grow by half the window (plus two) before the
-  window drops back, so most turns keep an append-only prompt prefix. Old
-  tool-call arguments are shortened and image payloads outside the last three
-  user messages are replaced in model context by a short note.
+- `keep_recent_tool_results` sets the floor of recent tool results kept inline.
+  Older results are pruned in cache-friendly batches only when the estimated
+  inline tool-result working set exceeds roughly 35% of the effective context
+  window; pruning drops to about 22% (or the floor) so the model keeps its
+  working memory on a large window instead of re-reading files. Historical
+  tool-call arguments whose results are stubbed collapse to a tiny marker, and
+  image payloads outside the last three user messages are replaced in model
+  context by a short note.
 - `auto_compact_percent` defaults to `65` of the effective context window and
   is the threshold at which siwah compacts automatically. The TUI shows
   `compact` and a warning color at that point.
@@ -599,16 +601,22 @@ enabled = true
   from the deterministic fallback, and the previous checkpoint is preserved
   under `## Previous context`. Manual `siwah compact`/`/compact` uses the same
   validation.
-- `max_context_tokens` defaults to `150000` and caps the effective context
-  window, even when the model advertises a larger one. Raise it explicitly for
-  tasks that need a larger window.
+- `max_context_tokens` is unset by default, so the effective context window is
+  the provider's reported model window. Set it only when you intentionally want
+  a smaller cap than the provider advertises.
 - `/context` reports the active request estimate with separate sections for
   tool-call arguments, inline or stubbed tool results, recent images, and the
   compacted summary. `/cost` reports cache-hit percentage, uncached input, and
   average input per step alongside provider cost and allowance.
-- `siwah doctor` and the TUI `/doctor` dialog print advisory config warnings for
-  unbounded interactive runs, oversized inline tool history, late or uncapped
-  compaction, and `effort = max`. Warnings do not change the exit status.
+- `siwah doctor` and the TUI `/doctor` dialog print an advisory config warning
+  when `auto_compact_percent` is above 85. Warnings do not change the exit
+  status.
+- The default system prompt includes working-memory guidance for long tasks:
+  inspect large files with targeted ranges and search tools instead of loading
+  everything, keep a todo list, use `tool_output` instead of repeating pruned
+  reads, and start producing the deliverable after roughly 10-15 inspection
+  steps. Repeated inspection without edits earns a runtime reminder, never a
+  hard step cap.
 - The default system prompt recovers intent from brief or vague requests:
   infer the likely goal from conversation and repository evidence, make
   reversible assumptions, and deliver a complete result instead of stopping for

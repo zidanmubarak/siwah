@@ -1300,7 +1300,10 @@ class DaemonRuntime:
             for spec in specs
         )
         messages = self.store.get_context_messages(session.id)
-        ContextManager(self.config.context).prune(messages)
+        usage = self.usage(session)
+        ContextManager(self.config.context).prune(
+            messages, context_window=usage.get("context_window")
+        )
         counts = {"user": 0, "assistant": 0, "system": 0}
         messages_tokens = 0
         tool_call_tokens = 0
@@ -1403,7 +1406,6 @@ class DaemonRuntime:
                     "detail": "compacted transcript summary",
                 }
             )
-        usage = self.usage(session)
         return {
             "sections": sections,
             "total": sum(int(item["tokens"]) for item in sections),

@@ -84,6 +84,74 @@ CANCELLED_TOOL_MESSAGE = (
     "Run cancelled before this tool result was recorded. The workspace may already "
     "contain a change; re-check it before retrying."
 )
+_PATH_IN_CODE = re.compile(r"""(?:open|Path)\(\s*['"]([^'"]+)['"]""")
+_PATH_IN_SHELL = re.compile(
+    r"""[\w./\\-]+\.(?:php|html?|css|js|tsx?|sql|md|json|py|csv|txt|ya?ml|htaccess)\b"""
+)
+
+
+def _inspection_paths(call: ToolCall) -> list[str]:
+    """Best-effort file references for repeated-inspection detection."""
+
+    arguments = call.arguments if isinstance(call.arguments, dict) else {}
+    if call.name in {"read_file", "read_notebook"}:
+        path = arguments.get("path")
+        return [str(path)] if isinstance(path, str) and path else []
+    if call.name == "execute_code":
+        code = arguments.get("code")
+        return _PATH_IN_CODE.findall(str(code)) if isinstance(code, str) else []
+    if call.name == "bash":
+        command = arguments.get("command")
+        return _PATH_IN_SHELL.findall(str(command)) if isinstance(command, str) else []
+    return []
+
+
+def _advance_exploration(
+    *,
+    changed: bool,
+    calls: list[ToolCall],
+    steps: int,
+    stage: int,
+    repeats: int,
+    seen: set[str],
+) -> tuple[int, int, int]:
+    if changed:
+        seen.clear()
+        return 0, 0, 0
+    steps += 1
+    for call in calls:
+        for path in _inspection_paths(call):
+            normalized = path.replace("\\", "/")
+            if normalized in seen:
+                repeats += 1
+            else:
+                seen.add(normalized)
+    return steps, stage, repeats
+
+
+def _exploration_nudge(
+    *, steps: int, stage: int, repeats: int, first: int, second: int
+) -> tuple[str | None, int]:
+    if stage == 0 and steps >= first:
+        return (
+            f"You have completed {steps} steps without creating or editing any file. "
+            "If this is a build or refactor task, stop researching now: record a "
+            "concrete plan with the todo tool, then start writing or editing files "
+            "with the evidence you already have. Do not re-read unchanged files; use "
+            "tool_output(handle=...) for pruned results. If this is a read-only "
+            "analysis, finish and report your findings now.",
+            1,
+        )
+    if stage == 1 and steps >= second:
+        return (
+            f"Still no file changes after {steps} steps and {repeats} repeat file "
+            "references. The next actions must create the deliverable or return the "
+            "final analysis; do not inspect the same files again. Use "
+            "tool_output(handle=...) for a pruned result, or stop if the task is "
+            "complete.",
+            2,
+        )
+    return None, stage
 
 
 def _trust_project_prompt() -> bool:
@@ -419,7 +487,7 @@ class AgentLoop:
     ) -> None:
         if not tokens:
             return
-        window = self._context_window(override or model_ref)
+        window = self._context_limit(model_ref, override)
         await emit(
             "context",
             {
@@ -688,6 +756,12 @@ class AgentLoop:
         stall_nudges = 0
         stall_limit = max(1, self.config.agent.stall_limit)
         stall_nudge_at = max(2, stall_limit // 2)
+        exploration_nudge_first = max(10, stall_limit + 2)
+        exploration_nudge_second = max(exploration_nudge_first + 10, stall_limit * 2 + 4)
+        exploration_steps = 0
+        exploration_nudge_stage = 0
+        repeated_inspections = 0
+        seen_inspection_paths: set[str] = set()
         compactions = 0
         consecutive_provider_failures = 0
         escalated = False
@@ -735,7 +809,7 @@ class AgentLoop:
                 steps += 1
                 step_id = f"step_{steps}"
                 context_window = self._context_limit(model_ref, model_override)
-                pruned = context_manager.prune(messages)
+                pruned = context_manager.prune(messages, context_window=context_window)
                 state = context_manager.state(
                     messages,
                     system_prompt=messages[0].content or "",
@@ -1237,54 +1311,64 @@ class AgentLoop:
                 signature_window.append(step_signature)
                 window_has_file_change = window_has_file_change or step_changed_files
                 unproductive_steps = 0 if made_progress else unproductive_steps + 1
+                exploration_steps, exploration_nudge_stage, repeated_inspections = (
+                    _advance_exploration(
+                        changed=step_changed_files,
+                        calls=outcome.tool_calls,
+                        steps=exploration_steps,
+                        stage=exploration_nudge_stage,
+                        repeats=repeated_inspections,
+                        seen=seen_inspection_paths,
+                    )
+                )
                 await self._persist_todos(session, context)
 
                 if steering_waiting is not None and steering_waiting():
                     unproductive_steps = 0
+                    exploration_steps = 0
+                    exploration_nudge_stage = 0
+                    repeated_inspections = 0
+                    seen_inspection_paths.clear()
                     recent_reads.clear()
                     current_read_results.clear()
 
-                if extend_budget and unproductive_steps >= stall_limit:
-                    await self._sync_todos(session, context, emit)
-                    await self._session_hooks(context, "SessionEnd", "stalled")
-                    await self._session_hooks(context, "Stop", "stalled")
-                    self.store.update_session(session.id, status="idle")
-                    await emit(
-                        "error",
-                        {
-                            "code": "stalled",
-                            "message": (
-                                f"No new tool results for {unproductive_steps} consecutive "
-                                "steps; stopping to avoid wasting the budget. Change the "
-                                "approach or raise agent.stall_limit."
-                            ),
-                            "retryable": False,
-                        },
-                    )
-                    await emit("run.end", {"reason": "stalled"})
-                    return RunResult(
-                        session_id=session.id,
-                        text=final_text,
-                        steps=steps,
-                        usage=self.store.usage_totals(session.id),
-                        error="stalled",
-                    )
+                stall_result = await self._handle_stall(
+                    session,
+                    context,
+                    emit,
+                    enabled=extend_budget,
+                    steps=steps,
+                    unproductive_steps=unproductive_steps,
+                    stall_limit=stall_limit,
+                    final_text=final_text,
+                )
+                if stall_result is not None:
+                    return stall_result
 
-                if extend_budget and unproductive_steps == stall_nudge_at and stall_nudges < 2:
-                    stall_nudges += 1
-                    instruction = Message(
-                        role="system",
-                        content=(
-                            "Several recent tool calls failed or repeated identical read results. "
-                            "Use the evidence already gathered, or change your approach."
-                        ),
-                    )
-                    self.store.append_message(session.id, instruction)
-                    messages.append(instruction)
-                    await emit(
-                        "completion.check",
-                        {"status": "stall", "attempt": stall_nudges, "steps": steps},
-                    )
+                exploration_nudge_stage = await self._exploration_after_step(
+                    session,
+                    messages,
+                    emit,
+                    enabled=extend_budget,
+                    changed=step_changed_files,
+                    steps=steps,
+                    exploration_steps=exploration_steps,
+                    repeated_inspections=repeated_inspections,
+                    stage=exploration_nudge_stage,
+                    first=exploration_nudge_first,
+                    second=exploration_nudge_second,
+                )
+
+                stall_nudges = await self._maybe_stall_nudge(
+                    session,
+                    messages,
+                    emit,
+                    enabled=extend_budget,
+                    unproductive_steps=unproductive_steps,
+                    stall_nudge_at=stall_nudge_at,
+                    stall_nudges=stall_nudges,
+                    steps=steps,
+                )
 
             await self._sync_todos(session, context, emit)
             await self._session_hooks(context, "SessionEnd", "max_steps")
@@ -2155,6 +2239,115 @@ class AgentLoop:
         metadata = dict(current.metadata) if current else {}
         metadata["todos"] = self._todos_payload(context.todos)
         self.store.update_session(session.id, metadata=metadata)
+
+    async def _handle_stall(
+        self,
+        session: Session,
+        context: ToolContext,
+        emit: EventSink,
+        *,
+        enabled: bool,
+        steps: int,
+        unproductive_steps: int,
+        stall_limit: int,
+        final_text: str,
+    ) -> RunResult | None:
+        if not enabled or unproductive_steps < stall_limit:
+            return None
+        await self._sync_todos(session, context, emit)
+        await self._session_hooks(context, "SessionEnd", "stalled")
+        await self._session_hooks(context, "Stop", "stalled")
+        self.store.update_session(session.id, status="idle")
+        await emit(
+            "error",
+            {
+                "code": "stalled",
+                "message": (
+                    f"No new tool results for {unproductive_steps} consecutive "
+                    "steps; stopping to avoid wasting the budget. Change the "
+                    "approach or raise agent.stall_limit."
+                ),
+                "retryable": False,
+            },
+        )
+        await emit("run.end", {"reason": "stalled"})
+        return RunResult(
+            session_id=session.id,
+            text=final_text,
+            steps=steps,
+            usage=self.store.usage_totals(session.id),
+            error="stalled",
+        )
+
+    async def _maybe_stall_nudge(
+        self,
+        session: Session,
+        messages: list[Message],
+        emit: EventSink,
+        *,
+        enabled: bool,
+        unproductive_steps: int,
+        stall_nudge_at: int,
+        stall_nudges: int,
+        steps: int,
+    ) -> int:
+        if not enabled or unproductive_steps != stall_nudge_at or stall_nudges >= 2:
+            return stall_nudges
+        stall_nudges += 1
+        instruction = Message(
+            role="system",
+            content=(
+                "Several recent tool calls failed or repeated identical read results. "
+                "Use the evidence already gathered, or change your approach."
+            ),
+        )
+        self.store.append_message(session.id, instruction)
+        messages.append(instruction)
+        await emit(
+            "completion.check",
+            {"status": "stall", "attempt": stall_nudges, "steps": steps},
+        )
+        return stall_nudges
+
+    async def _exploration_after_step(
+        self,
+        session: Session,
+        messages: list[Message],
+        emit: EventSink,
+        *,
+        enabled: bool,
+        changed: bool,
+        steps: int,
+        exploration_steps: int,
+        repeated_inspections: int,
+        stage: int,
+        first: int,
+        second: int,
+    ) -> int:
+        if not enabled or changed:
+            return stage
+        nudge, stage = _exploration_nudge(
+            steps=exploration_steps,
+            stage=stage,
+            repeats=repeated_inspections,
+            first=first,
+            second=second,
+        )
+        if nudge is None:
+            return stage
+        instruction = Message(role="system", content=nudge)
+        self.store.append_message(session.id, instruction)
+        messages.append(instruction)
+        await emit(
+            "completion.check",
+            {
+                "status": "exploration",
+                "attempt": stage,
+                "steps": steps,
+                "repeated_references": repeated_inspections,
+            },
+        )
+        return stage
 
     def _append_context_notice(
         self, messages: list[Message], percent: float | None, seen: set[int]

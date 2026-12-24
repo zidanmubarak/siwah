@@ -565,6 +565,9 @@ def test_default_prompt_recovers_intent_from_vague_requests(tmp_path: Path, monk
     assert "reasonable, reversible assumption" in prompt
     assert "Never use a vague prompt as an excuse" in prompt
     assert "never silently substitute your own goal" in prompt
+    assert "Working memory and long tasks" in prompt
+    assert "tool_output with its handle" in prompt
+    assert "10-15 inspection steps" in prompt
 
 
 def test_sticky_user_and_project_rules_are_loaded(tmp_path: Path, monkeypatch):

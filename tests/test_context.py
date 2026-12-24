@@ -16,6 +16,7 @@ from siwah.core.context import (
     context_tokens,
     estimate_image_tokens,
     fallback_summary,
+    is_stub,
     prune_tool_messages,
 )
 from siwah.core.storage import Store
@@ -150,12 +151,45 @@ def test_prune_tool_messages_shrinks_old_args_and_images():
     assert "old-shot.png" in (messages[0].content or "")
     assert "earlier image omitted" in (messages[0].content or "")
     old_args = messages[1].tool_calls[0].arguments
-    assert len(old_args["content"]) < len(large)
-    assert "pruned" in old_args["content"]
+    assert old_args == {"_pruned": True}
     assert messages[1].tool_calls[0].raw_arguments is None
     assert messages[4].tool_calls[0].arguments["content"] == large
     assert messages[5].content == "recent-result"
     assert messages[7].attachments and messages[7].attachments[0].name == "latest.png"
+
+
+def test_prune_tool_messages_to_budget_keeps_a_working_set_and_respects_floor():
+    manager = ContextManager(ContextConfig(keep_recent_tool_results=2))
+    messages = [
+        Message(role="tool", content="x" * 1000, tool_call_id=f"call_{index}")
+        for index in range(10)
+    ]
+    assert manager.prune(messages, context_window=5000) == 6
+    inline = [message for message in messages if not is_stub(message.content)]
+    assert len(inline) == 4
+    assert all(message.content == "x" * 1000 for message in inline)
+    assert all((message.content or "").startswith(STUB_PREFIX) for message in messages[:6])
+
+
+def test_prune_tool_messages_to_budget_keeps_everything_under_budget():
+    manager = ContextManager(ContextConfig(keep_recent_tool_results=2))
+    messages = [
+        Message(role="tool", content="small result", tool_call_id=f"call_{index}")
+        for index in range(12)
+    ]
+    assert manager.prune(messages, context_window=100_000) == 0
+    assert all(not is_stub(message.content) for message in messages)
+
+
+def test_prune_tool_messages_to_budget_never_goes_below_keep_floor():
+    manager = ContextManager(ContextConfig(keep_recent_tool_results=2))
+    messages = [
+        Message(role="tool", content="x" * 4000, tool_call_id=f"call_{index}") for index in range(6)
+    ]
+    assert manager.prune(messages, context_window=5000) == 4
+    inline = [message for message in messages if not is_stub(message.content)]
+    assert len(inline) == 2
+    assert [message.tool_call_id for message in inline] == ["call_4", "call_5"]
 
 
 def test_max_context_tokens_caps_advertised_model_window(config, store, sample_repo, monkeypatch):
@@ -163,6 +197,13 @@ def test_max_context_tokens_caps_advertised_model_window(config, store, sample_r
     loop = make_loop(cfg, store, ScriptedAdapter([], cfg.providers["mock"]))
     monkeypatch.setattr(loop, "_context_window", lambda _model: 1_000_000)
     assert loop._context_limit("mock/model-a", None) == 1000
+
+
+def test_default_context_limit_uses_provider_window(config, store, sample_repo, monkeypatch):
+    assert config.context.max_context_tokens is None
+    loop = make_loop(config, store, ScriptedAdapter([], config.providers["mock"]))
+    monkeypatch.setattr(loop, "_context_window", lambda _model: 1_000_000)
+    assert loop._context_limit("mock/model-a", None) == 1_000_000
 
 
 @pytest.mark.asyncio
@@ -202,14 +243,16 @@ async def test_auto_compaction_continues_past_third_checkpoint(config, store, sa
 def test_context_manager_prunes_in_cache_friendly_batches():
     manager = ContextManager(ContextConfig(keep_recent_tool_results=2))
     messages = [
-        Message(role="tool", content=f"result {index}", tool_call_id=f"call_{index}")
-        for index in range(4)
+        Message(role="tool", content="x" * 400, tool_call_id=f"call_{index}") for index in range(4)
     ]
-    assert manager.prune(messages) == 0
-    messages.append(Message(role="tool", content="result 4", tool_call_id="call_4"))
-    assert manager.prune(messages) == 3
+    # 4 results x 100 estimated tokens = 400 tokens, below 35% of 2000 (700).
+    assert manager.prune(messages, context_window=2000) == 0
+    messages.append(Message(role="tool", content="x" * 1400, tool_call_id="call_4"))
+    # 350 extra tokens push the batch over the high watermark (700); prune down
+    # toward the 22% target (440 tokens) while respecting the keep floor.
+    assert manager.prune(messages, context_window=2000) == 3
     assert all((message.content or "").startswith(STUB_PREFIX) for message in messages[:3])
-    assert [message.content for message in messages[3:]] == ["result 3", "result 4"]
+    assert [message.content for message in messages[3:]] == ["x" * 400, "x" * 1400]
 
 
 def test_context_tokens_include_recent_image_estimates():
@@ -333,18 +376,33 @@ async def test_auto_compaction_persists_a_summary(config, store: Store, sample_r
     assert "[compacted context]" in (context_messages[0].content or "")
 
 
+def test_keep_recent_tool_results_uses_budget_working_set(config):
+    messages = [
+        Message(role="tool", content="x" * 4000, tool_call_id=f"call_{index}")
+        for index in range(40)
+    ]
+    manager = ContextManager(config.context)
+    assert manager.prune(messages, context_window=1_000_000) == 0
+    assert all(not is_stub(message.content) for message in messages)
+
+
 @pytest.mark.asyncio
 async def test_loop_prunes_old_tool_results(config, store: Store, sample_repo: Path):
+    (sample_repo / "big.txt").write_text("x" * 4000, encoding="utf-8")
     cfg = config.model_copy(
         update={
-            "context": ContextConfig(keep_recent_tool_results=2),
+            "context": ContextConfig(
+                keep_recent_tool_results=2,
+                max_context_tokens=5000,
+                auto_compact_percent=1000,
+            ),
             "agent": config.agent.model_copy(update={"max_steps": 12}),
         }
     )
     adapter = ScriptedAdapter(
         [
             *[
-                outcome(tool_calls=[tool_call("read_file", {"path": "README.md"}, f"read_{i}")])
+                outcome(tool_calls=[tool_call("read_file", {"path": "big.txt"}, f"read_{i}")])
                 for i in range(8)
             ],
             outcome(text="Done."),

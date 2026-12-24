@@ -107,7 +107,7 @@ async def test_context_breakdown_and_usage_report_cost_meter_fields(
         assert "images" in names
         assert breakdown["cache_hit_percent"] == 80.0
         assert breakdown["uncached_input_tokens"] == 200
-        assert breakdown["context_window"] == 150_000
+        assert breakdown["context_window"] == 1_000_000
         assert breakdown["total"] == sum(section["tokens"] for section in breakdown["sections"])
         usage = runtime.usage(store.get_session(session.id))
         assert usage["cache_hit_percent"] == 80.0

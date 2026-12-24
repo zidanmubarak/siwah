@@ -44,8 +44,10 @@ class ExecuteCodeTool(Tool):
     name = "execute_code"
     description = (
         "Run Python in a subprocess that can call other Siwah tools through "
-        "call_tool(name, **arguments). Use for loops, batch file processing, or multi-step "
-        "pipelines that would otherwise need many tool rounds. Print results to stdout."
+        "call_tool(name, **arguments). Use for loops, batch processing, or a "
+        "pipeline that genuinely needs Python computation or many tool calls in "
+        "one round. Print results to stdout. Use read_file, grep, and glob to "
+        "inspect workspace files instead of printing file slices from Python."
     )
     kind = "bash"
     parameters = object_schema(

@@ -153,10 +153,9 @@ Notes:
   available, and returns `restart_required`. It never embeds a GitHub token and
   relies on the normal git credential helper.
 - `/v1/meta` includes `default_effort` from `[agent].effort` and advisory
-  `config_warnings` for cost or reliability traps such as unbounded
-  interactive runs, oversized inline tool history, late compaction, or
-  `effort = "max"`. Model summaries include `efforts`, the values advertised
-  by the provider. `/usage` and `/context` also report `cache_hit_percent`,
+  `config_warnings` for settings that make long runs unreliable, such as late
+  compaction. Model summaries include `efforts`, the values advertised by the
+  provider. `/usage` and `/context` also report `cache_hit_percent`,
   `uncached_input_tokens`, and (for `/usage`) `avg_input_tokens`.
 
 ## 4. SSE stream

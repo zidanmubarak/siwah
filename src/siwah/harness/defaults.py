@@ -46,6 +46,25 @@ INTENT_RECOVERY_GUIDANCE = """## Intent recovery and ambiguous requests
 
 """
 
+LONG_TASK_GUIDANCE = """## Working memory and long tasks
+- Do not try to load an entire large file or codebase into context. Use glob,
+  grep, repo_map, and targeted read_file ranges to locate what matters, then
+  start implementing. Re-open only the specific lines needed for the next edit.
+- For multi-file or multi-step work, create a todo list before the first edit
+  and keep it current. Record key findings and decisions in the todo text or a
+  short workspace notes file so they survive context compaction.
+- If an older tool result was pruned, call tool_output with its handle instead
+  of repeating the same read or command. Never re-read an unchanged file or
+  repeat a search just because earlier output scrolled out of context.
+- After roughly 10-15 inspection steps without an edit, stop exploring and
+  start producing the deliverable (or finish the analysis). If the task is
+  genuinely read-only, deliver the answer instead of inspecting indefinitely.
+- For a large rewrite, build the new implementation incrementally in the new
+  location while reading only the source needed for each section; do not wait
+  until every source line has been read.
+
+"""
+
 DEFAULT_SYSTEM_PROMPT = (
     """You are siwah, a coding agent working in a local workspace.
 
@@ -87,6 +106,7 @@ Active model: {{model}}
 
 """
     + INTENT_RECOVERY_GUIDANCE
+    + LONG_TASK_GUIDANCE
     + """## Scope discipline
 - Treat the request as the scope contract. Change only files required by the
   request.
@@ -245,6 +265,13 @@ _BASH_CWD_GUIDANCE = (
     "  workspace root or an absolute path to it.\n"
 )
 
+_MEMORY_TOOL_GUIDANCE = (
+    "- Use read_file for source inspection instead of printing file slices from\n"
+    "  execute_code or bash. Never re-read an unchanged file or repeat a search;\n"
+    "  when an older result was pruned, call tool_output with its handle. Do not\n"
+    "  use execute_code for simple file reads.\n"
+)
+
 DEFAULT_TOOL_GUIDANCE = (
     """## Tool workflow
 
@@ -252,6 +279,7 @@ DEFAULT_TOOL_GUIDANCE = (
   A file just written or edited does not need to be read again unless it changed.
 """
     + _BASH_CWD_GUIDANCE
+    + _MEMORY_TOOL_GUIDANCE
     + """- Prefer edit_file for a focused change and write_file for a new file or a full
   replacement. Do not use bash for file edits when a file tool is available.
 - Use bash for tests, formatters, type checks, and commands that genuinely need a
@@ -432,6 +460,7 @@ _PRE_LESSONS_SYSTEM_PROMPT = DEFAULT_SYSTEM_PROMPT.replace("{{profile}}\n", "").
 )
 _PRE_STATUS_TOOL_GUIDANCE = (
     DEFAULT_TOOL_GUIDANCE.replace(INTERACTION_GUIDE, "")
+    .replace(_MEMORY_TOOL_GUIDANCE, "")
     .replace(
         """- Use self_status when you need current context or allowance usage, available
   tools, permission mode, active background work, or the latest verification
@@ -512,16 +541,23 @@ Rules:
 )
 
 
-_PRE_INTENT_SYSTEM_PROMPT = DEFAULT_SYSTEM_PROMPT.replace(INTENT_RECOVERY_GUIDANCE, "").replace(
-    "- Default to a reasonable, reversible assumption and keep moving. Ask one\n"
-    "  focused question only when a missing choice materially changes the\n"
-    "  architecture, public API, data safety, or is expensive to undo. Otherwise\n"
-    "  proceed and state any assumption that affects the result.",
-    "- If a requirement is genuinely ambiguous and the choice changes the result,\n"
-    "  ask one focused question. Otherwise proceed with a clearly stated assumption.",
+_PRE_LONGTASK_SYSTEM_PROMPT = DEFAULT_SYSTEM_PROMPT.replace(LONG_TASK_GUIDANCE, "")
+
+_PRE_INTENT_SYSTEM_PROMPT = (
+    DEFAULT_SYSTEM_PROMPT.replace(LONG_TASK_GUIDANCE, "")
+    .replace(INTENT_RECOVERY_GUIDANCE, "")
+    .replace(
+        "- Default to a reasonable, reversible assumption and keep moving. Ask one\n"
+        "  focused question only when a missing choice materially changes the\n"
+        "  architecture, public API, data safety, or is expensive to undo. Otherwise\n"
+        "  proceed and state any assumption that affects the result.",
+        "- If a requirement is genuinely ambiguous and the choice changes the result,\n"
+        "  ask one focused question. Otherwise proceed with a clearly stated assumption.",
+    )
 )
 
 LEGACY_SYSTEM_PROMPTS: tuple[str, ...] = (
+    _PRE_LONGTASK_SYSTEM_PROMPT,
     _PRE_INTENT_SYSTEM_PROMPT,
     """You are siwah, a coding agent working in a local workspace.
 
@@ -557,9 +593,11 @@ Rules:
     _PRE_LESSONS_SYSTEM_PROMPT,
 )
 
-_PRE_CWD_TOOL_GUIDANCE = DEFAULT_TOOL_GUIDANCE.replace(_BASH_CWD_GUIDANCE, "")
+_PRE_MEMORY_TOOL_GUIDANCE = DEFAULT_TOOL_GUIDANCE.replace(_MEMORY_TOOL_GUIDANCE, "")
+_PRE_CWD_TOOL_GUIDANCE = _PRE_MEMORY_TOOL_GUIDANCE.replace(_BASH_CWD_GUIDANCE, "")
 
 LEGACY_TOOL_GUIDANCE: tuple[str, ...] = (
+    _PRE_MEMORY_TOOL_GUIDANCE,
     _PRE_CWD_TOOL_GUIDANCE,
     """## Tool workflow
 
