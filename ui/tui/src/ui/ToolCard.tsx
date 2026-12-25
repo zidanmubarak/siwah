@@ -16,6 +16,7 @@ import {
   terminalAction,
   terminalDuration,
   terminalErrorExcerpt,
+  terminalFileTarget,
   terminalStatus,
 } from "./terminalTool"
 
@@ -31,7 +32,7 @@ export function ToolCard(props: { tool: ToolView; diff?: DiffBlock; alternate?: 
   const isEdit = () => props.tool.name === "edit_file" || props.tool.edited === true
   const isWrite = () => props.tool.name === "write_file" && !isEdit()
   const isCode = () => props.tool.name === "read_file" || isWrite()
-  const summary = () => toolCallSummary(props.tool.name, props.tool.summary)
+  const summary = createMemo(() => toolCallSummary(props.tool.name, props.tool.summary))
   const action = () =>
     terminalAction(props.tool.name, isEdit(), isBash() || summary().startsWith("$"))
   const target = () => {
@@ -111,17 +112,7 @@ export function ToolCard(props: { tool: ToolView; diff?: DiffBlock; alternate?: 
     const value = action() === "$" ? ledgerShellPreview(target(), store.session()?.cwd) : target()
     return value.replace(/[\r\n\t]/g, " ")
   }
-  const fileTarget = () =>
-    [
-      "read_file",
-      "write_file",
-      "edit_file",
-      "read_notebook",
-      "edit_notebook",
-      "list_dir",
-      "view_image",
-      "read_pdf",
-    ].includes(props.tool.name)
+  const fileTarget = () => terminalFileTarget(props.tool.name)
   const actionText = () => clipCells(displayAction(), columns().action)
   const targetText = () =>
     clipCells(

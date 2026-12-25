@@ -44,6 +44,7 @@ import { resolveTheme, type Theme, type ThemeColor, type ThemeName } from "./the
 import {
   formatAllowance,
   formatTokens,
+  formatToolArguments,
   lineCount,
   loadPromptHistory,
   pickChatModel,
@@ -3094,7 +3095,7 @@ export function hydrateMessages(records: ChatMessage[], running = false): UiMess
         const tool: ToolView = {
           id: call.id,
           name: call.name,
-          summary: JSON.stringify(call.arguments),
+          summary: formatToolArguments(call.name, call.arguments ?? {}),
           status:
             outcome?.status ??
             (fullOutput !== undefined ? "ok" : record.id === activeId ? "running" : "cancelled"),

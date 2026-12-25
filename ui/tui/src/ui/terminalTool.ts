@@ -19,10 +19,30 @@ const actions: Record<string, string> = {
   execute_code: "Code",
 }
 
+const fileTargets = new Set([
+  "read_file",
+  "write_file",
+  "edit_file",
+  "read_notebook",
+  "edit_notebook",
+  "list_dir",
+  "view_image",
+  "read_pdf",
+  "lsp_diagnostics",
+  "lsp_definition",
+  "lsp_hover",
+  "lsp_rename",
+])
+
 export function terminalAction(name: string, edited = false, shell = false): string {
   if (shell || name === "bash") return "$"
   if (edited && name !== "edit_notebook") return "Edit"
   return Object.hasOwn(actions, name) ? actions[name] : name
+}
+
+/** File-target tools keep their tail visible when the path is clipped. */
+export function terminalFileTarget(name: string): boolean {
+  return fileTargets.has(name)
 }
 
 export function terminalStatus(status: TerminalToolStatus) {

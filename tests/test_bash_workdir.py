@@ -48,3 +48,4 @@ def test_bash_workdir_runs_in_subdirectory_and_rejects_escape(tmp_path: Path):
 
     summary = _arguments_summary("bash", {"command": "npm test", "workdir": "packages/web"})
     assert summary == "$ cd packages/web && npm test"
+    assert _arguments_summary("bash", {"command": "pytest -q"}) == "$ pytest -q"

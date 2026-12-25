@@ -96,49 +96,220 @@ export function previewLines(value: string, maxLines = 8): { lines: string[]; hi
   return { lines: lines.slice(0, maxLines), hidden: lines.length - maxLines }
 }
 
+const ARGUMENT_SUMMARY_LIMIT = 500
+const PATH_SUMMARY_TOOLS = new Set([
+  "read_file",
+  "write_file",
+  "edit_file",
+  "read_notebook",
+  "edit_notebook",
+  "list_dir",
+  "view_image",
+  "read_pdf",
+  "lsp_diagnostics",
+  "lsp_definition",
+  "lsp_hover",
+  "lsp_rename",
+])
+const PRIMARY_SUMMARY_FIELDS = [
+  "description",
+  "title",
+  "name",
+  "query",
+  "pattern",
+  "path",
+  "url",
+  "id",
+  "command",
+]
+const EXTRA_SUMMARY_FIELDS = ["handle", "file_path", "uri", "ref", "selector", "server", "tool"]
+const PRIMARY_SUMMARY_TOOLS = new Set([
+  "memory_write",
+  "profile_write",
+  "profile_read",
+  "memory_review",
+  "skill_list",
+  "skill_manage",
+  "skill_view",
+  "recall",
+  "lesson_write",
+  "lesson_search",
+  "mcp",
+  "mcp_resources",
+  "mcp_prompts",
+  "symbols",
+  "refs",
+  "repo_map",
+  "glob",
+  "grep",
+  "web_search",
+  "web_fetch",
+  "browser",
+  "tool_output",
+])
+
+function summaryText(value: unknown): string {
+  return typeof value === "string" ? value.trim() : ""
+}
+
+function summaryScalar(value: unknown): string {
+  if (typeof value === "boolean") return value ? "true" : "false"
+  if (typeof value === "number") return Number.isFinite(value) ? String(value) : ""
+  if (typeof value === "string") return value.trim().replace(/\s+/g, " ")
+  return ""
+}
+
+function firstSummaryField(value: Record<string, unknown>, fields: readonly string[]): string {
+  for (const field of fields) {
+    const text = summaryText(value[field])
+    if (text) return text
+  }
+  return ""
+}
+
+function compactArgumentsSummary(value: Record<string, unknown>): string {
+  const entries: string[] = []
+  for (const [key, item] of Object.entries(value)) {
+    const scalar = summaryScalar(item)
+    if (!scalar) continue
+    entries.push(`${key}=${scalar}`)
+    if (entries.length === 3) break
+  }
+  return entries.join(" · ")
+}
+
+function finishArgumentsSummary(value: string): string {
+  const text = value.trim()
+  return text.length <= ARGUMENT_SUMMARY_LIMIT
+    ? text
+    : `${text.slice(0, ARGUMENT_SUMMARY_LIMIT - 1)}…`
+}
+
+function firstSummaryLine(value: unknown): string {
+  const text = summaryText(value)
+  if (!text) return ""
+  return (text.split(/\r?\n/, 1)[0] ?? "").trim()
+}
+
+function taskArgumentsSummary(value: Record<string, unknown>): string {
+  const tasks = value.tasks
+  if (Array.isArray(tasks) && tasks.length > 0) {
+    const roles: string[] = []
+    for (const item of tasks) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) continue
+      const role = summaryText((item as Record<string, unknown>).subagent_type)
+      if (role) roles.push(role)
+    }
+    const label = `${tasks.length} ${tasks.length === 1 ? "task" : "tasks"}`
+    return roles.length > 0 ? `${label} · ${roles.join(", ")}` : label
+  }
+  return [summaryText(value.subagent_type), summaryText(value.description)]
+    .filter(Boolean)
+    .join(" · ")
+}
+
+function todoArgumentsSummary(value: Record<string, unknown>): string {
+  const parts: string[] = []
+  const action = summaryText(value.action)
+  if (action) parts.push(action)
+  const items = value.items
+  if (Array.isArray(items) && items.length > 0) {
+    parts.push(`${items.length} ${items.length === 1 ? "item" : "items"}`)
+  } else {
+    const itemId = summaryText(value.id)
+    if (itemId) parts.push(itemId)
+  }
+  return parts.join(" · ")
+}
+
+function askUserArgumentsSummary(value: Record<string, unknown>): string {
+  const header = summaryText(value.header)
+  if (header) return header
+  const question = firstSummaryLine(value.question)
+  if (question) return question
+  const questions = value.questions
+  if (
+    Array.isArray(questions) &&
+    questions.length > 0 &&
+    questions[0] &&
+    typeof questions[0] === "object" &&
+    !Array.isArray(questions[0])
+  ) {
+    const first = questions[0] as Record<string, unknown>
+    const firstHeader = summaryText(first.header)
+    if (firstHeader) return firstHeader
+    return firstSummaryLine(first.question)
+  }
+  return ""
+}
+
+function primaryArgumentsSummary(value: Record<string, unknown>): string {
+  const target = firstSummaryField(value, [...PRIMARY_SUMMARY_FIELDS, ...EXTRA_SUMMARY_FIELDS])
+  const action = summaryText(value.action)
+  if (action && target && action !== target) return `${action} · ${target}`
+  return target || action
+}
+
+/** Format parsed tool arguments as a short, human-readable label. */
+export function formatToolArguments(name: string, value: Record<string, unknown>): string {
+  const args: Record<string, unknown> =
+    value && typeof value === "object" && !Array.isArray(value) ? value : {}
+  if (PATH_SUMMARY_TOOLS.has(name)) {
+    const path = summaryText(args.path)
+    if (path) return finishArgumentsSummary(path)
+  }
+  if (name === "bash") {
+    const command = typeof args.command === "string" ? args.command : ""
+    if (command) {
+      const workdir = summaryText(args.workdir)
+      return finishArgumentsSummary(workdir ? `$ cd ${workdir} && ${command}` : `$ ${command}`)
+    }
+  }
+  if (name === "execute_code") {
+    const code = typeof args.code === "string" ? args.code : ""
+    if (code) return finishArgumentsSummary((code.split(/\r?\n/, 1)[0] ?? "").slice(0, 80))
+  }
+  if (name === "task") return finishArgumentsSummary(taskArgumentsSummary(args))
+  if (name === "todo") return finishArgumentsSummary(todoArgumentsSummary(args))
+  if (name === "team") {
+    for (const field of ["title", "name", "action"]) {
+      const text = summaryText(args[field])
+      if (text) return finishArgumentsSummary(text)
+    }
+    return ""
+  }
+  if (name === "jobs") {
+    const action = summaryText(args.action)
+    const jobId = summaryText(args.job_id) || summaryText(args.id)
+    return finishArgumentsSummary([action, jobId].filter(Boolean).join(" · "))
+  }
+  if (name === "self_status") return ""
+  if (name === "verify") return Object.keys(args).length > 0 ? "run checks" : ""
+  if (name === "ask_user") return finishArgumentsSummary(askUserArgumentsSummary(args))
+  if (PRIMARY_SUMMARY_TOOLS.has(name)) {
+    const summary = primaryArgumentsSummary(args)
+    if (summary) return finishArgumentsSummary(summary)
+    return finishArgumentsSummary(compactArgumentsSummary(args))
+  }
+  if (Object.keys(args).length === 0) return ""
+  const target = firstSummaryField(args, PRIMARY_SUMMARY_FIELDS)
+  const action = summaryText(args.action)
+  if (action && target && action !== target) {
+    return finishArgumentsSummary(`${action} · ${target}`)
+  }
+  if (target) return finishArgumentsSummary(target)
+  return finishArgumentsSummary(compactArgumentsSummary(args))
+}
+
 /** Turn a tool's raw JSON arguments into a short, human-readable label. */
 export function toolCallSummary(name: string, summary: string): string {
   const raw = summary.trim()
-  if (!raw.startsWith("{")) return raw
+  if (!raw) return ""
   try {
-    const value = JSON.parse(raw) as Record<string, unknown>
-    const path = typeof value.path === "string" ? value.path : ""
-    if (
-      [
-        "read_file",
-        "write_file",
-        "edit_file",
-        "read_notebook",
-        "edit_notebook",
-        "list_dir",
-        "view_image",
-        "read_pdf",
-      ].includes(name) &&
-      path
-    )
-      return path
-    if (name === "web_search" && typeof value.query === "string") return value.query
-    if (name === "browser") {
-      if (typeof value.url === "string" && value.url) return value.url
-      if (typeof value.ref === "string" && value.ref)
-        return `${value.action ?? "browser"} ${value.ref}`
-      if (typeof value.selector === "string" && value.selector)
-        return `${value.action ?? "browser"} ${value.selector}`
-      if (typeof value.action === "string") return value.action
+    const parsed: unknown = JSON.parse(raw)
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return formatToolArguments(name, parsed as Record<string, unknown>)
     }
-    if (name === "team") {
-      if (typeof value.title === "string" && value.title) return value.title
-      if (typeof value.name === "string" && value.name) return value.name
-      if (typeof value.action === "string") return value.action
-    }
-    if (name === "execute_code" && typeof value.code === "string") {
-      return value.code.split("\n", 1)[0].slice(0, 80)
-    }
-    const pattern = typeof value.pattern === "string" ? value.pattern : ""
-    if ((name === "glob" || name === "grep") && pattern) return pattern
-    if (name === "repo_map" && typeof value.query === "string") return value.query
-    if (name === "bash" && typeof value.command === "string") return `$ ${value.command}`
-    if (typeof value.url === "string") return value.url
   } catch {
     // Keep the backend summary when it is not valid JSON.
   }

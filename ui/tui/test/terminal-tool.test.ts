@@ -6,6 +6,7 @@ import {
   terminalAction,
   terminalDuration,
   terminalErrorExcerpt,
+  terminalFileTarget,
   terminalStatus,
 } from "../src/ui/terminalTool"
 
@@ -20,6 +21,27 @@ test("human readable labels preserve custom tools and distinguish file edits", (
   expect(terminalAction("shell", false, true)).toBe("$")
   expect(terminalAction("mcp_custom")).toBe("mcp_custom")
   expect(terminalAction("toString")).toBe("toString")
+})
+
+test("path-based tools keep file target clipping including lsp tools", () => {
+  for (const name of [
+    "read_file",
+    "write_file",
+    "edit_file",
+    "read_notebook",
+    "edit_notebook",
+    "list_dir",
+    "view_image",
+    "read_pdf",
+    "lsp_diagnostics",
+    "lsp_definition",
+    "lsp_hover",
+    "lsp_rename",
+  ])
+    expect(terminalFileTarget(name)).toBe(true)
+  expect(terminalFileTarget("bash")).toBe(false)
+  expect(terminalFileTarget("grep")).toBe(false)
+  expect(terminalFileTarget("mcp_custom")).toBe(false)
 })
 
 test("all status markers use the same dot and distinct theme tones", () => {

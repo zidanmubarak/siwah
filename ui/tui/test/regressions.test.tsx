@@ -656,6 +656,43 @@ test("hydration keeps recorded tool outcomes, durations and full output", () => 
   ])
 })
 
+test("hydrated tool summaries use human labels instead of raw JSON", () => {
+  const base = { created_at: "2026-11-24T00:00:00Z", seq: 1 }
+  const messages = hydrateMessages([
+    {
+      ...base,
+      id: "answer",
+      role: "assistant",
+      tool_calls: [
+        { id: "read", name: "read_file", arguments: { path: "src/app.py" }, arguments_valid: true },
+        {
+          id: "task",
+          name: "task",
+          arguments: {
+            subagent_type: "explore",
+            description: "Inspect parser",
+            prompt: "x".repeat(1000),
+          },
+          arguments_valid: true,
+        },
+        {
+          id: "bash",
+          name: "bash",
+          arguments: { command: "npm test", workdir: "packages/web" },
+          arguments_valid: true,
+        },
+        { id: "empty", name: "read_file", arguments: {}, arguments_valid: true },
+      ],
+    },
+  ])
+  expect(messages[0]?.toolCalls.map((tool) => tool.summary)).toEqual([
+    "src/app.py",
+    "explore · Inspect parser",
+    "$ cd packages/web && npm test",
+    "",
+  ])
+})
+
 test("a skipped live tool gets a card even without a tool start event", () => {
   const store = readyStore()
   store.messages([message({ id: "answer" })])

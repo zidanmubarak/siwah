@@ -224,3 +224,26 @@ test("workspace shell prefix does not consume the command preview", async () => 
     setup.renderer.destroy()
   }
 })
+
+test("path-based lsp tools clip long paths from the tail", async () => {
+  const store = ready()
+  const path = "alpha/beta/gamma/delta/epsilon/zeta/eta/theta/iota/kappa/src/parser/app.py"
+  const setup = await testRender(
+    () => <ToolCard tool={tool({ name: "lsp_diagnostics", summary: JSON.stringify({ path }) })} />,
+    { width: 70, height: 14 },
+  )
+  try {
+    await setup.renderOnce()
+    const frame = setup.captureCharFrame()
+    expect(frame).toContain("…")
+    expect(frame).toContain("app.py")
+    expect(frame).not.toContain("alpha")
+    store.toggleTool("terminal")
+    await setup.renderOnce()
+    const expanded = setup.captureCharFrame()
+    expect(expanded).toContain("alpha/beta")
+    expect(expanded).toContain("parser/app.py")
+  } finally {
+    setup.renderer.destroy()
+  }
+})
