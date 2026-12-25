@@ -14,6 +14,7 @@ from siwah.config import PermissionsConfig
 from siwah.core.storage import Store
 from siwah.harness.memory import read_memory
 from siwah.permissions.policy import Approval, PermissionRequest
+from siwah.tools.base import Tool, ToolContext, ToolResult
 
 from .conftest import ScriptedAdapter, make_loop, outcome, tool_call
 
@@ -71,6 +72,92 @@ async def test_batched_reads_overlap_and_keep_message_order(
     assert [
         message.tool_call_id for message in adapter.requests[-1].messages if message.role == "tool"
     ] == [call["id"] for call in calls]
+
+
+class _RecordingTool(Tool):
+    name = "record_tool"
+    description = "Record start and end ordering."
+    parameters = {
+        "type": "object",
+        "properties": {"label": {"type": "string"}},
+        "required": [],
+        "additionalProperties": False,
+    }
+    kind = "read"
+    concurrency_safe = False
+
+    def __init__(self, events: list[str]) -> None:
+        self.events = events
+
+    async def run(self, context: ToolContext, **arguments: Any) -> ToolResult:
+        assert context.tool_call_id is not None
+        label = str(arguments.get("label", ""))
+        self.events.append(f"start:{label}")
+        await asyncio.sleep(0.02)
+        self.events.append(f"end:{label}")
+        return ToolResult.success("ok")
+
+
+class _ConcurrentRecordingTool(_RecordingTool):
+    name = "concurrent_record_tool"
+    concurrency_safe = True
+
+
+async def test_non_concurrent_tool_is_not_parallelized(config, store, sample_repo):
+    events: list[str] = []
+    adapter = ScriptedAdapter(
+        [
+            outcome(
+                tool_calls=[
+                    tool_call("record_tool", {"label": "first"}, "first"),
+                    tool_call("record_tool", {"label": "second"}, "second"),
+                ]
+            ),
+            outcome(text="Done."),
+        ],
+        config.providers["mock"],
+    )
+    loop = make_loop(config, store, adapter)
+    loop.tools.register(_RecordingTool(events))
+    session = store.create_session(cwd=str(sample_repo), model="mock/model-a")
+
+    async def emit(_event, _data):
+        pass
+
+    result = await loop.run(session, "Run both", emit=emit)
+    assert result.error is None
+    assert events == ["start:first", "end:first", "start:second", "end:second"]
+    calls = store.get_tool_calls(session.id)
+    assert [call["arguments"]["label"] for call in calls] == ["first", "second"]
+
+
+async def test_concurrent_safe_custom_tool_is_parallelized(config, store, sample_repo):
+    events: list[str] = []
+    adapter = ScriptedAdapter(
+        [
+            outcome(
+                tool_calls=[
+                    tool_call("concurrent_record_tool", {"label": "first"}, "first"),
+                    tool_call("concurrent_record_tool", {"label": "second"}, "second"),
+                ]
+            ),
+            outcome(text="Done."),
+        ],
+        config.providers["mock"],
+    )
+    loop = make_loop(config, store, adapter)
+    loop.tools.register(_ConcurrentRecordingTool(events))
+    session = store.create_session(cwd=str(sample_repo), model="mock/model-a")
+
+    async def emit(_event, _data):
+        pass
+
+    result = await loop.run(session, "Run both concurrently", emit=emit)
+    assert result.error is None
+    assert events[:2] == ["start:first", "start:second"]
+    assert events[2:] == ["end:first", "end:second"]
+    calls = store.get_tool_calls(session.id)
+    assert [call["arguments"]["label"] for call in calls] == ["first", "second"]
 
 
 @pytest.mark.asyncio

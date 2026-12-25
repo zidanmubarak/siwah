@@ -147,6 +147,7 @@ class LspDiagnosticsTool(Tool):
     name = "lsp_diagnostics"
     description = "Return language-server diagnostics for one file."
     kind = "read"
+    plan_mode = True
     parameters = object_schema(
         {
             "path": string_property("File path relative to the workspace."),
@@ -196,6 +197,7 @@ class LspDefinitionTool(Tool):
     name = "lsp_definition"
     description = "Find the definition of a symbol at a file position."
     kind = "read"
+    plan_mode = True
     parameters = object_schema(
         {
             "path": string_property("File path relative to the workspace."),
@@ -236,6 +238,7 @@ class LspHoverTool(Tool):
     name = "lsp_hover"
     description = "Show type/documentation information for a symbol at a file position."
     kind = "read"
+    plan_mode = True
     parameters = object_schema(
         {
             "path": string_property("File path relative to the workspace."),

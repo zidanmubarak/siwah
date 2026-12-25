@@ -5,10 +5,10 @@ from pathlib import Path
 
 from siwah.config import AgentConfig, PermissionsConfig
 from siwah.permissions.policy import Approval, PermissionRequest
-from siwah.tools.base import ToolContext
+from siwah.tools.base import Tool, ToolContext
 from siwah.tools.fs import EditFileTool, GlobTool, GrepTool, ReadFileTool, WriteFileTool
 from siwah.tools.repo import RepoMapTool
-from siwah.tools.runtime import BashTool, TodoTool, _looks_long_running
+from siwah.tools.runtime import BashTool, TodoTool, _looks_long_running, default_tools
 
 
 def make_context(workspace: Path, **kwargs) -> ToolContext:
@@ -86,6 +86,49 @@ def test_glob_and_grep(tmp_path: Path):
 def test_repo_map_has_no_budget_knob():
     parameters = RepoMapTool().parameters
     assert "budget_tokens" not in parameters.get("properties", {})
+
+
+def test_capability_metadata_classifies_read_and_plan_tools():
+    assert Tool.concurrency_safe is False
+    assert Tool.plan_mode is False
+
+    tools = default_tools()
+    assert all(isinstance(tool.concurrency_safe, bool) for tool in tools)
+    assert all(isinstance(tool.plan_mode, bool) for tool in tools)
+    assert {tool.name for tool in tools if tool.concurrency_safe} == {
+        "read_file",
+        "read_notebook",
+        "glob",
+        "grep",
+        "repo_map",
+        "symbols",
+        "refs",
+    }
+    assert {tool.name for tool in tools if tool.plan_mode} == {
+        "read_file",
+        "read_notebook",
+        "glob",
+        "grep",
+        "todo",
+        "ask_user",
+        "web_fetch",
+        "skill_view",
+        "skill_list",
+        "recall",
+        "repo_map",
+        "symbols",
+        "refs",
+        "tool_output",
+        "self_status",
+        "lesson_search",
+        "memory_review",
+        "profile_read",
+        "lsp_diagnostics",
+        "lsp_definition",
+        "lsp_hover",
+        "mcp_resources",
+        "mcp_prompts",
+    }
 
 
 def test_long_running_detection():

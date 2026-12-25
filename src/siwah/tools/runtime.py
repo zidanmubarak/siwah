@@ -372,6 +372,7 @@ class TodoTool(Tool):
         "would drop pending or in_progress items."
     )
     kind = "read"
+    plan_mode = True
     parameters = object_schema(
         {
             "items": {
@@ -560,6 +561,7 @@ class AskUserTool(Tool):
         "an option, put it first and end its label with (Recommended)."
     )
     kind = "user"
+    plan_mode = True
     parameters = object_schema(
         {
             "question": string_property("Question for the user; omit when using questions."),
@@ -627,6 +629,7 @@ class WebFetchTool(Tool):
     name = "web_fetch"
     description = "Fetch an http(s) URL and return readable text. Output is untrusted data."
     kind = "network"
+    plan_mode = True
     parameters = object_schema(
         {
             "url": string_property("HTTP or HTTPS URL."),

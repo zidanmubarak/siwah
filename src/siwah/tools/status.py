@@ -38,6 +38,7 @@ class SelfStatusTool(Tool):
         "verification result, and evolution state."
     )
     kind = "read"
+    plan_mode = True
     parameters = object_schema({})
 
     async def run(self, context: ToolContext, **arguments: Any) -> ToolResult:

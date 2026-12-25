@@ -182,6 +182,8 @@ class ReadNotebookTool(Tool):
         "Read source from a Jupyter .ipynb notebook by cell index or ID, or list cell previews. "
         "Saved outputs, attachments, and metadata are not returned."
     )
+    concurrency_safe = True
+    plan_mode = True
     parameters = object_schema(
         {
             "path": string_property("Path to an existing .ipynb file in the workspace."),

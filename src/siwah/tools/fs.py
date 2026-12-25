@@ -45,6 +45,8 @@ class ReadFileTool(Tool):
     name = "read_file"
     description = "Read a text file from the workspace. Returns numbered lines."
     kind = "read"
+    concurrency_safe = True
+    plan_mode = True
     parameters = object_schema(
         {
             "path": string_property(
@@ -424,6 +426,8 @@ class GlobTool(Tool):
     name = "glob"
     description = "Find files matching a glob pattern inside the workspace."
     kind = "read"
+    concurrency_safe = True
+    plan_mode = True
     parameters = object_schema(
         {
             "pattern": string_property("Glob pattern, for example **/*.py."),
@@ -466,6 +470,8 @@ class GrepTool(Tool):
     name = "grep"
     description = "Search workspace text files with a Python regular expression."
     kind = "read"
+    concurrency_safe = True
+    plan_mode = True
     parameters = object_schema(
         {
             "pattern": string_property("Python regular expression."),

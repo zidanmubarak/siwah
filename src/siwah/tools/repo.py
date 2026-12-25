@@ -18,6 +18,8 @@ class RepoMapTool(Tool):
         "before broad exploration."
     )
     kind = "read"
+    concurrency_safe = True
+    plan_mode = True
     parameters = object_schema(
         {
             "query": string_property("What you are looking for; empty returns a general map."),
@@ -48,6 +50,8 @@ class SymbolsTool(Tool):
     name = "symbols"
     description = "Find definitions in the workspace by symbol name or path fragment."
     kind = "read"
+    concurrency_safe = True
+    plan_mode = True
     parameters = object_schema(
         {
             "query": string_property("Symbol name or path fragment."),
@@ -87,6 +91,8 @@ class RefsTool(Tool):
     name = "refs"
     description = "Find references to a literal string using ripgrep or a workspace search."
     kind = "read"
+    concurrency_safe = True
+    plan_mode = True
     parameters = object_schema(
         {
             "query": string_property("Literal text or identifier to find."),

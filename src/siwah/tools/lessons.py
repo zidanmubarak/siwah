@@ -75,6 +75,7 @@ class LessonSearchTool(Tool):
     name = "lesson_search"
     description = "Search private experience lessons before re-solving a similar task."
     kind = "read"
+    plan_mode = True
     parameters = object_schema(
         {
             "query": string_property("Distinctive words from the task or situation."),

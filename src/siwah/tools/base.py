@@ -128,6 +128,8 @@ class Tool:
     description: str
     parameters: dict[str, Any]
     kind: str = "read"
+    concurrency_safe: bool = False
+    plan_mode: bool = False
 
     def spec(self) -> ToolSpec:
         return ToolSpec(name=self.name, description=self.description, parameters=self.parameters)

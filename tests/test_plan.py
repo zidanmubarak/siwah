@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from siwah.core.storage import Store
+from siwah.tools.runtime import default_tools
 
 from .conftest import ScriptedAdapter, make_loop, outcome, tool_call
 
@@ -64,6 +65,53 @@ async def test_plan_mode_rejects_a_hallucinated_write(config, store: Store, samp
 
     result = await loop.run(session, "Try to write", emit=emit)
     assert result.error is None
+    assert (sample_repo / "math_utils.py").read_text() == ("def add(a, b):\n    return a - b\n")
+    tool_messages = [
+        message for message in store.get_messages(session.id) if message.role == "tool"
+    ]
+    assert tool_messages
+    assert "unavailable in plan mode" in (tool_messages[0].content or "")
+
+
+async def test_every_default_tool_has_plan_mode_classification(
+    config, store: Store, sample_repo: Path
+):
+    tools = default_tools()
+    assert all(isinstance(tool.plan_mode, bool) for tool in tools)
+
+    adapter = ScriptedAdapter(
+        [
+            outcome(
+                tool_calls=[
+                    tool_call(
+                        "write_file",
+                        {"path": "math_utils.py", "content": "broken\n"},
+                    )
+                ]
+            ),
+            outcome(text="The file is unchanged; here is the plan."),
+        ],
+        config.providers["mock"],
+    )
+    loop = make_loop(config, store, adapter)
+    session = store.create_session(cwd=str(sample_repo), model="mock/model-a", mode="plan")
+
+    async def emit(_event_type: str, _data: dict) -> None:
+        return None
+
+    result = await loop.run(session, "Try to write", emit=emit)
+    assert result.error is None
+    names = {tool.name for tool in adapter.requests[0].tools}
+    assert {
+        "read_file",
+        "read_notebook",
+        "glob",
+        "grep",
+        "repo_map",
+        "symbols",
+        "refs",
+    } <= names
+    assert {"write_file", "edit_file", "bash", "task", "team", "mcp"}.isdisjoint(names)
     assert (sample_repo / "math_utils.py").read_text() == ("def add(a, b):\n    return a - b\n")
     tool_messages = [
         message for message in store.get_messages(session.id) if message.role == "tool"

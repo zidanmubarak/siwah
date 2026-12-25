@@ -14,6 +14,7 @@ class ToolOutputTool(Tool):
     name = "tool_output"
     description = "Reopen a full tool result by its handle when an older result was pruned."
     kind = "read"
+    plan_mode = True
     parameters = object_schema(
         {
             "handle": string_property("The tool call id shown in the pruned result or tool card."),

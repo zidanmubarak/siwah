@@ -72,15 +72,12 @@ from ..tools.base import (
     ToolRegistry,
     ToolResult,
 )
-from ..tools.fs import GlobTool, GrepTool, ReadFileTool
-from ..tools.notebook import ReadNotebookTool
 from .background import BackgroundResult, BackgroundSink
 
 EventSink = Callable[[str, dict[str, Any]], Awaitable[None]]
 PermissionResolver = Callable[[PermissionRequest, str], Awaitable[Approval]]
 SteeringInbox = Callable[[], list[tuple[str, str]]]
 
-_PARALLEL_READ_TOOLS = (ReadFileTool, ReadNotebookTool, GlobTool, GrepTool)
 _MAX_PARALLEL_READS = 4
 FILE_CHANGE_TOOLS = {"edit_file", "edit_notebook", "write_file"}
 FINISHED_TODO_STATUSES = {"done", "blocked"}
@@ -170,33 +167,6 @@ def _trust_project_prompt() -> bool:
         "true",
         "yes",
     }
-
-
-PLAN_TOOLS = {
-    "read_file",
-    "read_notebook",
-    "glob",
-    "grep",
-    "todo",
-    "ask_user",
-    "web_fetch",
-    "skill_view",
-    "skill_list",
-    "recall",
-    "repo_map",
-    "symbols",
-    "refs",
-    "tool_output",
-    "self_status",
-    "lesson_search",
-    "memory_review",
-    "profile_read",
-    "lsp_diagnostics",
-    "lsp_definition",
-    "lsp_hover",
-    "mcp_resources",
-    "mcp_prompts",
-}
 
 
 class RunResult(BaseModel):
@@ -521,7 +491,11 @@ class AgentLoop:
         if ask_user is None:
             specs = [spec for spec in specs if spec.name != "ask_user"]
         if mode == "plan":
-            return [spec for spec in specs if spec.name in PLAN_TOOLS]
+            return [
+                spec
+                for spec in specs
+                if (tool := self.tools.get(spec.name)) is not None and tool.plan_mode
+            ]
         return specs
 
     async def run(
@@ -1300,7 +1274,9 @@ class AgentLoop:
                 )
                 read_signature = None
                 if extend_budget and all(
-                    result.ok and type(self.tools.get(call.name)) in _PARALLEL_READ_TOOLS
+                    result.ok
+                    and (tool := self.tools.get(call.name)) is not None
+                    and tool.concurrency_safe
                     for call, result in zip(outcome.tool_calls, results, strict=True)
                 ):
                     read_signature = (
@@ -1807,7 +1783,10 @@ class AgentLoop:
         )
 
         def parallel_read(call: ToolCall) -> bool:
-            return can_parallelize and type(self.tools.get(call.name)) in _PARALLEL_READ_TOOLS
+            if not can_parallelize:
+                return False
+            tool = self.tools.get(call.name)
+            return tool is not None and tool.concurrency_safe
 
         # The CLI and TUI present one permission dialog at a time.
         approval_lock = asyncio.Lock()
@@ -1922,7 +1901,9 @@ class AgentLoop:
                 "arguments_summary": _arguments_summary(call.name, call.arguments),
             },
         )
-        if session.mode == "plan" and call.name not in PLAN_TOOLS:
+        if session.mode == "plan" and (
+            (tool := self.tools.get(call.name)) is None or not tool.plan_mode
+        ):
             result = ToolResult.failure(
                 f"Tool {call.name} is unavailable in plan mode; switch to build mode first."
             )

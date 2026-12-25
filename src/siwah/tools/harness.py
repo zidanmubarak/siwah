@@ -123,6 +123,7 @@ class ProfileReadTool(Tool):
     name = "profile_read"
     description = "Read the durable local user profile (language, stack, testing, preferences)."
     kind = "read"
+    plan_mode = True
     parameters = object_schema({})
 
     async def run(self, context: ToolContext, **arguments: Any) -> ToolResult:
@@ -177,6 +178,7 @@ class MemoryReviewTool(Tool):
         "same-key conflicts. Report findings only; edit memory deliberately."
     )
     kind = "read"
+    plan_mode = True
     parameters = object_schema({})
 
     async def run(self, context: ToolContext, **arguments: Any) -> ToolResult:
@@ -193,6 +195,7 @@ class MemoryReviewTool(Tool):
 class SkillListTool(Tool):
     name = "skill_list"
     description = "Search reusable skills by name and description. Use skill_view for the body."
+    plan_mode = True
     parameters = object_schema(
         {
             "query": string_property("Optional search terms.", ""),
@@ -417,6 +420,7 @@ class SkillViewTool(Tool):
     name = "skill_view"
     description = "Load the full SKILL.md body for a skill by name."
     kind = "read"
+    plan_mode = True
     parameters = object_schema(
         {
             "name": string_property("Skill name from the skill index."),
@@ -538,6 +542,7 @@ class RecallTool(Tool):
         "source ids are always preserved."
     )
     kind = "read"
+    plan_mode = True
     parameters = object_schema(
         {
             "query": string_property("Distinctive words to search for in this project."),
