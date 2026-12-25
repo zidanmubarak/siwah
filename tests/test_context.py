@@ -225,6 +225,46 @@ def test_prune_tool_messages_to_budget_never_goes_below_keep_floor():
     assert [message.tool_call_id for message in inline] == ["call_4", "call_5"]
 
 
+def test_prune_prefers_old_bulk_results_over_writes_and_verify():
+    manager = ContextManager(ContextConfig(keep_recent_tool_results=2))
+    calls = [
+        ("call_write", "write_file", {"path": "src/app.py"}, "w" * 400),
+        ("call_verify", "verify", {}, "v" * 400),
+        ("call_read_big", "read_file", {"path": "big.log"}, "r" * 6400),
+        ("call_read_small", "read_file", {"path": "small.log"}, "s" * 400),
+        ("call_edit", "edit_file", {"path": "src/app.py"}, "e" * 400),
+    ]
+    messages: list[Message] = []
+    for call_id, name, arguments, result in calls:
+        messages.append(
+            Message(
+                role="assistant",
+                tool_calls=[ToolCall(id=call_id, name=name, arguments=arguments)],
+            )
+        )
+        messages.append(Message(role="tool", content=result, tool_call_id=call_id))
+
+    pruned = manager.prune(messages, context_window=5000)
+    assert pruned == 1
+    results = {message.tool_call_id: message for message in messages if message.role == "tool"}
+    assert (results["call_read_big"].content or "").startswith(STUB_PREFIX)
+    assert "read_file big.log" in (results["call_read_big"].content or "")
+    assert (results["call_read_small"].content or "") == "s" * 400
+    assert results["call_write"].content == "w" * 400
+    assert results["call_verify"].content == "v" * 400
+    assert results["call_edit"].content == "e" * 400
+    inline = [message for message in results.values() if not is_stub(message.content)]
+    assert len(inline) >= 2
+    big_call = next(
+        call for message in messages for call in message.tool_calls if call.id == "call_read_big"
+    )
+    assert big_call.arguments == {"_pruned": True, "path": "big.log"}
+    write_call = next(
+        call for message in messages for call in message.tool_calls if call.id == "call_write"
+    )
+    assert write_call.arguments == {"path": "src/app.py"}
+
+
 def test_max_context_tokens_caps_advertised_model_window(config, store, sample_repo, monkeypatch):
     cfg = config.model_copy(update={"context": ContextConfig(max_context_tokens=1000)})
     loop = make_loop(cfg, store, ScriptedAdapter([], cfg.providers["mock"]))

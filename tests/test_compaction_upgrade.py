@@ -7,6 +7,8 @@ import pytest
 from siwah.config import ContextConfig, RolesConfig
 from siwah.core.context import (
     SUMMARY_SECTIONS,
+    compaction_prompt,
+    fallback_summary,
     fit_summary,
     merge_compaction_summary,
     parse_summary_sections,
@@ -14,7 +16,7 @@ from siwah.core.context import (
 from siwah.core.storage import Store
 from siwah.core.types import Message, StreamOutcome, Usage
 
-from .conftest import ScriptedAdapter, make_loop, outcome
+from .conftest import ScriptedAdapter, make_loop, outcome, tool_call
 from .test_server import make_runtime
 
 
@@ -22,12 +24,103 @@ def _fallback() -> str:
     return "\n\n".join(
         [
             "## Goal\nFix the parser",
+            "## User constraints\n- Never break the public API",
             "## Decisions\n- keep public API",
             "## Files touched\n- src/parser.py",
             "## Todos\n- [in_progress] add regression test",
+            "## Verification\nstatus: failed; verdict: failed; failing commands: pytest",
             "## Open errors\n- test_parser failed",
+            "## Current state\nparser fix in progress",
+            "## Next step\nrun pytest",
         ]
     )
+
+
+def test_extended_sections_present_in_fallback_and_merge():
+    messages = [
+        Message(role="user", content="Fix the parser"),
+        Message(role="user", content="Do not break the public API"),
+        Message(role="assistant", content="I will edit src/parser.py"),
+        Message(
+            role="assistant",
+            tool_calls=[
+                tool_call("write_file", {"path": "src/parser.py", "content": "x"}, "call_w")
+            ],
+        ),
+        Message(role="tool", content="error: parser failed", tool_call_id="call_w"),
+    ]
+    working_memory = {
+        "goal": "Fix the parser",
+        "constraints": ["Do not break the public API"],
+        "files": [{"path": "src/parser.py", "operation": "write_file", "step": 1}],
+        "todos": [{"id": "1", "content": "add regression test", "status": "pending"}],
+        "verification": {
+            "status": "failed",
+            "verdict": "failed",
+            "failing_commands": ["pytest tests/test_parser.py"],
+        },
+        "current_state": "parser edited",
+        "next_step": "run pytest",
+    }
+    summary = fallback_summary(
+        messages,
+        "- [pending] add regression test",
+        working_memory=working_memory,
+        verification_text="pytest failed: assertion error",
+    )
+    positions = [summary.index(f"## {section}") for section in SUMMARY_SECTIONS]
+    assert positions == sorted(positions)
+    assert "Fix the parser" in summary
+    assert "Do not break the public API" in summary
+    assert "I will edit src/parser.py" in summary
+    assert "src/parser.py" in summary
+    assert "add regression test" in summary
+    assert "pytest failed: assertion error" in summary
+    assert "parser failed" in summary
+    assert "parser edited" in summary
+    assert "run pytest" in summary
+
+    legacy_previous = "\n\n".join(
+        [
+            "Prior decision: keep legacy behavior",
+            "## Goal\nLegacy goal",
+            "## Decisions\n- legacy decision",
+            "## Files touched\n- legacy.py",
+            "## Todos\n- [pending] legacy todo",
+            "## Open errors\n- legacy error",
+        ]
+    )
+    fallback = "\n\n".join(
+        [
+            "## Goal\n(not captured)",
+            "## User constraints\n- model constraint",
+            "## Decisions\n- current decision",
+            "## Files touched\n(none)",
+            "## Todos\n- [pending] current todo",
+            "## Verification\nstatus: passed; verdict: passed",
+            "## Open errors\n(none)",
+            "## Current state\ncurrent work",
+            "## Next step\nverify",
+        ]
+    )
+    merged, _missing = merge_compaction_summary(
+        "## Goal\n(not captured)\n\n## Decisions\n- new decision",
+        fallback,
+        previous=legacy_previous,
+    )
+    assert "Legacy goal" in merged
+    assert "legacy.py" in merged
+    assert "legacy decision" in merged and "new decision" in merged
+    assert "current todo" in merged
+    assert "status: passed" in merged
+    assert "current work" in merged and "verify" in merged
+    assert merged.count("## Previous context") == 1
+    for section in SUMMARY_SECTIONS:
+        assert merged.count(f"## {section}") == 1
+    merged_again, _ = merge_compaction_summary(merged, fallback, previous=merged)
+    assert merged_again.count("## Previous context") == 1
+    for section in SUMMARY_SECTIONS:
+        assert merged_again.count(f"## {section}") == 1
 
 
 def test_merge_compaction_summary_merges_previous_sections_without_nesting():
@@ -63,6 +156,7 @@ def test_merge_compaction_summary_keeps_prior_goal_and_files_for_empty_live_upda
     assert "## Goal\nRewrite UI" in merged
     assert "src/parser.py" in merged
     assert "keep API" in merged and "add smoke test" in merged
+    assert "add regression test" in merged
 
 
 def test_fit_summary_trims_previous_context_and_keeps_latest_sections():
@@ -71,18 +165,112 @@ def test_fit_summary_trims_previous_context_and_keeps_latest_sections():
         [
             "## Previous context\n" + previous,
             "## Goal\nShip the fix",
+            "## User constraints\n- Keep the API",
             "## Decisions\n- keep current decision",
             "## Files touched\n- src/current.py",
             "## Todos\n- [done] done item",
+            "## Verification\nstatus: passed; verdict: passed",
             "## Open errors\n- none",
+            "## Current state\nready to ship",
+            "## Next step\ncommit",
         ]
     )
-    fitted = fit_summary(summary, 500)
-    assert len(fitted) <= 500
+    fitted = fit_summary(summary, 600)
+    assert len(fitted) <= 600
     for section in SUMMARY_SECTIONS:
         assert f"## {section}" in fitted
     assert "Ship the fix" in fitted
     assert "src/current.py" in fitted
+    assert len(fitted) < len(summary)
+
+
+def test_compaction_prompt_samples_categories_without_losing_early_goal():
+    secret = "sk-" + "testcredential" * 4
+    messages = [
+        Message(role="user", content="Build the extended feature"),
+        Message(
+            role="user",
+            content=f"Constraint: never touch secrets and never expose {secret}",
+        ),
+        Message(
+            role="assistant",
+            tool_calls=[tool_call("read_file", {"path": "big.log"}, "call_big_read")],
+        ),
+        Message(role="tool", content="HUGE MIDDLE\n" + "z" * 80_000, tool_call_id="call_big_read"),
+        Message(
+            role="assistant",
+            tool_calls=[
+                tool_call(
+                    "edit_file",
+                    {"path": "src/app.py", "old_string": "a", "new_string": "b"},
+                    "call_edit",
+                )
+            ],
+        ),
+        Message(role="tool", content="Edited src/app.py", tool_call_id="call_edit"),
+        Message(
+            role="tool",
+            content="Verification failed: pytest test_app.py failed with AssertionError",
+            tool_call_id="call_verify",
+        ),
+        Message(role="assistant", content="The feature is almost complete"),
+    ]
+    prompt = compaction_prompt(
+        messages,
+        "- [pending] fix failing test",
+        previous_summary="Earlier decision: keep API",
+        working_memory="## Working memory\n### Goal\nBuild the extended feature",
+    )
+    serialized = "\n".join(message.content or "" for message in prompt)
+    assert "Build the extended feature" in serialized
+    assert "never touch secrets" in serialized
+    assert secret not in serialized
+    assert "[REDACTED]" in serialized
+    assert "Verification failed" in serialized
+    assert "test_app.py failed" in serialized
+    assert "src/app.py" in serialized and "edit_file" in serialized
+    assert "The feature is almost complete" in serialized
+    assert "Working memory" in serialized
+    assert "Previous checkpoint" in (prompt[1].content or "")
+    assert "Earlier decision: keep API" in (prompt[1].content or "")
+    assert "HUGE MIDDLE" not in serialized
+    assert len(prompt[1].content or "") <= 24_000
+    for section in SUMMARY_SECTIONS:
+        assert section in (prompt[0].content or "")
+
+
+def test_fit_summary_prioritizes_live_state():
+    decisions = "\n".join(f"- decision {index} " + "d" * 60 for index in range(40))
+    errors = "\n".join(f"- error {index} " + "e" * 60 for index in range(40))
+    files = "\n".join(f"- file_{index}.py" for index in range(40))
+    summary = "\n\n".join(
+        [
+            "## Goal\nShip the parser fix",
+            "## User constraints\n- never touch protected paths",
+            "## Decisions\n" + decisions,
+            "## Files touched\n" + files,
+            "## Todos\n- [pending] run focused tests",
+            "## Verification\nstatus: failed; verdict: failed; failing: pytest",
+            "## Open errors\n" + errors,
+            "## Current state\nparser implementation complete",
+            "## Next step\nrun the regression suite",
+        ]
+    )
+    fitted = fit_summary(summary, 800)
+    assert len(fitted) <= 800
+    for section in SUMMARY_SECTIONS:
+        assert f"## {section}" in fitted
+    assert "Ship the parser fix" in fitted
+    assert "never touch protected paths" in fitted
+    assert "status: failed" in fitted
+    assert "parser implementation complete" in fitted
+    assert "run the regression suite" in fitted
+    assert "- decision 0 " not in fitted
+    assert "- error 0 " not in fitted
+    assert "- file_0.py" not in fitted
+    assert "- decision 39" in fitted
+    assert "- error 39" in fitted
+    assert "- file_39.py" in fitted
     assert len(fitted) < len(summary)
 
 
@@ -91,6 +279,17 @@ def test_parse_summary_sections_aliases_and_unknown_headings():
         "## Goal\ng\n\n## Files\nf.py\n\n## Notes\nignored\n\n## Files touched\nreal.py"
     )
     assert parsed == {"Goal": "g", "Files touched": "f.py"}
+    parsed_new = parse_summary_sections(
+        "## constraints\n- keep API\n\n## verification\npassed\n\n"
+        "## state\nworking\n\n## next step\nship\n\n## Goal\ng"
+    )
+    assert parsed_new == {
+        "Goal": "g",
+        "User constraints": "- keep API",
+        "Verification": "passed",
+        "Current state": "working",
+        "Next step": "ship",
+    }
 
 
 def test_merge_compaction_summary_fills_missing_sections_and_preserves_previous():
@@ -99,12 +298,24 @@ def test_merge_compaction_summary_fills_missing_sections_and_preserves_previous(
         _fallback(),
         previous="Prior decision: retain the compatibility API",
     )
-    assert missing == ["Files touched", "Todos", "Open errors"]
+    assert missing == [
+        "User constraints",
+        "Files touched",
+        "Todos",
+        "Verification",
+        "Open errors",
+        "Current state",
+        "Next step",
+    ]
     assert merged.startswith("## Previous context\nPrior decision: retain the compatibility API")
     assert "Model goal" in merged and "model decision" in merged
+    assert "Never break the public API" in merged
     assert "src/parser.py" in merged
     assert "[in_progress] add regression test" in merged
+    assert "status: failed; verdict: failed; failing commands: pytest" in merged
     assert "test_parser failed" in merged
+    assert "parser fix in progress" in merged
+    assert "run pytest" in merged
     for section in SUMMARY_SECTIONS:
         assert f"## {section}" in merged
 
@@ -122,13 +333,17 @@ def test_fit_summary_keeps_sections_within_budget():
     body = "\n\n".join(
         [
             "## Goal\n" + "goal " * 30,
+            "## User constraints\n- never break the API\n- keep tests green",
             "## Decisions\n" + "\n".join(f"- decision {index} " + "x" * 30 for index in range(12)),
             "## Files touched\n" + "\n".join(f"- file_{index}.py" for index in range(20)),
             "## Todos\n- [pending] task one\n- [done] task two",
+            "## Verification\nstatus: failed; verdict: failed",
             "## Open errors\n- failed run " + "e" * 60,
+            "## Current state\napplied the main edit",
+            "## Next step\nrun tests",
         ]
     )
-    for limit in (120, 240, 500):
+    for limit in (200, 320, 500):
         fitted = fit_summary(body, limit)
         assert len(fitted) <= limit
         for section in SUMMARY_SECTIONS:
@@ -188,7 +403,15 @@ async def test_loop_compaction_validates_model_summary_and_keeps_previous(
         assert f"## {section}" in summary
     assert events, "expected a context.compact event"
     assert events[-1][1]["source"] == "model"
-    assert set(events[-1][1]["missing_sections"]) == {"Files touched", "Todos", "Open errors"}
+    assert set(events[-1][1]["missing_sections"]) == {
+        "User constraints",
+        "Files touched",
+        "Todos",
+        "Verification",
+        "Open errors",
+        "Current state",
+        "Next step",
+    }
 
 
 @pytest.mark.asyncio
