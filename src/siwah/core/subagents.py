@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ..config import CheckpointConfig, Config, VerifyConfig
+from ..config import CheckpointConfig, Config
 from ..paths import harness_dir
 from ..permissions.policy import Approval, PermissionRequest
 from ..plugins import plugin_subagent_roots
@@ -76,8 +76,12 @@ MUTATING_TOOLS = {
     "team",
     "memory_write",
     "skill_manage",
+    "profile_write",
+    "lesson_write",
+    "lsp_rename",
     "task",
 }
+SHELL_TOOLS = {"bash", "verify", "execute_code"}
 VERIFICATION_TOOLS = (
     "read_file",
     "read_notebook",
@@ -129,7 +133,7 @@ class SubagentSpec:
         allowed = self.allowed_tools(available)
         if allowed & MUTATING_TOOLS:
             return "write"
-        if allowed & {"bash", "verify"}:
+        if allowed & SHELL_TOOLS:
             return "bash"
         return "read"
 
@@ -424,7 +428,7 @@ class SubagentManager:
         child_config = self.config.model_copy(
             update={
                 "checkpoints": CheckpointConfig(enabled=False),
-                "verify": VerifyConfig(auto=False),
+                "verify": self.config.verify.model_copy(update={"auto": False}),
                 "subagents": self.config.subagents.model_copy(update={"enabled": False}),
             }
         )
@@ -574,6 +578,7 @@ __all__ = [
     "DEFAULT_GENERAL_TOOLS",
     "MUTATING_TOOLS",
     "READ_ONLY_TOOLS",
+    "SHELL_TOOLS",
     "VERIFICATION_TOOLS",
     "SubagentManager",
     "SubagentResult",

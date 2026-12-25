@@ -118,6 +118,20 @@ class _ConcurrentRecordingTool(_RecordingTool):
     concurrency_safe = True
 
 
+class _ArgumentAwareRecordingTool(_RecordingTool):
+    name = "argument_aware_record_tool"
+    concurrency_safe = staticmethod(lambda arguments: not bool(arguments.get("exclusive", False)))
+    parameters = {
+        "type": "object",
+        "properties": {
+            "label": {"type": "string"},
+            "exclusive": {"type": "boolean"},
+        },
+        "required": [],
+        "additionalProperties": False,
+    }
+
+
 async def test_non_concurrent_tool_is_not_parallelized(config, store, sample_repo):
     events: list[str] = []
     adapter = ScriptedAdapter(
@@ -173,6 +187,87 @@ async def test_concurrent_safe_custom_tool_is_parallelized(config, store, sample
     assert events[2:] == ["end:first", "end:second"]
     calls = store.get_tool_calls(session.id)
     assert [call["arguments"]["label"] for call in calls] == ["first", "second"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("exclusive", "expected"),
+    [
+        (True, ["start:first", "end:first", "start:second", "end:second"]),
+        (False, ["start:first", "start:second", "end:first", "end:second"]),
+    ],
+)
+async def test_callable_concurrency_safe_evaluates_arguments(
+    config, store, sample_repo, exclusive, expected
+):
+    events: list[str] = []
+    adapter = ScriptedAdapter(
+        [
+            outcome(
+                tool_calls=[
+                    tool_call(
+                        "argument_aware_record_tool",
+                        {"label": "first", "exclusive": exclusive},
+                        "first",
+                    ),
+                    tool_call(
+                        "argument_aware_record_tool",
+                        {"label": "second", "exclusive": exclusive},
+                        "second",
+                    ),
+                ]
+            ),
+            outcome(text="Done."),
+        ],
+        config.providers["mock"],
+    )
+    loop = make_loop(config, store, adapter)
+    loop.tools.register(_ArgumentAwareRecordingTool(events))
+    session = store.create_session(cwd=str(sample_repo), model="mock/model-a")
+
+    async def emit(_event, _data):
+        pass
+
+    result = await loop.run(session, "Run both", emit=emit)
+    assert result.error is None
+    assert events == expected
+
+
+@pytest.mark.asyncio
+async def test_legacy_four_element_pinned_prompt_key_is_reused(
+    config, store, sample_repo, monkeypatch
+):
+    monkeypatch.delenv("SIWAH_TRUST_PROJECT_PROMPT", raising=False)
+    adapter = ScriptedAdapter([outcome(text="Done.")], config.providers["mock"])
+    loop = make_loop(config, store, adapter)
+    session = store.create_session(cwd=str(sample_repo), model="mock/model-a")
+    legacy_build = json.dumps(["mock/model-a", "build", None, False])
+    legacy_plan = json.dumps(["mock/model-a", "plan", None, False])
+    store.update_session(
+        session.id,
+        metadata={
+            "pinned_system_prompts": {
+                legacy_build: "LEGACY BUILD PROMPT",
+                legacy_plan: "LEGACY PLAN PROMPT",
+            }
+        },
+    )
+
+    async def emit(_event, _data):
+        pass
+
+    result = await loop.run(session, "Resume", emit=emit)
+    assert result.error is None
+    assert adapter.requests[0].messages[0].content == "LEGACY BUILD PROMPT"
+    stored = store.get_session(session.id)
+    assert stored is not None
+    pinned = stored.metadata["pinned_system_prompts"]
+    new_build = json.dumps(["mock/model-a", "build", None, False, False])
+    new_plan = json.dumps(["mock/model-a", "plan", None, False, False])
+    assert pinned[new_build] == "LEGACY BUILD PROMPT"
+    assert pinned[new_plan] == "LEGACY PLAN PROMPT"
+    assert legacy_build not in pinned
+    assert legacy_plan not in pinned
 
 
 @pytest.mark.asyncio

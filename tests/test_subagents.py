@@ -1,17 +1,21 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from siwah.config import AgentConfig, Config, PermissionRule, PermissionsConfig
+from siwah.config import AgentConfig, Config, PermissionRule, PermissionsConfig, VerifyConfig
 from siwah.core.storage import Session, Store
 from siwah.core.subagents import (
     DEFAULT_SUBAGENTS,
+    MUTATING_TOOLS,
+    SHELL_TOOLS,
     SubagentManager,
     SubagentResult,
+    SubagentSpec,
     load_subagents,
 )
 from siwah.harness.prompt import build_prompt_bundle
@@ -265,14 +269,33 @@ def test_read_only_specs_keep_strict_tools_and_never_gain_shell(tmp_path: Path):
     root.mkdir()
     (root / "strict.md").write_text(
         "---\nname: strict\ndescription: Strict read-only specialist\nread_only: true\n"
-        "tools: read_file,write_file,bash,verify,task\n---\nRead only.\n",
+        "tools: read_file,write_file,bash,verify,task,lsp_rename,profile_write,"
+        "lesson_write,execute_code\n---\nRead only.\n",
         encoding="utf-8",
     )
     spec = load_subagents(root)["strict"]
-    available = {"read_file", "write_file", "bash", "verify", "task"}
+    available = {
+        "read_file",
+        "write_file",
+        "bash",
+        "verify",
+        "task",
+        "lsp_rename",
+        "profile_write",
+        "lesson_write",
+        "execute_code",
+    }
     assert spec.allowed_tools(available) == {"read_file"}
     assert spec.permission_kind(available) == "read"
     assert spec.allowed_tools(available | {"edit_file"}) == {"read_file"}
+
+
+def test_subagent_classification_covers_builtin_write_and_shell_tools():
+    for tool in default_tools():
+        if tool.kind == "write":
+            assert tool.name in MUTATING_TOOLS
+        elif tool.kind == "bash":
+            assert tool.name in SHELL_TOOLS or tool.name in MUTATING_TOOLS
 
 
 @pytest.mark.asyncio
@@ -369,6 +392,134 @@ async def test_task_tool_authorization_kind_reflects_capability(tmp_path: Path):
         assert request.kind == expected_kind
         assert name in request.preview and f"{name} task" in request.preview
     assert manager.launched == ["verification", "general", "explore"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("tool_name", "expected_kind"),
+    [
+        ("lsp_rename", "write"),
+        ("profile_write", "write"),
+        ("lesson_write", "write"),
+        ("execute_code", "bash"),
+    ],
+)
+async def test_task_tool_authorization_covers_custom_write_and_code_specs(
+    tmp_path: Path, tool_name: str, expected_kind: str
+):
+    spec = SubagentSpec(
+        name="custom",
+        description="Custom specialist",
+        tools=(tool_name, "task"),
+    )
+
+    class FakeManager:
+        def __init__(self) -> None:
+            self.specs = {"custom": spec}
+            self.tools = default_tools()
+            self.launched: list[str] = []
+
+        def reload_specs(self) -> None:
+            return None
+
+        async def run(self, name: str, prompt: str, *, description: str = "", **_: Any):
+            self.launched.append(name)
+            return SubagentResult(name, f"done {name}", "ses_child", None)
+
+    manager = FakeManager()
+    requested: list[PermissionRequest] = []
+
+    async def approve(request: PermissionRequest) -> Approval:
+        requested.append(request)
+        return Approval(decision="once")
+
+    result = await TaskTool().run(
+        _context(tmp_path, manager, approver=approve),
+        subagent_type="custom",
+        prompt=f"run {tool_name}",
+        description="custom task",
+    )
+
+    assert result.ok, result.error
+    assert len(requested) == 1
+    assert requested[0].kind == expected_kind
+    assert requested[0].preview.startswith(f"Launch {expected_kind} subagent custom")
+    assert manager.launched == ["custom"]
+    assert spec.allowed_tools({tool.name for tool in default_tools()}) == {tool_name}
+
+
+@pytest.mark.asyncio
+async def test_verification_subagent_verify_tool_runs_real_verifier(
+    config: Config, store: Store, sample_repo: Path
+):
+    python = Path(sys.executable).as_posix()
+    (sample_repo / "check.py").write_text(
+        "import sys\nprint('synthetic verification failure')\nsys.exit(1)\n",
+        encoding="utf-8",
+    )
+    cfg = config.model_copy(
+        update={
+            "verify": VerifyConfig(
+                auto=False,
+                retry_flaky=False,
+                commands={"test": f'"{python}" check.py'},
+            ),
+            "permissions": PermissionsConfig(mode="ask"),
+        }
+    )
+    adapter = ScriptedAdapter(
+        [
+            outcome(tool_calls=[tool_call("verify", {}, "verify_call")]),
+            outcome(text="VERDICT: FAIL\nSynthetic check failed."),
+        ],
+        cfg.providers["mock"],
+    )
+    loop = make_loop(cfg, store, adapter)
+    session = store.create_session(cwd=str(sample_repo), model="mock/model-a")
+    requests: list[PermissionRequest] = []
+
+    async def approve(request: PermissionRequest, _request_id: str) -> Approval:
+        requests.append(request)
+        return Approval(decision="once")
+
+    async def emit(_event: str, _data: dict) -> None:
+        return None
+
+    manager = SubagentManager(
+        config=cfg,
+        store=store,
+        router=loop.router,
+        tools=loop.tools.tools(),
+        parent_session=session,
+        emit=emit,
+        permission_resolver=approve,
+    )
+    result = await manager.run("verification", "run the configured check")
+    try:
+        assert result.error is None
+        assert result.text.startswith("VERDICT: FAIL")
+        assert len(adapter.requests) == 2
+        calls = store.get_tool_calls(result.session_id)
+        assert len(calls) == 1
+        assert calls[0]["name"] == "verify"
+        assert calls[0]["status"] == "error"
+        assert calls[0]["result"]["data"] == {
+            "status": "failed",
+            "verdict": "failed",
+            "commands": ["test"],
+        }
+        assert any(
+            request.kind == "bash" and request.preview.startswith("Verifier test:")
+            for request in requests
+        )
+        tool_messages = [
+            message.content for message in adapter.requests[1].messages if message.role == "tool"
+        ]
+        assert any(
+            content is not None and "Verifier: failed" in content for content in tool_messages
+        )
+    finally:
+        await loop.close_jobs()
 
 
 @pytest.mark.asyncio

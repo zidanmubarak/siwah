@@ -254,7 +254,11 @@ def _placeholder_values(
         "lessons": lessons_context(workspace),
         "skills": skill_index_text(workspace),
         "tool_guidance": tool_guidance_text(),
-        "agents_md": "" if omit_project_instructions else agents_context(workspace),
+        "agents_md": (
+            ""
+            if omit_project_instructions
+            else agents_context(workspace, trust_project_prompt=trust_project_prompt)
+        ),
         "mcp": mcp_context(),
         "model_overlay": model_overlay_text(model_ref),
         "append_system": append_system_text(workspace, trust_project_prompt=allow_project),
@@ -265,8 +269,14 @@ def _placeholder_values(
 def _instruction_sections(
     workspace: Path,
     text: str | None = None,
+    *,
+    trust_project_prompt: bool = False,
 ) -> list[PromptSection]:
-    raw = agents_context(workspace).strip() if text is None else text.strip()
+    raw = (
+        agents_context(workspace, trust_project_prompt=trust_project_prompt).strip()
+        if text is None
+        else text.strip()
+    )
     if not raw:
         return []
     try:

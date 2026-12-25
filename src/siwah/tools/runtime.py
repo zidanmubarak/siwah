@@ -392,7 +392,21 @@ class TodoTool(Tool):
                         },
                         "status": {
                             "type": "string",
-                            "enum": ["pending", "in_progress", "done", "blocked"],
+                            "description": (
+                                "pending, in_progress/active, done/complete/completed, or "
+                                "blocked/canceled/cancelled."
+                            ),
+                            "enum": [
+                                "pending",
+                                "in_progress",
+                                "done",
+                                "blocked",
+                                "active",
+                                "complete",
+                                "completed",
+                                "canceled",
+                                "cancelled",
+                            ],
                         },
                     },
                     "additionalProperties": False,

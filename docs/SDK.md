@@ -181,24 +181,26 @@ This is an Agent Client Protocol v1 bridge over stdin/stdout, using JSON-RPC 2.0
 It supports:
 
 - `initialize`;
-- `session/new`;
-- `session/prompt`;
+- `session/new` and `session/load`;
+- `session/prompt` with text, image, and embedded-context (`resource` /
+  `resource_link`) content;
 - `session/cancel`;
-- `session/update` notifications.
+- `session/update` notifications;
+- bidirectional `session/request_permission` dialogs when the client connects.
 
-It advertises text prompt content. Session paths must be absolute. A prompt
-returns a `stopReason` such as `end_turn` or `cancelled`.
+Session paths must be absolute. A prompt returns a `stopReason` such as
+`end_turn` or `cancelled`. When the client advertises `fs.readTextFile`,
+`fs.writeTextFile`, or `terminal` capabilities, `read_file`, `write_file`, and
+foreground `bash` calls are delegated to the editor.
 
 Current limitations:
 
-- No client permission dialogs. A request that needs `ask` approval is denied;
-  explicitly allowed policy operations still run.
-- No `loadSession`.
-- No client filesystem or terminal methods.
-- No rich content blocks beyond text.
+- No audio prompt content.
 - No MCP-over-ACP configuration.
+- Sandboxed commands, background jobs, and `edit_file` stay on the local
+  implementation; sandboxed background jobs are unsupported.
 
-If your editor needs any of those, use the daemon API instead.
+If your editor needs more than that, use the daemon API instead.
 
 ## Choosing a surface
 
@@ -206,7 +208,7 @@ If your editor needs any of those, use the daemon API instead.
 |---|---|---|
 | `siwah run --json` | CI, scripts, one-shot tasks | No interactive permission prompts |
 | Daemon HTTP + SSE | Long-lived integrations, custom UIs, multi-session clients | Local bearer-token API, no TLS |
-| ACP | Editors that already speak ACP | Minimal feature set, no permission dialogs |
+| ACP | Editors that already speak ACP | Baseline editor surface; no audio content or MCP-over-ACP |
 
 ## Versioning
 

@@ -90,6 +90,30 @@ async def test_wrong_type_and_enum_are_rejected(tmp_path: Path):
     assert "items[0].status" in nested_enum.error
 
 
+async def test_todo_status_aliases_pass_registry_validation(tmp_path: Path):
+    from siwah.tools.runtime import TodoTool
+
+    workspace = make_workspace(tmp_path)
+    registry = ToolRegistry([TodoTool()])
+    aliases = {
+        "active": "in_progress",
+        "complete": "done",
+        "completed": "done",
+        "canceled": "blocked",
+        "cancelled": "blocked",
+    }
+    for index, (alias, canonical) in enumerate(aliases.items()):
+        context = make_context(workspace)
+        result = await registry.execute(
+            "todo",
+            context,
+            {"items": [{"id": f"task-{index}", "content": "task", "status": alias}]},
+        )
+        assert result.ok, result.error
+        assert len(context.todos) == 1
+        assert context.todos[0].status == canonical
+
+
 async def test_valid_arguments_pass_validation(tmp_path: Path):
     workspace = make_workspace(tmp_path)
     context = make_context(workspace)

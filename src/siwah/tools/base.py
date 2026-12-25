@@ -125,13 +125,25 @@ class ToolContext:
         return True, None
 
 
+ConcurrencySafe = bool | Callable[[dict[str, Any]], bool]
+
+
 class Tool:
     name: str
     description: str
     parameters: dict[str, Any]
     kind: str = "read"
-    concurrency_safe: bool = False
+    concurrency_safe: ConcurrencySafe = False
     plan_mode: bool = False
+
+    def is_concurrency_safe(self, arguments: dict[str, Any]) -> bool:
+        value = self.concurrency_safe
+        if callable(value):
+            try:
+                return bool(value(arguments))
+            except Exception:
+                return False
+        return bool(value)
 
     def spec(self) -> ToolSpec:
         return ToolSpec(name=self.name, description=self.description, parameters=self.parameters)
@@ -394,6 +406,7 @@ def boolean_property(description: str, default: bool = False) -> dict[str, Any]:
 
 __all__ = [
     "Approval",
+    "ConcurrencySafe",
     "Tool",
     "ToolContext",
     "ToolRegistry",

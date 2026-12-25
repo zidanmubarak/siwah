@@ -137,6 +137,11 @@ def _instruction_file(directory: Path) -> Path | None:
 
 _IMPORT_TOKEN = re.compile(r"(?<!\S)@([^\s]+)")
 _IMPORT_TRAILING = ".,;:!?)]}\"'"
+_TRUST_GATED_PROJECT_FILES = ("SYSTEM.md", "APPEND_SYSTEM.md", "RULES.md")
+
+
+def _trust_gated_project_paths(workspace: Path) -> frozenset[Path]:
+    return frozenset((workspace / ".siwah" / name).resolve() for name in _TRUST_GATED_PROJECT_FILES)
 
 
 def _expand_line_imports(
@@ -146,6 +151,7 @@ def _expand_line_imports(
     policy: PermissionPolicy,
     seen: set[Path],
     depth: int,
+    restricted: frozenset[Path],
 ) -> str:
     if depth > MAX_IMPORT_DEPTH or "@" not in line:
         return line
@@ -166,6 +172,7 @@ def _expand_line_imports(
                 return match.group(0)
             if (
                 not target.is_relative_to(allowed_root)
+                or target in restricted
                 or policy.is_secret(target)
                 or target in seen
                 or not target.is_file()
@@ -173,7 +180,9 @@ def _expand_line_imports(
                 return match.group(0)
             seen.add(target)
             nested = _read(target, MAX_IMPORT_FILE)
-            expanded = _expand_imports(nested, target, allowed_root, policy, seen, depth + 1)
+            expanded = _expand_imports(
+                nested, target, allowed_root, policy, seen, depth + 1, restricted
+            )
             return expanded.strip() or match.group(0)
 
         parts[index] = _IMPORT_TOKEN.sub(replace, part)
@@ -187,6 +196,7 @@ def _expand_imports(
     policy: PermissionPolicy,
     seen: set[Path],
     depth: int = 0,
+    restricted: frozenset[Path] = frozenset(),
 ) -> str:
     lines: list[str] = []
     fenced = False
@@ -198,7 +208,9 @@ def _expand_imports(
         lines.append(
             line
             if fenced
-            else _expand_line_imports(line, path.parent, allowed_root, policy, seen, depth)
+            else _expand_line_imports(
+                line, path.parent, allowed_root, policy, seen, depth, restricted
+            )
         )
     return "\n".join(lines)
 
@@ -246,7 +258,7 @@ def _join_instruction_blocks(entries: list[tuple[Path, str, bool]]) -> str:
     return text
 
 
-def agents_context(workspace: Path) -> str:
+def agents_context(workspace: Path, *, trust_project_prompt: bool = False) -> str:
     """Read user harness and workspace-root instruction files.
 
     The user-level ``~/.siwah/harness`` instruction file is included first,
@@ -254,12 +266,15 @@ def agents_context(workspace: Path) -> str:
     ``AGENTS.md``, ``AGENTS.MD``, ``CLAUDE.md``, ``CLAUDE.MD``), then
     ``<workspace>/.siwah/AGENTS.md``. Ancestor directories are never walked.
     Workspace files are framed as project-provided guidance subordinate to the
-    system message, security rules, and permission checks.
+    system message, security rules, and permission checks. Trust-gated project
+    prompt files cannot be pulled in through ``@import`` unless
+    ``trust_project_prompt`` is true.
     """
 
     root = workspace.expanduser().resolve()
     harness_root = harness_dir().resolve()
     policy = PermissionPolicy(root, PermissionsConfig())
+    restricted = frozenset() if trust_project_prompt else _trust_gated_project_paths(root)
     candidates: list[tuple[Path, bool]] = []
     user_instructions = _instruction_file(harness_root)
     if user_instructions is not None:
@@ -289,6 +304,7 @@ def agents_context(workspace: Path) -> str:
             allowed_root,
             policy,
             {resolved},
+            restricted=restricted,
         )
         if not content:
             continue

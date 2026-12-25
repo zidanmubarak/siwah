@@ -219,24 +219,27 @@ Exit codes are documented in the [CLI reference](CLI.md). In short: `0` success,
 
 ## Set up a project
 
-siwah reads one instruction file per directory from the workspace and every
-parent directory, in this order: `AGENTS.override.md`, `AGENTS.md`,
-`CLAUDE.md`. It also reads `~/.siwah/harness/AGENTS.md` and
-`<repo>/.siwah/AGENTS.md`. To create or refresh project instructions and project
-memory, run:
+siwah reads instruction files only from the user harness and the workspace root;
+ancestor directories are not walked. At the workspace root it chooses the first
+match in this order: `AGENTS.override.md`, `AGENTS.md`, `AGENTS.MD`,
+`CLAUDE.md`, `CLAUDE.MD`. It also reads `~/.siwah/harness/AGENTS.md` and
+`<repo>/.siwah/AGENTS.md`. Workspace files are framed as project guidance
+subordinate to the system message, security rules, and permission checks. To
+create or refresh project instructions and project memory, run:
 
 ```text
 /init
 ```
 
 This creates `<repo>/.siwah/project.md` and guides the agent to update
-`AGENTS.md`. Project-local extensions override global harness entries with the
-same name:
+`AGENTS.md`. Project-local skills, commands, subagents, and themes override
+global harness entries with the same name:
 
 ```text
 my-project/
 ├─ .siwah/
 │  ├─ AGENTS.md
+│  ├─ SYSTEM.md
 │  ├─ RULES.md
 │  ├─ APPEND_SYSTEM.md
 │  ├─ skills/<name>/SKILL.md
@@ -248,6 +251,11 @@ my-project/
 ├─ AGENTS.md
 └─ ...
 ```
+
+Project prompt files `<repo>/.siwah/SYSTEM.md`, `.siwah/APPEND_SYSTEM.md`, and
+`.siwah/RULES.md` are privileged and ignored unless you launch with
+`SIWAH_TRUST_PROJECT_PROMPT=1` (or `true`/`yes`). Without the flag they are not
+read at all, including through `@import`.
 
 Use project-local entries for repository-specific procedures. Use the global
 harness under `~/.siwah/harness/` for reusable defaults.

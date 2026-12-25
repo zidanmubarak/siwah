@@ -53,7 +53,8 @@ security rules, or permission checks. The user harness file remains
 user-controlled guidance. `@path` imports are expanded relative to the
 importing file and up to five levels; fenced code blocks are left literal.
 Imports are confined to the workspace root for project files and the harness
-root for user files, skip credential paths, and stop on cycles.
+root for user files, skip credential paths, stop on cycles, and cannot read
+trust-gated project prompt files unless the trust flag is set.
 
 `~/.siwah/harness/SYSTEM.md` replaces the base prompt template and takes
 precedence over `prompts/system.md`. A profile file
@@ -888,11 +889,12 @@ max_events = 2000
   `read_only: true` still intersects with the strict read-only tool set and
   never gains shell or verifier tools.
 - `task` launch authorization reflects the agent's capability: `write` if
-  allowed tools can mutate state, `bash` if `bash`/`verify` are allowed,
-  otherwise `read`. Child tool calls still go through their own permission
-  checks and the configured sandbox. Background single-task launches return
-  structured fields (subagent name, session id, allowance, error, background
-  flag) and deliver the result through the background sink without polling.
+  allowed tools can mutate state, `bash` if `bash`, `verify`, or `execute_code`
+  are allowed, otherwise `read`. Child tool calls still go through their own
+  permission checks and the configured sandbox. Background single-task launches
+  return structured fields (subagent name, session id, allowance, error,
+  background flag) and deliver the result through the background sink without
+  polling.
 - Known limitation: the verification specialist's `bash` and `verify` calls run
   under the normal permission policy and configured sandbox, not a dedicated
   hard sandbox. Its tool allowlist blocks project-mutating tools and its prompt

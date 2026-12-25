@@ -25,6 +25,10 @@ Changelog, and the project uses semantic versioning.
 
 - Require reading an existing file before editing or overwriting it; reject stale, unread, or partial-read whole-file replacements with clear errors, and prevent pruned or compacted reads from returning misleading unchanged stubs.
 - Prevent team board concurrent writes from losing updates, MCP discovery from contacting servers without network authorization, and `execute_code` from spawning when a command sandbox is configured.
+- Make the verification specialist's `verify` tool run the configured verifier while keeping automatic post-edit verification disabled for children, and preserve the user's verifier settings in child sessions.
+- Block project instruction `@import` expansion from reading trust-gated `.siwah/SYSTEM.md`, `.siwah/APPEND_SYSTEM.md`, and `.siwah/RULES.md` without `SIWAH_TRUST_PROJECT_PROMPT`.
+- Classify custom subagents that allow `lsp_rename`, `profile_write`, `lesson_write`, or `execute_code` correctly in `task` launch authorization; evaluate callable `concurrency_safe` tools per argument; accept documented todo status aliases through registry validation; ignore stubbed failed file-change results in working memory; and reuse legacy four-element pinned prompt keys on resume.
+- Correct stale ACP capability notes in the SDK guide and workspace-root instruction and trust wording in the getting-started guide.
 
 ## [1.6.3] — 2026-12-25
 

@@ -423,6 +423,20 @@ class AgentLoop:
         except (OSError, ValueError):
             return None
 
+    def _needs_verifier(self) -> bool:
+        return self.config.verify.auto or self.tools.get("verify") is not None
+
+    def _should_handle_verify_failure(self, context: _LoopToolContext) -> bool:
+        return self.config.verify.auto and context.verify_failed
+
+    def _should_handle_pre_existing(self, context: _LoopToolContext, final_text: str) -> bool:
+        return (
+            self.config.verify.auto
+            and context.verify_pre_existing
+            and not context.verify_pre_existing_nudged
+            and not _mentions_verification_failure(final_text)
+        )
+
     def _context_window(self, model_ref: str | None) -> int | None:
         if not model_ref:
             return None
@@ -630,7 +644,7 @@ class AgentLoop:
                 checkpointer = candidate
                 context.checkpointer = candidate
         verifier: Verifier | None = None
-        if self.config.verify.auto:
+        if self._needs_verifier():
             verifier = Verifier(
                 workspace,
                 self.config.verify,
@@ -1204,7 +1218,7 @@ class AgentLoop:
                             messages=messages,
                         )
 
-                    if context.verify_failed:
+                    if self._should_handle_verify_failure(context):
                         if context.verify_repair_attempts < self.config.verify.max_repair_steps:
                             context.verify_repair_attempts += 1
                             await self._runtime_notice(
@@ -1273,11 +1287,7 @@ class AgentLoop:
                                 error="verification_failed",
                             )
 
-                    if (
-                        context.verify_pre_existing
-                        and not context.verify_pre_existing_nudged
-                        and not _mentions_verification_failure(final_text)
-                    ):
+                    if self._should_handle_pre_existing(context, final_text):
                         context.verify_pre_existing_nudged = True
                         summary = context.verify_report.summary if context.verify_report else ""
                         await self._runtime_notice(
@@ -1390,7 +1400,7 @@ class AgentLoop:
                 if extend_budget and all(
                     result.ok
                     and (tool := self.tools.get(call.name)) is not None
-                    and tool.concurrency_safe
+                    and tool.is_concurrency_safe(call.arguments)
                     for call, result in zip(outcome.tool_calls, results, strict=True)
                 ):
                     read_signature = (
@@ -1663,6 +1673,20 @@ class AgentLoop:
                 omit_project_instructions,
             ]
         )
+        migrated_legacy_keys = False
+        if not omit_project_instructions:
+            legacy_modes = ["build", "plan"]
+            if session.mode not in legacy_modes:
+                legacy_modes.append(session.mode)
+            for mode in legacy_modes:
+                legacy_mode_key = json.dumps([model_ref, mode, edit_format, trust_project_prompt])
+                mode_key = json.dumps([model_ref, mode, edit_format, trust_project_prompt, False])
+                if mode_key not in prompts and isinstance(prompts.get(legacy_mode_key), str):
+                    prompts[mode_key] = prompts[legacy_mode_key]
+                    prompts.pop(legacy_mode_key, None)
+                    migrated_legacy_keys = True
+            if migrated_legacy_keys:
+                metadata["pinned_system_prompts"] = prompts
         existing_observability = metadata.get("prompt_observability")
         has_current_observability = (
             isinstance(existing_observability, dict)
@@ -1686,6 +1710,8 @@ class AgentLoop:
                 metadata["prompt_observability"] = self._prompt_observability_metadata(
                     key, mode, build(mode)
                 )
+                self.store.update_session(session.id, metadata=metadata)
+            elif migrated_legacy_keys:
                 self.store.update_session(session.id, metadata=metadata)
             return prompts[key]
         # Render both modes together so a later plan/build switch does not
@@ -2002,7 +2028,7 @@ class AgentLoop:
             if not can_parallelize:
                 return False
             tool = self.tools.get(call.name)
-            return tool is not None and tool.concurrency_safe
+            return tool is not None and tool.is_concurrency_safe(call.arguments)
 
         # The CLI and TUI present one permission dialog at a time.
         approval_lock = asyncio.Lock()
@@ -2018,7 +2044,7 @@ class AgentLoop:
 
         async def skip_remaining(reason: str, *, verify_pending: bool = False) -> list[ToolResult]:
             detail = reason
-            if verify_pending and context.verifier is not None:
+            if verify_pending and self.config.verify.auto and context.verifier is not None:
                 detail += "\n\n" + await self._verify_tool_changes(context, emit)
             for call in calls[len(results) :]:
                 result = ToolResult.failure(detail)
@@ -2212,7 +2238,8 @@ class AgentLoop:
                     if checkpoint_id:
                         await self._emit_checkpoint(checkpoint_id, emit)
                 if (
-                    request.kind == "write"
+                    self.config.verify.auto
+                    and request.kind == "write"
                     and call.name in FILE_CHANGE_TOOLS | {"task"}
                     and context.verifier is not None
                     and context.verify_baseline is None
@@ -2263,7 +2290,8 @@ class AgentLoop:
                         update={"output": result.output + "\n\n" + hook_result.context}
                     )
         if (
-            context.verifier is not None
+            self.config.verify.auto
+            and context.verifier is not None
             and not defer_verification
             and (
                 pending_file_verification

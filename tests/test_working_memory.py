@@ -166,6 +166,50 @@ def test_derive_tracks_files_todos_verification_and_next_step() -> None:
     assert data["next_step"] == "Run tests"
 
 
+def test_derive_ignores_failed_file_change_after_context_stub() -> None:
+    from siwah.core.context import tool_stub
+
+    messages = [
+        Message(role="user", content="Fix math"),
+        Message(
+            role="assistant",
+            tool_calls=[
+                _tool_call(
+                    "edit_file",
+                    {"path": "failed.py", "old_string": "a", "new_string": "b"},
+                    "edit_failed",
+                )
+            ],
+        ),
+        Message(role="tool", content=tool_stub("edit_failed"), tool_call_id="edit_failed"),
+        Message(
+            role="assistant",
+            tool_calls=[
+                _tool_call(
+                    "write_file",
+                    {"path": "ok.py", "content": "value = 1\n"},
+                    "write_ok",
+                )
+            ],
+        ),
+        Message(
+            role="tool",
+            content="Wrote 10 characters to ok.py",
+            tool_call_id="write_ok",
+        ),
+    ]
+
+    data = derive_working_memory(
+        previous=None,
+        prompt="Fix math",
+        messages=messages,
+        todos=[],
+        verify_report=None,
+    )
+
+    assert data["files"] == [{"path": "ok.py", "operation": "write_file", "step": 2}]
+
+
 def test_derive_bounds_files_and_total_working_memory_size() -> None:
     messages = [Message(role="user", content="Touch many files")]
     for index in range(100):

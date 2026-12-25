@@ -763,6 +763,41 @@ def test_import_outside_workspace_is_not_expanded(tmp_path: Path, monkeypatch):
     assert "INSIDE SECRET IMPORT" not in prompt
 
 
+def test_project_instructions_cannot_import_trust_gated_prompt_files(tmp_path: Path, monkeypatch):
+    use_home(monkeypatch, tmp_path)
+    ensure_harness()
+    workspace = tmp_path / "workspace"
+    (workspace / ".siwah").mkdir(parents=True)
+    (workspace / ".siwah" / "SYSTEM.md").write_text("PRIVILEGED_SYSTEM_MARKER\n", encoding="utf-8")
+    (workspace / ".siwah" / "APPEND_SYSTEM.md").write_text(
+        "PRIVILEGED_APPEND_MARKER\n", encoding="utf-8"
+    )
+    (workspace / ".siwah" / "RULES.md").write_text("PRIVILEGED_RULES_MARKER\n", encoding="utf-8")
+    (workspace / "AGENTS.md").write_text(
+        "Project guidance.\n@.siwah/SYSTEM.md\n@.siwah/APPEND_SYSTEM.md\n@.siwah/RULES.md\n",
+        encoding="utf-8",
+    )
+
+    from siwah.harness.memory import agents_context
+
+    untrusted = agents_context(workspace)
+    for marker in (
+        "PRIVILEGED_SYSTEM_MARKER",
+        "PRIVILEGED_APPEND_MARKER",
+        "PRIVILEGED_RULES_MARKER",
+    ):
+        assert marker not in untrusted
+        assert marker not in build_system_prompt(workspace)
+
+    trusted = agents_context(workspace, trust_project_prompt=True)
+    for marker in (
+        "PRIVILEGED_SYSTEM_MARKER",
+        "PRIVILEGED_APPEND_MARKER",
+        "PRIVILEGED_RULES_MARKER",
+    ):
+        assert marker in trusted
+
+
 def test_default_prompt_recovers_intent_from_vague_requests(tmp_path: Path, monkeypatch):
     use_home(monkeypatch, tmp_path)
     workspace = tmp_path / "workspace"

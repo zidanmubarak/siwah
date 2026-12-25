@@ -7,6 +7,7 @@ from typing import Any
 
 from ..harness.memory import redact_secrets
 from ..tools.base import TodoItem
+from .context import is_stub
 from .types import Message
 from .verify import VerifyReport, evaluate_verification
 
@@ -186,6 +187,9 @@ def _call_succeeded(call_id: str, results: dict[str, str]) -> bool:
     content = results[call_id].strip()
     if not content:
         return True
+    if is_stub(content):
+        # Pruned results no longer carry success or error evidence.
+        return False
     lowered = content.lower()
     if lowered.startswith(_FAILED_TOOL_PREFIXES):
         return False
