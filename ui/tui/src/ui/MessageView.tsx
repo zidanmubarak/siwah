@@ -1,7 +1,10 @@
 import { type MouseEvent, TextAttributes } from "@opentui/core"
 import { createMemo, createSignal, For, Show } from "solid-js"
+import { parseBackgroundResult } from "../backgroundResult"
 import type { DiffBlock, ToolView, UiMessage } from "../state"
+import { sanitizeTerminalText } from "../terminalText"
 import { clipCells, ellipsis, lineCount, previewLines, toolCallSummary } from "../util"
+import { BackgroundResultCard } from "./BackgroundResultCard"
 import { useDimensions, useStore, useTheme } from "./context"
 import { DiffView } from "./DiffView"
 import { MarkdownText } from "./MarkdownText"
@@ -75,6 +78,19 @@ export function MessageView(props: {
   const toolOnly = () =>
     message().role === "assistant" && message().toolCalls.length > 0 && !message().content.trim()
   const hasReasoning = () => store.showReasoning() && message().reasoning.trim().length > 0
+  const backgroundResult = createMemo(() => {
+    if (message().role !== "system") return null
+    const parsed = parseBackgroundResult(message().content)
+    if (!parsed) return null
+    const meta = message().background
+    return {
+      ...parsed,
+      ...(meta?.kind ? { kind: sanitizeTerminalText(meta.kind) } : {}),
+      ...(meta?.status ? { status: sanitizeTerminalText(meta.status) } : {}),
+      ...(meta?.title ? { title: sanitizeTerminalText(meta.title) } : {}),
+      ...(meta?.actorId ? { actorId: sanitizeTerminalText(meta.actorId) } : {}),
+    }
+  })
   const [expanded, setExpanded] = createSignal(false)
   const longUserMessage = () =>
     message().role === "user" &&
@@ -96,14 +112,35 @@ export function MessageView(props: {
         </text>
       </Show>
       <Show when={message().role === "system"}>
-        <box border={["left"]} borderColor={theme.accentAlt} paddingX={2} flexDirection="column">
-          <text fg={theme.muted} attributes={TextAttributes.BOLD} wrapMode="none">
-            background result
-          </text>
-          <text fg={theme.muted} wrapMode="word">
-            {message().content}
-          </text>
-        </box>
+        <Show
+          when={backgroundResult()}
+          fallback={
+            <box
+              border={["left"]}
+              borderColor={theme.accentAlt}
+              paddingX={2}
+              flexDirection="column"
+            >
+              <text fg={theme.muted} attributes={TextAttributes.BOLD} wrapMode="none">
+                background result
+              </text>
+              <text fg={theme.muted} wrapMode="word">
+                {sanitizeTerminalText(message().content)}
+              </text>
+            </box>
+          }
+        >
+          {(result) => (
+            <BackgroundResultCard
+              kind={result().kind}
+              status={result().status}
+              title={result().title}
+              actorId={result().actorId}
+              text={result().text}
+              error={result().error}
+            />
+          )}
+        </Show>
       </Show>
       <Show when={message().role === "user"}>
         <box

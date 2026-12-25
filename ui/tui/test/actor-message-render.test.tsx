@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test"
+import { type Renderable, TextRenderable } from "@opentui/core"
 import { testRender } from "@opentui/solid"
 import { createSignal } from "solid-js"
-import { type ToolView, TuiStore } from "../src/state"
+import { type ToolView, TuiStore, type UiMessage } from "../src/state"
 import { resolveTheme } from "../src/theme"
+import { App } from "../src/ui/App"
 import { setActiveStore, setActiveTheme } from "../src/ui/context"
 import { MarkdownText } from "../src/ui/MarkdownText"
 import { ToolCard } from "../src/ui/ToolCard"
@@ -134,6 +136,84 @@ test("child inspector labels include descriptions and sanitize trace output", as
     expect(frame).toContain("First")
     expect(frame).toContain("link")
     expect(frame).not.toContain("\x1b")
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
+test("idle activity bar shows active background work and disappears when it settles", async () => {
+  const store = ready()
+  store.session({
+    id: "ses_actor_background",
+    title: "Background work",
+    cwd: "D:/fixture",
+    model: "mock/model",
+    mode: "build",
+    status: "idle",
+    created_at: "",
+    updated_at: "",
+    metadata: {},
+    last_event_seq: 0,
+  })
+  const child = {
+    id: "child",
+    seq: 5,
+    startSeq: 5,
+    name: "explore",
+    description: "Inspect parser",
+    status: "running" as const,
+    activity: "read_file",
+  }
+  const tool = (status: "running" | "completed"): ToolView => ({
+    id: "delegate",
+    name: "task",
+    summary: "Inspect",
+    status: "ok",
+    output: "started",
+    error: null,
+    durationMs: null,
+    children: [{ ...child, status }],
+    backgroundJob: {
+      id: "job",
+      seq: 4,
+      status,
+      lines: 2,
+      exitCode: null,
+    },
+  })
+  const answer = (status: "running" | "completed"): UiMessage => ({
+    id: "answer",
+    role: "assistant",
+    content: "",
+    reasoning: "",
+    streaming: false,
+    createdAt: "",
+    toolCalls: [tool(status)],
+    diffs: [],
+    reasoningOpen: false,
+  })
+  store.messages([answer("running")])
+  const setup = await testRender(() => <App store={store} initialize={false} />, {
+    width: 100,
+    height: 30,
+  })
+  try {
+    await setup.renderOnce()
+    expect(store.running()).toBe(false)
+    const bar = setup.renderer.root.findDescendantById("activity-bar")
+    expect(bar).toBeDefined()
+    if (!bar) throw new Error("Missing activity bar")
+    const nodes = (root: Renderable): Renderable[] =>
+      root.getChildren().flatMap((node) => [node, ...nodes(node)])
+    const label = nodes(bar)
+      .filter((node): node is TextRenderable => node instanceof TextRenderable)
+      .map((node) => node.plainText)
+      .join(" ")
+    expect(label).toContain("2 background tasks")
+    expect(label).toContain("explore · Inspect parser")
+    store.messages([answer("completed")])
+    await setup.renderOnce()
+    expect(setup.renderer.root.findDescendantById("activity-bar")).toBeUndefined()
   } finally {
     setup.renderer.destroy()
   }

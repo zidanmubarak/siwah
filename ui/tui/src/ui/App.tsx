@@ -1,6 +1,7 @@
 import { type BoxRenderable, MacOSScrollAccel, type ScrollBoxRenderable } from "@opentui/core"
 import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/solid"
 import { createEffect, createMemo, createSignal, Index, onCleanup, onMount, Show } from "solid-js"
+import { backgroundWorkSummary } from "../backgroundActivity"
 import { bindingMatches, filterCommands, filterFiles } from "../commands"
 import { loadTuiConfig, type TuiLayout } from "../config"
 import { initPrompt, learnPrompt, reviewPrompt } from "../prompts"
@@ -663,6 +664,9 @@ function Shell(props: { layout: TuiLayout }) {
   })
 
   const messages = () => store.messages()
+  const backgroundWork = createMemo(() =>
+    backgroundWorkSummary(store.messages(), store.backgroundActors()),
+  )
   const transcriptMessages = createMemo(() => {
     const all = messages()
     const limit = renderLimit()
@@ -748,6 +752,7 @@ function Shell(props: { layout: TuiLayout }) {
     store.running() ||
     Boolean(store.permission()) ||
     Boolean(store.question()) ||
+    Boolean(backgroundWork()) ||
     (messages().length > 0 && awayFromLatest())
 
   return (

@@ -1,4 +1,5 @@
 import { createEffect, createMemo, createSignal, onCleanup, Show } from "solid-js"
+import { backgroundWorkSummary } from "../backgroundActivity"
 import { clipCells, toolCallSummary } from "../util"
 import { useDimensions, useStore, useTheme } from "./context"
 import { Spark } from "./Motion"
@@ -38,11 +39,14 @@ export function ActivityBar(props: {
     onCleanup(() => clearInterval(timer))
   })
 
+  const background = createMemo(() =>
+    backgroundWorkSummary(store.messages(), store.backgroundActors()),
+  )
   const kind = () => {
     if (store.cancelling()) return "cancel"
     if (store.permission()) return "permission"
     if (store.question()) return "question"
-    if (!store.running()) return "idle"
+    if (!store.running()) return background() ? "background" : "idle"
     if (store.providerRetry()) return "retry"
     return "active"
   }
@@ -54,6 +58,10 @@ export function ActivityBar(props: {
     if (kind() === "retry") return "↻"
     return "◌"
   }
+  const withBackground = (line: string) => {
+    const work = background()
+    return work ? `${line} · ${work.label}` : line
+  }
   const activity = createMemo(() => {
     switch (kind()) {
       case "cancel":
@@ -64,6 +72,8 @@ export function ActivityBar(props: {
         return props.gate ? "" : "waiting for your answer"
       case "idle":
         return ""
+      case "background":
+        return background()?.label ?? ""
       case "retry": {
         const retry = store.providerRetry()
         if (!retry) return "retrying provider"
@@ -74,7 +84,7 @@ export function ActivityBar(props: {
       }
     }
     const phase = store.runPhase()
-    if (phase) return phase.label
+    if (phase) return withBackground(phase.label)
     const messages = store.messages()
     let index = messages.length - 1
     while (index >= 0 && messages[index].role !== "assistant") index -= 1
@@ -88,11 +98,13 @@ export function ActivityBar(props: {
         first?.name === "bash" && command
           ? ledgerShellPreview(command.split(/\r?\n/, 1)[0]?.trim() ?? "", store.session()?.cwd)
           : ""
-      return `running ${first?.name ?? "tool"}${more}${detail ? ` · ${detail}` : ""}`
+      return withBackground(
+        `running ${first?.name ?? "tool"}${more}${detail ? ` · ${detail}` : ""}`,
+      )
     }
-    if (active?.streaming && active.content) return "writing response"
-    if (active?.streaming && active.reasoning) return "thinking"
-    return "waiting for model"
+    if (active?.streaming && active.content) return withBackground("writing response")
+    if (active?.streaming && active.reasoning) return withBackground("thinking")
+    return withBackground("waiting for model")
   })
   const shortcut = () => {
     if (props.away) {

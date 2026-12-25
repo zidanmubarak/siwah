@@ -37,6 +37,7 @@ import {
   type UpdateStatus,
   type Usage,
 } from "./api/client"
+import { type BackgroundResultDisplay, parseBackgroundResult } from "./backgroundResult"
 import { renderCommandBody } from "./commands"
 import { saveTheme } from "./config"
 import { toastDuration } from "./flow"
@@ -105,6 +106,13 @@ export type DiffBlock = {
 
 export type PromptImage = MessageAttachment & { id: string; token?: string }
 
+export type UiMessageBackground = {
+  kind: string
+  actorId?: string
+  status?: string
+  title?: string
+}
+
 export type UiMessage = {
   id: string
   role: "user" | "assistant" | "tool" | "system"
@@ -117,6 +125,7 @@ export type UiMessage = {
   reasoningOpen: boolean
   images?: PromptImage[]
   unapplied?: boolean
+  background?: UiMessageBackground
 }
 
 export type TodoItem = {
@@ -253,6 +262,32 @@ function text(value: unknown, fallback = ""): string {
 
 function number(value: unknown, fallback = 0): number {
   return typeof value === "number" && Number.isFinite(value) ? value : fallback
+}
+
+function backgroundFromDisplay(display: BackgroundResultDisplay): UiMessageBackground {
+  return {
+    kind: display.kind,
+    ...(display.actorId ? { actorId: display.actorId } : {}),
+    status: display.status,
+    title: display.title,
+  }
+}
+
+function liveBackground(
+  data: Record<string, unknown>,
+  parsed: BackgroundResultDisplay | null,
+): UiMessageBackground | undefined {
+  const kind = sanitizeTerminalText(text(data.kind) || parsed?.kind || "").trim()
+  const actorId = sanitizeTerminalText(text(data.actor_id) || parsed?.actorId || "").trim()
+  const status = sanitizeTerminalText(text(data.status) || parsed?.status || "").trim()
+  const title = sanitizeTerminalText(text(data.title) || parsed?.title || "").trim()
+  if (!kind && !actorId && !status && !title) return undefined
+  return {
+    kind: kind || "background",
+    ...(actorId ? { actorId } : {}),
+    ...(status ? { status } : {}),
+    ...(title ? { title } : {}),
+  }
 }
 
 function runEndTitle(reason: string): string {
@@ -2514,18 +2549,21 @@ export class TuiStore {
         if (text(data.role) === "system") {
           const id = text(data.message_id)
           if (id && !this.messages().some((message) => message.id === id)) {
+            const content = text(data.content, "Background result")
+            const background = liveBackground(data, parseBackgroundResult(content))
             this.messages((current) => [
               ...current,
               {
                 id,
                 role: "system",
-                content: text(data.content, "Background result"),
+                content,
                 reasoning: "",
                 streaming: false,
                 createdAt: event.ts,
                 toolCalls: [],
                 diffs: [],
                 reasoningOpen: false,
+                ...(background ? { background } : {}),
               },
             ])
             this.scrollTick((tick) => tick + 1)
@@ -3350,16 +3388,19 @@ export function hydrateMessages(records: ChatMessage[], running = false): UiMess
     : null
   for (const record of records) {
     if (record.role === "system") {
+      const content = record.content ?? ""
+      const parsed = parseBackgroundResult(content)
       messages.push({
         id: record.id,
         role: "system",
-        content: record.content ?? "",
+        content,
         reasoning: "",
         streaming: false,
         createdAt: record.created_at,
         toolCalls: [],
         diffs: [],
         reasoningOpen: false,
+        ...(parsed ? { background: backgroundFromDisplay(parsed) } : {}),
       })
       continue
     }
