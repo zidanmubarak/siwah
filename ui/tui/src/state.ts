@@ -412,6 +412,10 @@ export class TuiStore {
   readonly branchSummary = callableSignal<BranchSummary | null>(null)
   readonly branchSummaryLoading = callableSignal(false)
   readonly branchSummaryError = callableSignal<string | null>(null)
+  readonly learningError = callableSignal<string | null>(null)
+  readonly skillError = callableSignal<string | null>(null)
+  readonly memoryError = callableSignal<string | null>(null)
+  readonly skillsError = callableSignal<string | null>(null)
   private modelLoad: Promise<void> | null = null
   private modelReady: Promise<void> | null = null
   private startupAuth: Promise<void> | null = null
@@ -2367,21 +2371,33 @@ export class TuiStore {
   }
 
   async listSkills(): Promise<SkillList> {
-    if (!this.api) return { skills: [] }
+    this.skillsError(null)
+    if (!this.api) {
+      this.skillsError("Daemon unavailable")
+      return { skills: [] }
+    }
     try {
       return await this.api.skills(this.workspacePath())
     } catch (error) {
-      this.notify(errorSuggestion(error), "error")
+      const message = errorSuggestion(error)
+      this.skillsError(message)
+      this.notify(message, "error")
       return { skills: [] }
     }
   }
 
   async skill(name: string): Promise<SkillContent | null> {
-    if (!this.api) return null
+    this.skillError(null)
+    if (!this.api) {
+      this.skillError("Daemon unavailable")
+      return null
+    }
     try {
       return await this.api.skill(name, this.workspacePath())
     } catch (error) {
-      this.notify(errorSuggestion(error), "error")
+      const message = errorSuggestion(error)
+      this.skillError(message)
+      this.notify(message, "error")
       return null
     }
   }
@@ -2398,21 +2414,33 @@ export class TuiStore {
   }
 
   async memory(): Promise<MemoryView | null> {
-    if (!this.api) return null
+    this.memoryError(null)
+    if (!this.api) {
+      this.memoryError("Daemon unavailable")
+      return null
+    }
     try {
       return await this.api.memory(this.workspacePath())
     } catch (error) {
-      this.notify(errorSuggestion(error), "error")
+      const message = errorSuggestion(error)
+      this.memoryError(message)
+      this.notify(message, "error")
       return null
     }
   }
 
   async learning() {
-    if (!this.api) return null
+    this.learningError(null)
+    if (!this.api) {
+      this.learningError("Daemon unavailable")
+      return null
+    }
     try {
       return await this.api.learning(this.workspacePath())
     } catch (error) {
-      this.notify(errorSuggestion(error), "error")
+      const message = errorSuggestion(error)
+      this.learningError(message)
+      this.notify(message, "error")
       return null
     }
   }
@@ -2993,7 +3021,6 @@ export class TuiStore {
           title: "Run failed",
           text: message,
         })
-        this.notify(message, "error")
         const activeId = this.session()?.id
         if (activeId) this.setSessionStatus(activeId, "error")
         this.cancelRunningTools()

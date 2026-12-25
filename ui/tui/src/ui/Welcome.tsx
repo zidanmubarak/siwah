@@ -30,6 +30,10 @@ export function UpdateNotice(props: { spaced?: boolean } = {}) {
           attributes={TextAttributes.BOLD}
           wrapMode="none"
           flexShrink={0}
+          onMouseDown={(event) => {
+            event.stopPropagation()
+            if (event.button === 0 && !store.dialog()) void store.applyUpdate()
+          }}
         >
           {" /update "}
         </text>

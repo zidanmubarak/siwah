@@ -781,8 +781,14 @@ for (const type of [
       store.openDialog({ type })
       await settle()
       await setup.renderOnce()
-      expect(setup.captureCharFrame()).toContain(type === "palette" ? "esc close" : "esc ×")
-      expect(setup.captureCharFrame()).not.toContain("▄█▀")
+      const frame = setup.captureCharFrame()
+      expect(frame).toContain(type === "palette" ? "esc close" : "esc ×")
+      expect(frame).not.toContain("▄█▀")
+      if (type !== "palette") {
+        const modal = setup.renderer.root.findDescendantById("zen-float")
+        expect(modal).toBeDefined()
+        if (modal) expect(frame.split("\n")[modal.y]?.[modal.x]).toMatch(/[╭┌]/)
+      }
       expect(store.dialog()?.type).toBe(type)
       setup.mockInput.pressEscape()
       await settle()

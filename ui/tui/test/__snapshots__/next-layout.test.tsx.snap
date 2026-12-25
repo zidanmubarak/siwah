@@ -147,32 +147,32 @@ exports[`next layout places permission in the transcript and styles the help mod
 exports[`next layout places permission in the transcript and styles the help modal: next-help-modal-100x30 1`] = `
 "                                                                                                    
                                                                                                     
-                                                                                                    
-            help                                                                   esc ×            
-                                                                                                    
-            siwah TUI                                                                               
-                                                                                                    
-            Prompt                                                                                  
-              Enter          send; redirect the active run if already running                       
-              Shift+Enter    newline (Ctrl+N is the portable fallback; Alt+Enter and \\              
-            +Enter also work)                                                                       
-              Esc            cancel generation / close dialog                                       
-              Esc Esc        rewind to the previous checkpoint                                      
-              Tab            build <-> plan mode                                                    
-              Ctrl+P         command palette                                                        
-              Ctrl+R         prompt history                                                         
-              Ctrl+C         copy selection (/quit exits siwah)                                     
-              ?              help (empty prompt)                                                    
-              /effort        choose reasoning effort for the current model                          
-              /init          agent reads the repo and updates AGENTS.md                             
-              /changes       review latest turn diffs (use workspace for Git changes)               
-              /review        review uncommitted changes, a commit, branch, or PR                    
-              /permissions   cycle ask -> auto-edit -> yolo (AUTO badge in yolo)                    
-              /reasoning     show or hide model reasoning                                           
-              /context       break down the current context window                                  
-              /summary       summarize the current conversation branch                              
-              /update        check GitHub and install a newer version                               
-                                                                                                    
+         ╭────────────────────────────────────────────────────────────────────────────────╮         
+         │  help                                                                   esc ×  │         
+         │                                                                                │         
+         │  siwah TUI                                                                     │         
+         │                                                                                │         
+         │  Prompt                                                                        │         
+         │    Enter          send; redirect the active run if already running             │         
+         │    Shift+Enter    newline (Ctrl+N is the portable fallback; Alt+Enter and \\    │         
+         │  +Enter also work)                                                             │         
+         │    Esc            cancel generation / close dialog                             │         
+         │    Esc Esc        rewind to the previous checkpoint                            │         
+         │    Tab            build <-> plan mode                                          │         
+         │    Ctrl+P         command palette                                              │         
+         │    Ctrl+R         prompt history                                               │         
+         │    Ctrl+C         copy selection (/quit exits siwah)                           │         
+         │    ?              help (empty prompt)                                          │         
+         │    /effort        choose reasoning effort for the current model                │         
+         │    /init          agent reads the repo and updates AGENTS.md                   │         
+         │    /changes       review latest turn diffs (use workspace for Git changes)     │         
+         │    /review        review uncommitted changes, a commit, branch, or PR          │         
+         │    /permissions   cycle ask -> auto-edit -> yolo (AUTO badge in yolo)          │         
+         │    /reasoning     show or hide model reasoning                                 │         
+         │    /context       break down the current context window                        │         
+         │    /summary       summarize the current conversation branch                    │         
+         │    /update        check GitHub and install a newer version                     │         
+         ╰────────────────────────────────────────────────────────────────────────────────╯         
                                                                                                     
                                                                                                     
 "

@@ -118,7 +118,13 @@ export function DockPalette(props: {
           maxRows={bounds().rows}
           chrome={bounds().chrome}
           width={bounds().width}
-          hint="↑↓ navigate · enter select · esc close"
+          hint="↑↓/wheel navigate · enter select · esc close"
+          onMouseScroll={(direction, delta) => {
+            if (!ownsInput()) return
+            const step = Math.max(1, Math.abs(Math.round(delta)))
+            const amount = direction === "up" ? -step : step
+            setSelected((value) => Math.max(0, Math.min(last(), value + amount)))
+          }}
           onSelect={(item) => {
             if (ownsInput()) props.onSelect(item.value)
           }}

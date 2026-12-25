@@ -1815,3 +1815,160 @@ test("edit_file renders one card with the diff embedded", async () => {
     setup.renderer.destroy()
   }
 })
+
+test("unavailable provider rows notify instead of silently ignoring Enter", async () => {
+  const store = readyStore()
+  store.messages([])
+  store.models({
+    providers: [{ provider: "broken", models: [], error: "missing API key" }],
+    roles: { main: "broken/model-a" },
+  })
+  store.openDialog({ type: "models" })
+  const setup = await testRender(() => <App store={store} initialize={false} />, {
+    width: 100,
+    height: 30,
+  })
+  try {
+    await setup.renderOnce()
+    expect(setup.captureCharFrame()).toContain("broken · unavailable")
+    setup.mockInput.pressEnter()
+    await setup.renderOnce()
+    expect(store.toasts().some((toast) => toast.text.includes("missing API key"))).toBe(true)
+    expect(store.dialog()?.type).toBe("models")
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
+test("an error event leaves a durable RunNotice without a duplicate toast", async () => {
+  const store = readyStore()
+  store.messages([
+    {
+      id: "answer",
+      role: "assistant",
+      content: "",
+      reasoning: "",
+      streaming: true,
+      createdAt: "2026-01-01T00:00:00Z",
+      toolCalls: [],
+      diffs: [],
+      reasoningOpen: false,
+    },
+  ])
+  store.running(true)
+  const setup = await testRender(() => <App store={store} initialize={false} />, {
+    width: 100,
+    height: 30,
+  })
+  try {
+    await setup.renderOnce()
+    ;(store as unknown as { handleEvent: (event: unknown) => void }).handleEvent({
+      seq: 5,
+      type: "error",
+      data: { code: "provider_error", message: "stream broke uniquely" },
+    })
+    await setup.renderOnce()
+    const frame = setup.captureCharFrame()
+    expect(store.runNotice()?.title).toBe("Run failed")
+    expect(store.runNotice()?.text).toContain("stream broke uniquely")
+    expect(frame).toContain("Run failed")
+    expect(frame).toContain("stream broke uniquely")
+    expect(store.toasts().some((toast) => toast.text === "stream broke uniquely")).toBe(false)
+    expect(store.toasts()).toHaveLength(0)
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
+test("connect dialog scrolls at short heights", async () => {
+  const store = readyStore()
+  store.messages([])
+  store.auth({
+    providers: Array.from({ length: 6 }, (_, index) => ({
+      provider: `provider-${index + 1}`,
+      api: "openai_chat",
+      scheme: "bearer",
+      env: `PROVIDER_${index + 1}_KEY`,
+      env_set: false,
+      file_set: false,
+    })),
+  })
+  store.openDialog({ type: "connect" })
+  const setup = await testRender(() => <App store={store} initialize={false} />, {
+    width: 80,
+    height: 12,
+  })
+  try {
+    await setup.renderOnce()
+    const body = setup.renderer.root.findDescendantById("dialog-body") as ScrollBoxRenderable
+    expect(body).toBeDefined()
+    await setup.mockMouse.scroll(body.x + 2, body.y + 1, "down")
+    await setup.renderOnce()
+    expect(body.scrollTop).toBeGreaterThan(0)
+    body.scrollTo(0)
+    await setup.renderOnce()
+    setup.mockInput.pressKey("\x1b[6~")
+    await setup.renderOnce()
+    expect(body.scrollTop).toBeGreaterThan(0)
+    expect(setup.captureCharFrame()).toContain("connect provider")
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
+test("connect account rows are clickable and select the account", async () => {
+  const store = readyStore()
+  store.messages([])
+  store.auth({
+    providers: [
+      {
+        provider: "chatgpt",
+        api: "openai_responses",
+        scheme: "bearer",
+        browser_login: true,
+        browser_method: "chatgpt",
+        env_set: false,
+        file_set: false,
+      },
+    ],
+  })
+  const started: Array<[string, string | undefined]> = []
+  store.chatGPTAccounts = async () => [
+    { label: "Work", client_id: "work-id", active: true, connected: true },
+    { label: "Personal", client_id: "personal-id", active: false, connected: false },
+  ]
+  store.startBrowserLogin = async (provider, clientId) => {
+    started.push([provider, clientId])
+    return { flow_id: "chat-flow", url: "https://auth.example.test" }
+  }
+  store.openDialog({ type: "connect" })
+  const setup = await testRender(() => <App store={store} initialize={false} />, {
+    width: 100,
+    height: 30,
+  })
+  try {
+    await setup.renderOnce()
+    setup.mockInput.pressEnter()
+    await new Promise<void>((resolve) => setTimeout(resolve, 20))
+    await setup.renderOnce()
+    let frame = setup.captureCharFrame()
+    expect(frame).toContain("ChatGPT accounts")
+    expect(frame).toContain("Personal · signed out")
+    const rows = frame.split("\n")
+    const row = rows.findIndex((line) => line.includes("Personal · signed out"))
+    expect(row).toBeGreaterThanOrEqual(0)
+    const column = rows[row]?.indexOf("Personal") ?? -1
+    expect(column).toBeGreaterThanOrEqual(0)
+    await setup.mockMouse.click(column + 1, row)
+    await setup.renderOnce()
+    frame = setup.captureCharFrame()
+    expect(frame).toMatch(/›\s*Personal/)
+    expect(frame).not.toMatch(/›\s*Add a ChatGPT account/)
+    setup.mockInput.pressEnter()
+    await new Promise<void>((resolve) => setTimeout(resolve, 20))
+    await setup.renderOnce()
+    expect(started).toEqual([["chatgpt", "personal-id"]])
+  } finally {
+    setup.renderer.destroy()
+  }
+})

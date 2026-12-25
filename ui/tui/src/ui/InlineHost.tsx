@@ -10,6 +10,7 @@ export function InlineHost(props: {
   left?: number
   width?: number
   onSelect: (item: InlineItem) => void
+  onMouseScroll?: (direction: "up" | "down", delta: number) => void
 }) {
   const store = useStore()
   const dimensions = useDimensions()
@@ -98,6 +99,7 @@ export function InlineHost(props: {
               : "↑↓ navigate · enter select · esc dismiss"
           }
           onSelect={props.onSelect}
+          onMouseScroll={props.onMouseScroll}
         />
       </box>
     </Show>

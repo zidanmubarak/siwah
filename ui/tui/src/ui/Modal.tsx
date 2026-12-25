@@ -15,6 +15,7 @@ export function Modal(props: {
   scrollable?: boolean
   escapeCloses?: boolean
   onDismiss?: () => void
+  onClose?: () => void
 }) {
   const theme = useTheme()
   const store = useStore()
@@ -26,11 +27,12 @@ export function Modal(props: {
       dimensions().width,
       dimensions().height,
       props.width ?? (next() ? 72 : 76),
-      props.height ?? 22,
+      (props.height ?? 22) + 2,
     ),
   )
-  const dismissible = () => props.escapeCloses !== false || Boolean(props.onDismiss)
-  const dismiss = () => (props.onDismiss ?? (() => store.closeDialog()))()
+  const dismissible = () =>
+    props.escapeCloses !== false || Boolean(props.onDismiss) || Boolean(props.onClose)
+  const dismiss = () => (props.onClose ?? props.onDismiss ?? (() => store.closeDialog()))()
   const showClose = () => dismissible() && bounds().width >= 16
   let body: ScrollBoxRenderable | undefined
   useKeyboard((key) => {
@@ -67,7 +69,9 @@ export function Modal(props: {
         width={bounds().width}
         height={bounds().height}
         zIndex={100}
-        border={false}
+        border
+        borderStyle="rounded"
+        borderColor={theme.border}
         backgroundColor={overlayBackground(theme)}
         flexDirection="column"
         paddingX={bounds().paddingX}
@@ -77,7 +81,6 @@ export function Modal(props: {
           height={Math.min(2, bounds().height)}
           flexShrink={0}
           justifyContent="space-between"
-          paddingX={bounds().width >= 12 ? 1 : 0}
         >
           <text
             fg={theme.text}
@@ -113,7 +116,6 @@ export function Modal(props: {
           width="100%"
           scrollX={false}
           scrollbarOptions={{ visible: false }}
-          contentOptions={{ paddingX: bounds().width >= 12 ? 1 : 0 }}
           scrollY={props.scrollable !== false}
         >
           {props.children}

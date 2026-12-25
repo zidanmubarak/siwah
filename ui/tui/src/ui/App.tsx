@@ -892,6 +892,13 @@ function Shell(props: { layout: TuiLayout }) {
           left={zen() ? Math.floor((dimensions().width - zenWidth()) / 2) + 2 : undefined}
           width={zen() ? zenWidth() - 4 : undefined}
           onSelect={(item) => chooseInline(item.value)}
+          onMouseScroll={(direction, delta) => {
+            const last = Math.max(0, inlineItems().length - 1)
+            const step = Math.max(1, Math.abs(Math.round(delta)))
+            setInlineSelected((value) =>
+              Math.max(0, Math.min(last, value + (direction === "up" ? -step : step))),
+            )
+          }}
         />
       </Show>
 

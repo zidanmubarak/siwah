@@ -129,6 +129,20 @@ test("extreme dialogs, questions, and long labels stay bounded", async () => {
       }),
     (value) => value.openDialog({ type: "theme" }),
     (value) => value.openDialog({ type: "models" }),
+    (value) => {
+      value.auth({
+        providers: Array.from({ length: 5 }, (_, index) => ({
+          provider: `provider-${index + 1}`,
+          api: "openai_chat",
+          scheme: "bearer",
+          env: `PROVIDER_${index + 1}_KEY`,
+          env_set: false,
+          file_set: false,
+        })),
+      })
+      value.openDialog({ type: "connect" })
+    },
+    (value) => value.openDialog({ type: "learned" }),
     (value) => value.openDialog({ type: "sessions" }),
     (value) => value.openDialog({ type: "export", format: "markdown" }),
     (value) => value.openDialog({ type: "find", query: "needle" }),

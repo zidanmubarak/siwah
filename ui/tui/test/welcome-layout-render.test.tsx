@@ -43,3 +43,44 @@ for (const layout of ["classic", "next"] as const) {
     }
   })
 }
+
+test("update notice badge opens the update action", async () => {
+  const store = new TuiStore()
+  store.theme(resolveTheme("obsidian-dark", false))
+  store.models({ providers: [], roles: { main: "mock/model-a" } })
+  store.auth({ providers: [] })
+  store.connection("online")
+  store.updateStatus({
+    current: "0.3.1",
+    latest: "0.4.0",
+    available: true,
+    repo: "zidanmubarak/siwah",
+    source: "pyproject",
+    commits_behind: 1,
+    checked_at: "2026-01-01T00:00:00Z",
+    can_apply: true,
+  })
+  let updates = 0
+  store.applyUpdate = async () => {
+    updates += 1
+    store.openDialog({ type: "update" })
+  }
+  const setup = await testRender(() => <App store={store} initialize={false} />, {
+    width: 100,
+    height: 32,
+  })
+  try {
+    await setup.renderOnce()
+    const rows = setup.captureCharFrame().split("\n")
+    const row = rows.findIndex((line) => line.includes("/update"))
+    expect(row).toBeGreaterThanOrEqual(0)
+    const column = rows[row]?.indexOf("/update") ?? -1
+    expect(column).toBeGreaterThanOrEqual(0)
+    await setup.mockMouse.click(column + 1, row)
+    await setup.renderOnce()
+    expect(updates).toBe(1)
+    expect(store.dialog()?.type).toBe("update")
+  } finally {
+    setup.renderer.destroy()
+  }
+})

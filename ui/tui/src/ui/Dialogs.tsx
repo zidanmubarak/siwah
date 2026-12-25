@@ -139,6 +139,15 @@ function ChangesDialog(props: {
       setBusy(false)
     }
   }
+  const backToFiles = () => {
+    if (!busy()) setSelected(null)
+  }
+  const backToChoices = () => {
+    if (!busy()) {
+      setPreview(null)
+      setChoosing(true)
+    }
+  }
   useKeyboard((key) => {
     if (key.ctrl || key.meta || busy()) return
     const reviewed = preview()
@@ -221,7 +230,14 @@ function ChangesDialog(props: {
             when={preview()}
             fallback={
               <>
-                <Modal title={file().path} width={118} height={28} escapeCloses={false}>
+                <Modal
+                  title={file().path}
+                  width={118}
+                  height={28}
+                  escapeCloses={false}
+                  onDismiss={backToFiles}
+                >
+                  <text fg={theme.dim}>Esc back to changes</text>
                   <Show when={canUndo()}>
                     <text fg={theme.accent} onMouseDown={() => void runUndo("choices")}>
                       {busy() ? "Preparing undo..." : "u  Undo file or hunk"}
@@ -256,11 +272,7 @@ function ChangesDialog(props: {
                     <text fg={theme.warning}>Patch truncated.</text>
                   </Show>
                 </Modal>
-                <EscapeHint
-                  onClose={() => {
-                    if (!busy()) setSelected(null)
-                  }}
-                />
+                <EscapeHint onClose={backToFiles} />
               </>
             }
           >
@@ -271,6 +283,7 @@ function ChangesDialog(props: {
                   width={118}
                   height={28}
                   escapeCloses={false}
+                  onDismiss={backToChoices}
                 >
                   <text
                     fg={theme.warning}
@@ -290,14 +303,7 @@ function ChangesDialog(props: {
                     />
                   </Show>
                 </Modal>
-                <EscapeHint
-                  onClose={() => {
-                    if (!busy()) {
-                      setPreview(null)
-                      setChoosing(true)
-                    }
-                  }}
-                />
+                <EscapeHint onClose={backToChoices} />
               </>
             )}
           </Show>
@@ -662,6 +668,29 @@ function ListDialog(props: {
       .slice(start, start + rowBudget())
       .map((item, index) => ({ ...item, index: start + index }))
   })
+  const windowed = () => items().length > rowBudget()
+  const position = () => {
+    const total = items().length
+    if (!total) return ""
+    if (!windowed()) return `${selected() + 1}/${total}`
+    const start = windowStart(selected(), total, rowBudget())
+    const end = Math.min(total, start + rowBudget())
+    return `${selected() + 1}/${total} [${start + 1}-${end}]`
+  }
+  const controls = () => {
+    const parts = [
+      windowed() ? "↕ wheel" : "",
+      "↑/↓ move",
+      "PgUp/PgDn jump",
+      "Enter select",
+      "Esc close",
+    ]
+    return parts.filter(Boolean).join(" · ")
+  }
+  const moveSelection = (direction: -1 | 1, delta = 1) => {
+    const step = Math.max(1, Math.abs(Math.round(delta)))
+    setSelected((value) => Math.max(0, Math.min(last(), value + direction * step)))
+  }
   useKeyboard((key) => {
     if (key.name === "escape") {
       key.stopPropagation()
@@ -717,9 +746,22 @@ function ListDialog(props: {
       height={Math.max(10, Math.min(items().length, rowBudget()) + (props.preview ? 13 : 10))}
       scrollable={false}
       escapeCloses={props.onDismiss ? false : undefined}
+      onClose={props.onClose}
       onDismiss={props.onDismiss}
     >
-      <box flexDirection="column" flexGrow={1} minHeight={0} width="100%">
+      <box
+        id="list-dialog"
+        flexDirection="column"
+        flexGrow={1}
+        minHeight={0}
+        width="100%"
+        onMouseScroll={(event) => {
+          event.stopPropagation()
+          const direction = event.scroll?.direction
+          if (direction !== "up" && direction !== "down") return
+          moveSelection(direction === "up" ? -1 : 1, event.scroll?.delta ?? 1)
+        }}
+      >
         <Show when={props.searchable} fallback={null}>
           <box
             flexDirection="row"
@@ -785,13 +827,13 @@ function ListDialog(props: {
         <Show when={props.preview && items()[selected()]}>
           {(item) => props.preview?.(item().value)}
         </Show>
-        <Show when={items()[selected()]?.detail && dimensions().height >= 16}>
+        <Show when={!showDetail() && items()[selected()]?.detail && dimensions().height >= 16}>
           <text fg={theme.muted} wrapMode="word">
             {clipCells(items()[selected()]?.detail ?? "", contentWidth() * 2 - 2)}
           </text>
         </Show>
         <text fg={theme.muted} wrapMode="word">
-          {`${items().length ? `${selected() + 1}/${items().length} · ` : ""}${props.hint ? `${props.hint} · ` : ""}↑/↓ move · PgUp/PgDn jump · Enter select · Esc close`}
+          {`${position() ? `${position()} · ` : ""}${props.hint ? `${props.hint} · ` : ""}${controls()}`}
         </text>
       </box>
     </Modal>
@@ -980,7 +1022,12 @@ function ModelDialog(props: { onClose: () => void }) {
       hint={store.modelsLoading() ? "Loading model catalogs…" : undefined}
       emptyLabel={store.modelsLoading() ? "Waiting for providers…" : undefined}
       onSelect={(value) => {
-        if (value.startsWith("error:")) return
+        if (value.startsWith("error:")) {
+          const provider = value.slice("error:".length)
+          const error = store.models()?.providers?.find((item) => item.provider === provider)?.error
+          store.notify(error ? `${provider}: ${error}` : `${provider} is unavailable`, "warning")
+          return
+        }
         void store.selectModel(value)
         props.onClose()
       }}
@@ -1629,6 +1676,7 @@ function HistoryDialog(props: { onClose: () => void; onPick: (text: string) => v
 function ConnectDialog(props: { onClose: () => void }) {
   const store = useStore()
   const theme = useTheme()
+  const dimensions = useDimensions()
   const providers = () => store.auth()?.providers ?? []
   const [stage, setStage] = createSignal<"provider" | "key" | "browser" | "account" | "confirmed">(
     "provider",
@@ -1637,7 +1685,10 @@ function ConnectDialog(props: { onClose: () => void }) {
   const [accounts, setAccounts] = createSignal<ChatGPTAccount[]>([])
   const [accountIndex, setAccountIndex] = createSignal(0)
   const account = () => accounts()[accountIndex() - 1]
-  const accountStart = () => windowStart(accountIndex(), accounts().length + 1, 7)
+  const compact = () => dimensions().height < 24
+  const providerRows = () => (compact() ? Math.max(2, Math.min(8, dimensions().height - 8)) : 8)
+  const accountRows = () => (compact() ? Math.max(2, Math.min(7, dimensions().height - 8)) : 7)
+  const accountStart = () => windowStart(accountIndex(), accounts().length + 1, accountRows())
   const [selected, setSelected] = createSignal(0)
   const [secret, setSecret] = createSignal("")
   const [error, setError] = createSignal<string | null>(null)
@@ -1645,8 +1696,8 @@ function ConnectDialog(props: { onClose: () => void }) {
   const current = () => providers()[selected()]
   const chatGPT = () => current()?.browser_method === "chatgpt"
   const last = () => Math.max(0, providers().length - 1)
-  const start = () => windowStart(selected(), providers().length, 8)
-  const visible = () => providers().slice(start(), start() + 8)
+  const start = () => windowStart(selected(), providers().length, providerRows())
+  const visible = () => providers().slice(start(), start() + providerRows())
   const providerState = (p: {
     scheme?: string
     env_set: boolean
@@ -1849,12 +1900,14 @@ function ConnectDialog(props: { onClose: () => void }) {
       } else if (key.name === "down" || key.name === "j") {
         key.stopPropagation()
         setSelected((value) => Math.min(last(), value + 1))
-      } else if (key.name === "pageup") {
+      } else if (key.name === "pageup" || key.name === "pagedown") {
+        if (compact()) return
         key.stopPropagation()
-        setSelected((value) => Math.max(0, value - 6))
-      } else if (key.name === "pagedown") {
-        key.stopPropagation()
-        setSelected((value) => Math.min(last(), value + 6))
+        setSelected((value) =>
+          key.name === "pageup"
+            ? Math.max(0, value - providerRows())
+            : Math.min(last(), value + providerRows()),
+        )
       } else if (key.name === "home") {
         key.stopPropagation()
         setSelected(0)
@@ -1892,14 +1945,7 @@ function ConnectDialog(props: { onClose: () => void }) {
   const home = process.env.SIWAH_HOME ?? join(homedir(), ".siwah")
   const configFile = process.env.SIWAH_CONFIG ?? join(home, "harness", "config.toml")
   return (
-    <Modal
-      title="connect provider"
-      width={80}
-      height={22}
-      scrollable={false}
-      escapeCloses={false}
-      onDismiss={dismiss}
-    >
+    <Modal title="connect provider" width={80} height={22} escapeCloses={false} onDismiss={dismiss}>
       <box flexDirection="column" flexGrow={1}>
         <text fg={theme.muted} wrapMode="word">
           {stage() === "provider"
@@ -1943,18 +1989,36 @@ function ConnectDialog(props: { onClose: () => void }) {
                   fallback={
                     <box flexDirection="column">
                       <SectionLabel>ChatGPT accounts</SectionLabel>
-                      <For each={[null, ...accounts()].slice(accountStart(), accountStart() + 7)}>
+                      <For
+                        each={[null, ...accounts()].slice(
+                          accountStart(),
+                          accountStart() + accountRows(),
+                        )}
+                      >
                         {(item, index) => {
                           const row = () => accountStart() + index()
                           return (
-                            <text fg={row() === accountIndex() ? theme.accent : theme.text}>
-                              {`${row() === accountIndex() ? "› " : "  "}${item?.label ?? "Add a ChatGPT account"}${item?.active ? " · active" : item?.connected ? "" : item ? " · signed out" : ""}`}
-                            </text>
+                            <box
+                              id={`chatgpt-account-${row()}`}
+                              flexDirection="row"
+                              width="100%"
+                              backgroundColor={
+                                row() === accountIndex() ? theme.selection : undefined
+                              }
+                              onMouseDown={(event) => {
+                                event.stopPropagation()
+                                if (event.button === 0) setAccountIndex(row())
+                              }}
+                            >
+                              <text fg={row() === accountIndex() ? theme.accent : theme.text}>
+                                {`${row() === accountIndex() ? "› " : "  "}${item?.label ?? "Add a ChatGPT account"}${item?.active ? " · active" : item?.connected ? "" : item ? " · signed out" : ""}`}
+                              </text>
+                            </box>
                           )
                         }}
                       </For>
                       <text fg={theme.dim} wrapMode="word">
-                        Enter signs in · D signs out · Esc goes back
+                        ↑/↓ or click select · Enter signs in · D signs out · Esc goes back
                       </text>
                     </box>
                   }
@@ -2249,45 +2313,93 @@ function AgentsDialog(props: { onClose: () => void }) {
   )
 }
 
+function ResourceError(props: { message: string; onRetry: () => void }) {
+  const theme = useTheme()
+  return (
+    <box flexDirection="column" gap={1}>
+      <text fg={theme.error} wrapMode="word">
+        {props.message}
+      </text>
+      <text
+        fg={theme.accent}
+        onMouseDown={(event) => {
+          event.stopPropagation()
+          if (event.button === 0) props.onRetry()
+        }}
+      >
+        r retry
+      </text>
+    </box>
+  )
+}
+
 function SkillsDialog(props: { onClose: () => void }) {
   const store = useStore()
   const theme = useTheme()
-  const [skills] = createResource(() => store.listSkills())
+  const [skills, { refetch }] = createResource(() => store.listSkills())
+  const error = () => store.skillsError()
+  const retry = () => {
+    void refetch()
+  }
   const items = () =>
     (skills()?.skills ?? []).map((skill) => ({
       label: skill.name,
       detail: skill.description,
       value: skill.name,
     }))
+  useKeyboard((key) => {
+    if (key.name === "escape") {
+      key.stopPropagation()
+      props.onClose()
+    } else if (key.name === "r" && !skills.loading && error()) {
+      key.stopPropagation()
+      retry()
+    }
+  })
   return (
     <Show
-      when={skills()}
+      when={!skills.loading && error() ? error() : null}
       fallback={
-        <Modal title="skills" width={78} height={12}>
-          <text fg={theme.dim}>Loading skills…</text>
-        </Modal>
+        <Show
+          when={skills()}
+          fallback={
+            <Modal title="skills" width={78} height={12}>
+              <text fg={theme.dim}>Loading skills…</text>
+            </Modal>
+          }
+        >
+          <Show
+            when={items().length > 0}
+            fallback={
+              <SimpleDialog
+                title="skills"
+                lines={[
+                  "No skills yet.",
+                  "The agent can create one with skill_manage; it appears in the next session.",
+                ]}
+                onClose={props.onClose}
+              />
+            }
+          >
+            <ListDialog
+              title="skills"
+              items={items()}
+              onSelect={(name) => store.openDialog({ type: "skill", name })}
+              onClose={props.onClose}
+            />
+          </Show>
+        </Show>
       }
     >
-      <Show
-        when={items().length > 0}
-        fallback={
-          <SimpleDialog
-            title="skills"
-            lines={[
-              "No skills yet.",
-              "The agent can create one with skill_manage; it appears in the next session.",
-            ]}
-            onClose={props.onClose}
-          />
-        }
-      >
-        <ListDialog
-          title="skills"
-          items={items()}
-          onSelect={(name) => store.openDialog({ type: "skill", name })}
-          onClose={props.onClose}
-        />
-      </Show>
+      {(message) => (
+        <Modal title="skills" width={78} height={12} onDismiss={props.onClose}>
+          <box flexDirection="column" flexGrow={1}>
+            <ResourceError message={message()} onRetry={retry} />
+            <box flexGrow={1} />
+            <text fg={theme.dim}>r retry · Esc closes</text>
+          </box>
+        </Modal>
+      )}
     </Show>
   )
 }
@@ -2295,17 +2407,34 @@ function SkillsDialog(props: { onClose: () => void }) {
 function LearnedDialog(props: { onClose: () => void }) {
   const store = useStore()
   const theme = useTheme()
-  const [graph] = createResource(() => store.learning())
+  const [graph, { refetch }] = createResource(() => store.learning())
+  const error = () => store.learningError()
+  const retry = () => {
+    void refetch()
+  }
   useKeyboard((key) => {
     if (key.name === "escape") {
       key.stopPropagation()
       props.onClose()
+    } else if (key.name === "r" && !graph.loading && error()) {
+      key.stopPropagation()
+      retry()
     }
   })
   return (
-    <Modal title="learned" width={88} height={28}>
+    <Modal title="learned" width={88} height={28} onDismiss={props.onClose}>
       <box flexDirection="column" flexGrow={1} gap={1}>
-        <Show when={graph()} fallback={<text fg={theme.dim}>Loading learning state…</text>}>
+        <Show
+          when={graph()}
+          fallback={
+            <Show
+              when={!graph.loading && error() ? error() : null}
+              fallback={<text fg={theme.dim}>Loading learning state…</text>}
+            >
+              {(message) => <ResourceError message={message()} onRetry={retry} />}
+            </Show>
+          }
+        >
           {(value) => (
             <>
               <Notice>
@@ -2339,7 +2468,9 @@ function LearnedDialog(props: { onClose: () => void }) {
           )}
         </Show>
         <box flexGrow={1} />
-        <text fg={theme.dim}>Esc closes</text>
+        <text fg={theme.dim}>
+          {error() && !graph.loading ? "r retry · Esc closes" : "Esc closes"}
+        </text>
       </box>
     </Modal>
   )
@@ -2348,17 +2479,34 @@ function LearnedDialog(props: { onClose: () => void }) {
 function SkillContentDialog(props: { name: string; onClose: () => void }) {
   const store = useStore()
   const theme = useTheme()
-  const [skill] = createResource(() => store.skill(props.name))
+  const [skill, { refetch }] = createResource(() => store.skill(props.name))
+  const error = () => store.skillError()
+  const retry = () => {
+    void refetch()
+  }
   useKeyboard((key) => {
     if (key.name === "escape") {
       key.stopPropagation()
       props.onClose()
+    } else if (key.name === "r" && !skill.loading && error()) {
+      key.stopPropagation()
+      retry()
     }
   })
   return (
-    <Modal title={`skill · ${props.name}`} width={90} height={26}>
+    <Modal title={`skill · ${props.name}`} width={90} height={26} onDismiss={props.onClose}>
       <box flexDirection="column" flexGrow={1}>
-        <Show when={skill()} fallback={<text fg={theme.dim}>Loading skill…</text>}>
+        <Show
+          when={skill()}
+          fallback={
+            <Show
+              when={!skill.loading && error() ? error() : null}
+              fallback={<text fg={theme.dim}>Loading skill…</text>}
+            >
+              {(message) => <ResourceError message={message()} onRetry={retry} />}
+            </Show>
+          }
+        >
           {(value) => (
             <>
               <Notice>
@@ -2371,7 +2519,9 @@ function SkillContentDialog(props: { name: string; onClose: () => void }) {
           )}
         </Show>
         <box flexGrow={1} />
-        <text fg={theme.dim}>Esc closes</text>
+        <text fg={theme.dim}>
+          {error() && !skill.loading ? "r retry · Esc closes" : "Esc closes"}
+        </text>
       </box>
     </Modal>
   )
@@ -2529,19 +2679,33 @@ function RewindDialog(props: {
 function MemoryDialog(props: { onClose: () => void }) {
   const store = useStore()
   const theme = useTheme()
-  const [memory] = createResource(() => store.memory())
+  const [memory, { refetch }] = createResource(() => store.memory())
+  const error = () => store.memoryError()
+  const retry = () => {
+    void refetch()
+  }
   useKeyboard((key) => {
     if (key.name === "escape") {
       key.stopPropagation()
       props.onClose()
+    } else if (key.name === "r" && !memory.loading && error()) {
+      key.stopPropagation()
+      retry()
     }
   })
   return (
-    <Modal title="memory" width={90} height={28}>
+    <Modal title="memory" width={90} height={28} onDismiss={props.onClose}>
       <box flexDirection="column" flexGrow={1}>
         <Show
           when={memory()}
-          fallback={<text fg={theme.dim}>Loading memory… (start the daemon and try again)</text>}
+          fallback={
+            <Show
+              when={!memory.loading && error() ? error() : null}
+              fallback={<text fg={theme.dim}>Loading memory…</text>}
+            >
+              {(message) => <ResourceError message={message()} onRetry={retry} />}
+            </Show>
+          }
         >
           {(value) => (
             <>
@@ -2562,7 +2726,7 @@ function MemoryDialog(props: { onClose: () => void }) {
         </Show>
         <box flexGrow={1} />
         <text fg={theme.dim}>
-          Esc closes · /init fills project memory · # quick note · ask the agent to remember
+          {`${error() && !memory.loading ? "r retry · " : ""}Esc closes · /init fills project memory · # quick note · ask the agent to remember`}
         </text>
       </box>
     </Modal>

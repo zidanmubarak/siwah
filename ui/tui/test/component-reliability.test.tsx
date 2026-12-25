@@ -12,7 +12,13 @@ import { testRender } from "@opentui/solid"
 import { createSignal } from "solid-js"
 
 import { ApiError } from "../src/api/client"
-import { type PromptImage, type ToolView, TuiStore, type UiMessage } from "../src/state"
+import {
+  type DialogState,
+  type PromptImage,
+  type ToolView,
+  TuiStore,
+  type UiMessage,
+} from "../src/state"
 import { resolveTheme } from "../src/theme"
 import { App } from "../src/ui/App"
 import { setActiveStore, setActiveTheme } from "../src/ui/context"
@@ -996,6 +1002,269 @@ test("session dialog reflects an active permission wait", async () => {
     store.permission(null)
     await setup.renderOnce()
     expect(setup.captureCharFrame()).not.toContain("Waiting for permission")
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
+test("windowed list dialogs wheel-navigate, show their range, and render detail once", async () => {
+  const store = readyStore()
+  store.history(
+    Array.from({ length: 20 }, (_, index) => `entry-${String(index + 1).padStart(2, "0")}`),
+  )
+  store.openDialog({ type: "history" })
+  const setup = await testRender(() => <App store={store} initialize={false} />, {
+    width: 80,
+    height: 18,
+  })
+  try {
+    await setup.renderOnce()
+    let frame = setup.captureCharFrame()
+    expect(frame).toContain("entry-01")
+    expect(frame).toContain("1/20 [1-4]")
+    expect(frame).toContain("wheel")
+    expect(frame.match(/prompt 1\b/g)).toHaveLength(1)
+    const list = setup.renderer.root.findDescendantById("list-dialog")
+    if (!list) throw new Error("List dialog body is missing")
+    for (let step = 0; step < 3; step += 1) {
+      await setup.mockMouse.scroll(list.x + 2, list.y + 1, "down")
+      await setup.renderOnce()
+    }
+    frame = setup.captureCharFrame()
+    expect(frame).toContain("4/20 [2-5]")
+    expect(frame).not.toContain("entry-01")
+    expect(frame).toContain("entry-05")
+    expect(frame.match(/prompt 4\b/g)).toHaveLength(1)
+    await setup.mockMouse.scroll(list.x + 2, list.y + 1, "up")
+    await setup.renderOnce()
+    expect(setup.captureCharFrame()).toContain("3/20 [1-4]")
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
+test("nested list dialog header close returns to the parent list", async () => {
+  const store = readyStore()
+  store.messages([
+    message({ id: "u1", role: "user", content: "first question" }),
+    message({ id: "u2", role: "user", content: "second question" }),
+  ])
+  store.openDialog({ type: "turns" })
+  const setup = await testRender(() => <App store={store} initialize={false} />, {
+    width: 80,
+    height: 24,
+  })
+  try {
+    await setup.renderOnce()
+    setup.mockInput.pressEnter()
+    await setup.renderOnce()
+    expect(setup.captureCharFrame()).toContain("Jump to this chat")
+    const close = descendants(setup.renderer.root).find(
+      (node) => node instanceof TextRenderable && node.plainText === "esc ×",
+    )
+    if (!close) throw new Error("Nested dialog header close is missing")
+    await setup.mockMouse.click(close.x + 1, close.y)
+    await setup.renderOnce()
+    const frame = setup.captureCharFrame()
+    expect(store.dialog()?.type).toBe("turns")
+    expect(frame).not.toContain("Jump to this chat")
+    expect(frame).toContain("Turn 2:")
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
+test("changes detail modal shows a back hint and header close returns to the file list", async () => {
+  const store = readyStore()
+  store.reviewChanges = async (_scope, _checkpoint, path) => ({
+    scope: "turn",
+    available: true,
+    truncated: false,
+    files: [
+      {
+        path: "example.py",
+        status: "M",
+        truncated: false,
+        patch: path
+          ? "--- a/example.py\n+++ b/example.py\n@@ -1 +1 @@\n-old text\n+new text\n"
+          : "",
+      },
+    ],
+  })
+  store.openDialog({ type: "changes", scope: "turn" })
+  const setup = await testRender(() => <App store={store} initialize={false} />, {
+    width: 80,
+    height: 28,
+  })
+  try {
+    await setup.renderOnce()
+    setup.mockInput.pressEnter()
+    await settle()
+    await setup.renderOnce()
+    let frame = setup.captureCharFrame()
+    expect(frame).toContain("new text")
+    expect(frame).toContain("Esc back")
+    const close = descendants(setup.renderer.root).find(
+      (node) => node instanceof TextRenderable && node.plainText === "esc ×",
+    )
+    if (!close) throw new Error("Changes detail header close is missing")
+    await setup.mockMouse.click(close.x + 1, close.y)
+    await setup.renderOnce()
+    frame = setup.captureCharFrame()
+    expect(store.dialog()?.type).toBe("changes")
+    expect(frame).toContain("latest turn changes")
+    expect(frame).not.toContain("new text")
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
+for (const themeName of ["mono", "terminal-native", "siwah-dark"] as const) {
+  test(`modal renders a visible border in ${themeName}`, async () => {
+    const store = readyStore()
+    store.theme(resolveTheme(themeName, false))
+    store.openDialog({ type: "help" })
+    const setup = await testRender(() => <App store={store} initialize={false} />, {
+      width: 80,
+      height: 24,
+    })
+    try {
+      await setup.renderOnce()
+      const modal = setup.renderer.root.findDescendantById("zen-float")
+      if (!modal) throw new Error("Modal surface is missing")
+      const rows = setup.captureCharFrame().split("\n")
+      expect(rows[modal.y]?.[modal.x]).toMatch(/[╭┌]/)
+      expect(rows[modal.y]?.[modal.x + modal.width - 1]).toMatch(/[╮┐]/)
+      expect(rows[modal.y + modal.height - 1]?.[modal.x]).toMatch(/[╰└]/)
+      expect(rows[modal.y + 1]?.[modal.x]).toMatch(/[│|]/)
+    } finally {
+      setup.renderer.destroy()
+    }
+  })
+}
+
+test("failed learning, skill, and memory loads render error states with retry", async () => {
+  const cases: Array<{
+    dialog: NonNullable<DialogState>
+    apiKey: "learning" | "skill" | "memory"
+    error: string
+    success: unknown
+    afterRetry: string
+  }> = [
+    {
+      dialog: { type: "learned" },
+      apiKey: "learning",
+      error: "learning load failed",
+      success: { evolution_status: "idle", evolution_tag: "evo-0", skills: [], lessons: [] },
+      afterRetry: "0 skills",
+    },
+    {
+      dialog: { type: "skill", name: "deploy" },
+      apiKey: "skill",
+      error: "skill load failed",
+      success: {
+        name: "deploy",
+        description: "Deploy safely",
+        content: "Run checks before deploying.",
+      },
+      afterRetry: "Run checks before deploying.",
+    },
+    {
+      dialog: { type: "memory" },
+      apiKey: "memory",
+      error: "memory load failed",
+      success: {
+        user: { path: "user.md", content: "prefers small diffs" },
+        project: { path: "project.md", content: "keep tests green" },
+        quick: { path: "quick.md", content: "" },
+      },
+      afterRetry: "prefers small diffs",
+    },
+  ]
+  for (const item of cases) {
+    const store = readyStore()
+    let fail = true
+    Object.assign(store, {
+      api: {
+        [item.apiKey]: async () => {
+          if (fail) throw new Error(item.error)
+          return item.success
+        },
+      },
+    })
+    store.openDialog(item.dialog)
+    const setup = await testRender(() => <App store={store} initialize={false} />, {
+      width: 100,
+      height: 30,
+    })
+    try {
+      await setup.renderOnce()
+      await settle()
+      await setup.renderOnce()
+      store.clearToasts()
+      await setup.renderOnce()
+      let frame = setup.captureCharFrame()
+      expect(frame).toContain(item.error)
+      expect(frame).not.toContain("Loading")
+      expect(frame).toContain("retry")
+      fail = false
+      setup.mockInput.pressKey("r")
+      await settle()
+      await setup.renderOnce()
+      frame = setup.captureCharFrame()
+      expect(frame).not.toContain(item.error)
+      expect(frame).toContain(item.afterRetry)
+    } finally {
+      setup.renderer.destroy()
+    }
+  }
+})
+
+test("inline completion menus respond to the mouse wheel with a window cue", async () => {
+  const store = readyStore()
+  store.files(
+    Array.from({ length: 20 }, (_, index) => `file-${String(index + 1).padStart(2, "0")}.ts`),
+  )
+  const setup = await testRender(() => <App store={store} initialize={false} />, {
+    width: 80,
+    height: 20,
+  })
+  try {
+    await setup.renderOnce()
+    setup.mockInput.typeText("@")
+    await setup.renderOnce()
+    let frame = setup.captureCharFrame()
+    expect(frame).toContain("workspace files")
+    expect(frame).toContain("1/12 [1-5]")
+    const menu = setup.renderer.root.findDescendantById("inline-menu")
+    if (!menu) throw new Error("Inline menu is missing")
+    await setup.mockMouse.scroll(menu.x + 2, menu.y + 1, "down")
+    await setup.renderOnce()
+    frame = setup.captureCharFrame()
+    expect(frame).toContain("2/12 [1-5]")
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
+test("command palette mouse wheel moves selection with a window cue", async () => {
+  const store = readyStore()
+  const setup = await testRender(() => <App store={store} initialize={false} />, {
+    width: 80,
+    height: 18,
+  })
+  try {
+    await setup.renderOnce()
+    setup.mockInput.pressKey("p", { ctrl: true })
+    await setup.renderOnce()
+    let frame = setup.captureCharFrame()
+    expect(frame).toMatch(/1\/\d+ \[1-\d+\]/)
+    const menu = setup.renderer.root.findDescendantById("dock-palette-menu")
+    if (!menu) throw new Error("Dock palette menu is missing")
+    await setup.mockMouse.scroll(menu.x + 2, menu.y + 1, "down")
+    await setup.renderOnce()
+    frame = setup.captureCharFrame()
+    expect(frame).toMatch(/2\/\d+ \[1-\d+\]/)
   } finally {
     setup.renderer.destroy()
   }

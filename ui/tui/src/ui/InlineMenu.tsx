@@ -13,6 +13,7 @@ export function InlineMenu(props: {
   items: InlineItem[]
   selected: number
   onSelect: (item: InlineItem) => void
+  onMouseScroll?: (direction: "up" | "down", delta: number) => void
   maxRows?: number
   width?: number
   showCompactDetail?: boolean
@@ -33,13 +34,23 @@ export function InlineMenu(props: {
   const selected = () => Math.max(0, Math.min(props.selected, props.items.length - 1))
   const start = () => windowStart(selected(), props.items.length, rows())
   const visible = () => props.items.slice(start(), start() + rows())
-  const counter = () =>
-    props.items.length ? `${selected() + 1}/${props.items.length}` : "0 results"
+  const windowed = () => props.items.length > rows()
+  const counter = () => {
+    const total = props.items.length
+    if (!total) return "0 results"
+    if (!windowed()) return `${selected() + 1}/${total}`
+    const end = Math.min(total, start() + rows())
+    return `${selected() + 1}/${total} [${start() + 1}-${end}]`
+  }
   const showCounter = () => usable() >= 24
   const titleWidth = () =>
     Math.max(1, usable() - (showCounter() ? Bun.stringWidth(counter()) + 1 : 0))
   const title = () =>
     props.search ? `⌕ ${props.query ? `${props.query}▏` : "Search commands…"}` : props.title
+  const hint = () => {
+    const base = props.hint ?? "↑↓ navigate · enter select · esc dismiss"
+    return windowed() ? `↕ ${base}` : base
+  }
   const highlight = (value: string, color: ThemeColor) => (
     <For each={matchSegments(value, props.query ?? "")}>
       {(segment) => (
@@ -63,6 +74,12 @@ export function InlineMenu(props: {
       paddingX={padding()}
       width={width()}
       height={rows() + chrome()}
+      onMouseScroll={(event) => {
+        event.stopPropagation()
+        const direction = event.scroll?.direction
+        if (direction !== "up" && direction !== "down") return
+        props.onMouseScroll?.(direction, event.scroll?.delta ?? 1)
+      }}
     >
       <Show when={chrome() >= 1}>
         <box
@@ -145,7 +162,7 @@ export function InlineMenu(props: {
       </For>
       <Show when={chrome() >= 2}>
         <text fg={theme.dim} wrapMode="none">
-          {clipCells(props.hint ?? "↑↓ navigate · enter select · esc dismiss", usable())}
+          {clipCells(hint(), usable())}
         </text>
       </Show>
     </box>
