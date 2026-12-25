@@ -1119,6 +1119,75 @@ async def test_runtime_notices_are_ephemeral_but_audited(config, store: Store, s
 
 
 @pytest.mark.asyncio
+async def test_loop_persists_working_memory_and_injects_restored_context(
+    config, store: Store, sample_repo: Path
+):
+    adapter = ScriptedAdapter(
+        [
+            outcome(tool_calls=[tool_call("read_file", {"path": "math_utils.py"}, "read_math")]),
+            outcome(
+                tool_calls=[
+                    tool_call(
+                        "edit_file",
+                        {
+                            "path": "math_utils.py",
+                            "old_string": "return a - b",
+                            "new_string": "return a + b",
+                        },
+                        "edit_math",
+                    )
+                ]
+            ),
+            outcome(text="Fixed the math bug."),
+        ],
+        config.providers["mock"],
+    )
+    loop = make_loop(config, store, adapter)
+    session = store.create_session(cwd=str(sample_repo), model="mock/model-a")
+    events: list[tuple[str, dict]] = []
+
+    async def emit(event_type: str, data: dict) -> None:
+        events.append((event_type, data))
+
+    first = await loop.run(
+        session,
+        "Fix the failing math test",
+        emit=emit,
+        permission_resolver=approve_all(),
+    )
+    assert first.error is None
+    stored = store.get_session(session.id)
+    assert stored is not None
+    memory = stored.metadata["working_memory"]
+    assert memory["goal"] == "Fix the failing math test"
+    assert any(
+        entry["path"] == "math_utils.py"
+        and entry["operation"] == "edit_file"
+        and entry["step"] == 2
+        for entry in memory["files"]
+    )
+    assert memory["current_state"] == "Fixed the math bug."
+    assert "def add" not in json.dumps(memory)
+
+    second_adapter = ScriptedAdapter([outcome(text="All set.")], config.providers["mock"])
+    second_loop = make_loop(config, store, second_adapter)
+    second = await second_loop.run(stored, "Continue", emit=emit)
+    assert second.error is None
+    memory_notices = [
+        message.content or ""
+        for message in second_adapter.requests[0].messages
+        if message.role == "system" and (message.content or "").startswith("## Working memory\n")
+    ]
+    assert len(memory_notices) == 1
+    assert "Fix the failing math test" in memory_notices[0]
+    assert "math_utils.py" in memory_notices[0]
+    assert not any(
+        (message.content or "").startswith("## Working memory\n")
+        for message in store.get_messages(session.id)
+    )
+
+
+@pytest.mark.asyncio
 async def test_parallel_reads_merge_file_state_into_session_metadata(
     config, store: Store, sample_repo: Path
 ):

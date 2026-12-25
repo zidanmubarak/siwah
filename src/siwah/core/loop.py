@@ -74,6 +74,7 @@ from ..tools.base import (
 )
 from ..tools.filestate import FileStateCache, sync_file_read_visibility
 from .background import BackgroundResult, BackgroundSink
+from .working_memory import derive_working_memory, render_working_memory
 
 EventSink = Callable[[str, dict[str, Any]], Awaitable[None]]
 PermissionResolver = Callable[[PermissionRequest, str], Awaitable[Approval]]
@@ -696,6 +697,17 @@ class AgentLoop:
             )
             if session_hook.context:
                 messages.append(Message(role="system", content=session_hook.context))
+        stored_memory = metadata.get("working_memory")
+        if isinstance(stored_memory, dict):
+            rendered_memory = render_working_memory(stored_memory)
+            if rendered_memory:
+                await self._runtime_notice(
+                    session,
+                    messages,
+                    emit,
+                    kind="working_memory",
+                    content=rendered_memory,
+                )
         if restored_todos:
             await self._runtime_notice(
                 session,
@@ -1117,7 +1129,15 @@ class AgentLoop:
                                 "content": final_text[:8000],
                             },
                         )
-                        return await self._complete(session, context, final_text, steps, emit)
+                        return await self._complete(
+                            session,
+                            context,
+                            final_text,
+                            steps,
+                            emit,
+                            prompt=prompt,
+                            messages=messages,
+                        )
 
                     if context.verify_failed:
                         if context.verify_repair_attempts < self.config.verify.max_repair_steps:
@@ -1268,7 +1288,15 @@ class AgentLoop:
                             "completion.check",
                             {"status": "unfinished", "unfinished": unfinished},
                         )
-                    return await self._complete(session, context, final_text, steps, emit)
+                    return await self._complete(
+                        session,
+                        context,
+                        final_text,
+                        steps,
+                        emit,
+                        prompt=prompt,
+                        messages=messages,
+                    )
 
                 step_signature = "|".join(
                     f"{call.name}:{json.dumps(call.arguments, sort_keys=True, default=str)}"
@@ -1339,6 +1367,9 @@ class AgentLoop:
                 )
                 await self._persist_todos(session, context)
                 await self._persist_file_states(session, context)
+                await self._persist_working_memory(
+                    session, context, prompt=prompt, messages=messages
+                )
 
                 if steering_waiting is not None and steering_waiting():
                     unproductive_steps = 0
@@ -1649,6 +1680,9 @@ class AgentLoop:
         final_text: str,
         steps: int,
         emit: EventSink,
+        *,
+        prompt: str | None = None,
+        messages: list[Message] | None = None,
     ) -> RunResult:
         if isinstance(context.hooks, HookManager) and any(
             hook.event in {"SessionEnd", "Stop"} for hook in context.hooks.hooks
@@ -1661,6 +1695,7 @@ class AgentLoop:
         # work must remain visible in the todo list for the next turn.
         await self._sync_todos(session, context, emit)
         await self._persist_file_states(session, context)
+        await self._persist_working_memory(session, context, prompt=prompt, messages=messages)
         await emit("status", {"state": "idle"})
         await emit("run.end", {"reason": "completed"})
         return RunResult(
@@ -1726,6 +1761,7 @@ class AgentLoop:
         summary = fit_summary(summary, self.config.context.summary_max_chars)
         through = self.store.max_message_seq(session.id)
         self.store.set_context_summary(session.id, summary, through)
+        await self._persist_working_memory(session, context, messages=messages)
         system_message = messages[0]
         compacted = context_manager.apply_summary(messages[1:], summary)
         merged = [system_message, *compacted]
@@ -2285,6 +2321,29 @@ class AgentLoop:
         metadata = dict(current.metadata) if current else {}
         metadata["file_states"] = context.file_states.to_metadata()
         self.store.update_session(session.id, metadata=metadata)
+
+    async def _persist_working_memory(
+        self,
+        session: Session,
+        context: ToolContext,
+        *,
+        prompt: str | None = None,
+        messages: list[Message] | None = None,
+    ) -> dict[str, Any]:
+        current = self.store.get_session(session.id)
+        metadata = dict(current.metadata) if current else {}
+        previous = metadata.get("working_memory")
+        source_messages = messages if messages is not None else self.store.get_messages(session.id)
+        data = derive_working_memory(
+            previous=previous if isinstance(previous, dict) else None,
+            prompt=prompt,
+            messages=source_messages,
+            todos=context.todos,
+            verify_report=context.verify_report,
+        )
+        metadata["working_memory"] = data
+        self.store.update_session(session.id, metadata=metadata)
+        return data
 
     async def _handle_stall(
         self,
