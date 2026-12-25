@@ -45,8 +45,8 @@ exports[`next layout keeps tool cards outside the assistant rule: next-tools-120
   ● read    math_utils.py                                                                                     12ms · ▸  
                                                                                                                         
     math_utils.py                                                                            +1 -1 split · auto copy    
-     Before                                                   After                                                     
-   @@ -1 +1 @@                                                                                                          
+          Before                                                   After                                                
+    @@ -1 +1 @@                                                                                                         
       1 - return a - b                                         1 + return a + b                                         
                                                                                                                         
                                                                                                                         

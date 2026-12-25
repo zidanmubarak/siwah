@@ -140,3 +140,10 @@ export function diffLayout(
 export function nextDiffMode(mode: DiffMode): DiffMode {
   return mode === "auto" ? "unified" : mode === "unified" ? "split" : "auto"
 }
+export function diffModeLabel(mode: DiffMode, terminalWidth: number, contentWidth: number): string {
+  const layout = diffLayout(mode, terminalWidth, contentWidth)
+  if (mode === layout) return layout
+  if (mode === "auto") return `${layout} · auto`
+  if (mode === "split" && layout === "unified") return `${layout} · split needs ≥100 cols`
+  return layout
+}

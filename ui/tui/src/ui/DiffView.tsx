@@ -3,7 +3,7 @@ import { createMemo, createSignal, createUniqueId, For, Index, Show } from "soli
 import { clipCells, fileType } from "../util"
 import { CopyControl } from "./CodeBlock"
 import { useDimensions, useTheme } from "./context"
-import { type DiffMode, diffLayout, nextDiffMode, prismColor } from "./prism"
+import { type DiffMode, diffLayout, diffModeLabel, nextDiffMode, prismColor } from "./prism"
 import { highlightLine } from "./syntax"
 
 export type DiffRow = {
@@ -11,6 +11,7 @@ export type DiffRow = {
   text: string
   oldNumber: number | null
   newNumber: number | null
+  file?: string
 }
 
 export type SplitRow = { left?: DiffRow; right?: DiffRow; meta?: DiffRow }
@@ -42,6 +43,27 @@ export function splitDiffRows(rows: DiffRow[]): SplitRow[] {
 const MAX_ROWS = 600
 const COLLAPSED_ROWS = 2
 
+function gitDiffPath(line: string): string | undefined {
+  const match = /^diff --git "?a\/(.+?)"?\s+"?b\/(.+?)"?$/.exec(line)
+  return match?.[2]
+}
+
+function isGitMetadata(line: string): boolean {
+  return (
+    line.startsWith("index ") ||
+    line.startsWith("new file mode ") ||
+    line.startsWith("deleted file mode ") ||
+    line.startsWith("old mode ") ||
+    line.startsWith("new mode ") ||
+    line.startsWith("similarity index ") ||
+    line.startsWith("dissimilarity index ") ||
+    line.startsWith("rename from ") ||
+    line.startsWith("rename to ") ||
+    line.startsWith("copy from ") ||
+    line.startsWith("copy to ")
+  )
+}
+
 /**
  * Parse a unified diff into display rows.
  *
@@ -56,8 +78,22 @@ export function parseUnifiedDiff(patch: string): DiffRow[] {
   let newLine = 0
   let inHunk = false
   for (const raw of patch.replace(/\r/g, "").split("\n")) {
-    if (raw.startsWith("diff --git ")) inHunk = false
+    if (raw.startsWith("diff --git ")) {
+      inHunk = false
+      const file = gitDiffPath(raw)
+      if (file) {
+        rows.push({
+          kind: "meta",
+          text: `── ${file} ──`,
+          oldNumber: null,
+          newNumber: null,
+          file,
+        })
+      }
+      continue
+    }
     if (!inHunk && (raw.startsWith("--- ") || raw.startsWith("+++ "))) continue
+    if (!inHunk && isGitMetadata(raw)) continue
     if (raw.startsWith("@@")) {
       const match = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw)
       if (match) {
@@ -106,17 +142,30 @@ export function DiffView(props: {
   const [mode, setMode] = createSignal<DiffMode>("auto")
   const split = () => diffLayout(mode(), dimensions().width, contentWidth()) === "split"
   const parsed = createMemo(() => parseUnifiedDiff(props.patch))
+  const rows = createMemo(() => {
+    const all = parsed()
+    if (all.length <= MAX_ROWS) return all
+    return [
+      ...all.slice(0, MAX_ROWS),
+      {
+        kind: "meta" as const,
+        text: `… truncated at ${MAX_ROWS} lines (${all.length - MAX_ROWS} more lines hidden)`,
+        oldNumber: null,
+        newNumber: null,
+      },
+    ]
+  })
   const counts = createMemo(() => {
     let added = 0
     let removed = 0
-    for (const row of parsed()) {
+    for (const row of rows()) {
       if (row.kind === "add") added += 1
       if (row.kind === "remove") removed += 1
     }
     return { added, removed }
   })
   const gutter = createMemo(() =>
-    parsed().reduce(
+    rows().reduce(
       (width, row) =>
         Math.max(width, String(row.oldNumber ?? "").length, String(row.newNumber ?? "").length),
       3,
@@ -132,19 +181,6 @@ export function DiffView(props: {
     return Math.abs(event.x - down.x) <= 1 && Math.abs(event.y - down.y) <= 1
   }
   const filetype = () => fileType(props.path ?? "")
-  const rows = createMemo(() => {
-    const all = parsed()
-    if (all.length <= MAX_ROWS) return all
-    return [
-      ...all.slice(0, MAX_ROWS),
-      {
-        kind: "meta" as const,
-        text: `… ${all.length - MAX_ROWS} more lines`,
-        oldNumber: null,
-        newNumber: null,
-      },
-    ]
-  })
   const anchorPrefix = createUniqueId()
   const hunks = createMemo(() => rows().filter((row) => row.kind === "hunk"))
   const hunkIds = createMemo(
@@ -185,12 +221,15 @@ export function DiffView(props: {
       ? new Set(visiblePairs().flatMap((row) => [row.left, row.right, row.meta].filter(Boolean)))
           .size
       : visibleRows().length)
-  const background = (row: DiffRow) => {
+  const background = (row: DiffRow | undefined) => {
+    if (!row) return theme.panel
     if (row.kind === "add") return theme.diffAddedBg
     if (row.kind === "remove") return theme.diffRemovedBg
-    if (row.kind === "hunk") return theme.panelAlt
+    if (row.kind === "hunk" || row.kind === "meta") return theme.diffHunkBg
     return undefined
   }
+  const messageColor = (row: DiffRow) =>
+    row.kind === "hunk" ? theme.diffHunkText : theme.diffMetaText
   const signColor = (row: DiffRow) => {
     if (row.kind === "add") return theme.success
     if (row.kind === "remove") return theme.error
@@ -201,30 +240,92 @@ export function DiffView(props: {
     if (row.kind === "remove") return "-"
     return " "
   }
-  const cell = (row: DiffRow | undefined, side: "left" | "right") => (
+  const modeLabel = () => diffModeLabel(mode(), dimensions().width, contentWidth())
+  const showCopy = () => contentWidth() >= 48
+  const titleWidth = () => {
+    const chrome =
+      `+${counts().added}`.length +
+      `-${counts().removed}`.length +
+      modeLabel().length +
+      (showCopy() ? 4 : 0) +
+      (showCopy() ? 4 : 3)
+    return Math.max(1, contentWidth() - chrome - 1)
+  }
+  const NumberCell = (props: { row: DiffRow | undefined; side: "left" | "right" }) => (
+    <text fg={theme.dim} width={gutter() + 1} flexShrink={0} wrapMode="none">
+      {`${String((props.side === "left" ? props.row?.oldNumber : props.row?.newNumber) ?? "").padStart(gutter())} `}
+    </text>
+  )
+  const SignCell = (props: { row: DiffRow | undefined }) => (
+    <text
+      fg={props.row ? signColor(props.row) : theme.dim}
+      width={2}
+      flexShrink={0}
+      wrapMode="none"
+    >
+      {`${props.row ? sign(props.row) : " "} `}
+    </text>
+  )
+  const DiffCode = (props: { row: DiffRow | undefined }) => (
+    <text flexGrow={1} minWidth={0} wrapMode="word">
+      <For each={highlightLine(props.row?.text || " ", filetype())}>
+        {(segment) => (
+          <span
+            style={{
+              fg: prismColor(theme, segment.kind),
+            }}
+          >
+            {segment.text}
+          </span>
+        )}
+      </For>
+    </text>
+  )
+  const UnifiedRow = (props: { row: DiffRow }) => (
+    <box flexDirection="row" width="100%" paddingX={1} backgroundColor={background(props.row)}>
+      <NumberCell row={props.row} side="left" />
+      <NumberCell row={props.row} side="right" />
+      <SignCell row={props.row} />
+      <DiffCode row={props.row} />
+    </box>
+  )
+  const SplitCell = (props: { row: DiffRow | undefined; side: "left" | "right" }) => (
     <box
       width="50%"
       minWidth={0}
       flexShrink={1}
+      flexDirection="row"
       paddingX={1}
-      backgroundColor={row ? background(row) : theme.panel}
+      backgroundColor={background(props.row)}
     >
-      <text wrapMode="word">
-        <span
-          style={{ fg: theme.dim }}
-        >{`${String((side === "left" ? row?.oldNumber : row?.newNumber) ?? "").padStart(gutter())} `}</span>
-        <span style={{ fg: row ? signColor(row) : theme.dim }}>{`${row ? sign(row) : " "} `}</span>
-        <For each={highlightLine(row?.text || " ", filetype())}>
-          {(segment) => (
-            <span
-              style={{
-                fg: prismColor(theme, segment.kind),
-              }}
-            >
-              {segment.text}
-            </span>
-          )}
-        </For>
+      <NumberCell row={props.row} side={props.side} />
+      <SignCell row={props.row} />
+      <DiffCode row={props.row} />
+    </box>
+  )
+  const MetaRow = (props: { row: DiffRow | undefined; id?: string }) => (
+    <box
+      id={props.id}
+      width="100%"
+      minWidth={0}
+      paddingX={1}
+      backgroundColor={background(props.row)}
+    >
+      <text fg={props.row ? messageColor(props.row) : theme.dim} wrapMode="word">
+        {props.row?.text || " "}
+      </text>
+    </box>
+  )
+  const SplitHeader = (props: { label: string }) => (
+    <box flexDirection="row" width="50%" minWidth={0} flexShrink={1} paddingX={1}>
+      <text width={gutter() + 1} flexShrink={0} wrapMode="none">
+        {" ".repeat(gutter() + 1)}
+      </text>
+      <text width={2} flexShrink={0} wrapMode="none">
+        {"  "}
+      </text>
+      <text fg={theme.muted} wrapMode="none">
+        {props.label}
       </text>
     </box>
   )
@@ -258,11 +359,7 @@ export function DiffView(props: {
       >
         <box flexDirection="row" gap={1} backgroundColor={theme.panelAlt} paddingX={1}>
           <text fg={theme.text} wrapMode="none" flexGrow={1} minWidth={0}>
-            {clipCells(
-              props.embedded ? "Changes" : (props.path ?? "Changes"),
-              Math.max(1, contentWidth() - 36),
-              true,
-            )}
+            {clipCells(props.embedded ? "Changes" : (props.path ?? "Changes"), titleWidth(), true)}
           </text>
           <text fg={theme.success} wrapMode="none">{`+${counts().added}`}</text>
           <text fg={theme.error} wrapMode="none">{`-${counts().removed}`}</text>
@@ -287,9 +384,9 @@ export function DiffView(props: {
                 setMode((value) => nextDiffMode(value))
             }}
           >
-            {`${split() ? "split" : "unified"}${contentWidth() >= 55 ? ` · ${mode()}` : ""}`}
+            {modeLabel()}
           </text>
-          <Show when={contentWidth() >= 48}>
+          <Show when={showCopy()}>
             <CopyControl source={() => props.patch} label="copy" />
           </Show>
         </box>
@@ -330,13 +427,9 @@ export function DiffView(props: {
           </box>
         </Show>
         <Show when={split()}>
-          <box flexDirection="row" backgroundColor={theme.panelAlt}>
-            <text width="50%" fg={theme.muted}>
-              {"  Before"}
-            </text>
-            <text width="50%" fg={theme.muted}>
-              {"  After"}
-            </text>
+          <box flexDirection="row" width="100%" backgroundColor={theme.panelAlt}>
+            <SplitHeader label="Before" />
+            <SplitHeader label="After" />
           </box>
         </Show>
         <Show
@@ -350,43 +443,9 @@ export function DiffView(props: {
                     when={
                       row().kind === "add" || row().kind === "remove" || row().kind === "context"
                     }
-                    fallback={
-                      <box
-                        id={hunkId(row())}
-                        width="100%"
-                        paddingX={1}
-                        backgroundColor={background(row())}
-                      >
-                        <text fg={row().kind === "hunk" ? theme.muted : theme.dim} wrapMode="word">
-                          {row().text || " "}
-                        </text>
-                      </box>
-                    }
+                    fallback={<MetaRow id={hunkId(row())} row={row()} />}
                   >
-                    <box
-                      flexDirection="row"
-                      width="100%"
-                      paddingX={1}
-                      backgroundColor={background(row())}
-                    >
-                      <text wrapMode="word">
-                        <span style={{ fg: theme.dim }}>
-                          {`${String(row().oldNumber ?? "").padStart(gutter())} ${String(row().newNumber ?? "").padStart(gutter())} `}
-                        </span>
-                        <span style={{ fg: signColor(row()) }}>{`${sign(row())} `}</span>
-                        <For each={highlightLine(row().text || " ", filetype())}>
-                          {(segment) => (
-                            <span
-                              style={{
-                                fg: prismColor(theme, segment.kind),
-                              }}
-                            >
-                              {segment.text}
-                            </span>
-                          )}
-                        </For>
-                      </text>
-                    </box>
+                    <UnifiedRow row={row()} />
                   </Show>
                 )
               }}
@@ -397,31 +456,24 @@ export function DiffView(props: {
             {(row) => (
               <Show
                 when={!row().meta}
-                fallback={
-                  <text
-                    id={hunkId(row().meta)}
-                    fg={theme.muted}
-                    bg={theme.panelAlt}
-                    wrapMode="word"
-                  >
-                    {row().meta?.text}
-                  </text>
-                }
+                fallback={<MetaRow id={hunkId(row().meta)} row={row().meta} />}
               >
                 <box flexDirection="row" width="100%" alignItems="stretch">
-                  {cell(row().left, "left")}
-                  {cell(row().right, "right")}
+                  <SplitCell row={row().left} side="left" />
+                  <SplitCell row={row().right} side="right" />
                 </box>
               </Show>
             )}
           </Index>
         </Show>
         <Show when={props.disclosure !== false && shouldCollapse()}>
-          <text fg={theme.dim} wrapMode="none">
-            {expanded()
-              ? `… click to collapse (${rows().length} lines)`
-              : `… ${hiddenLines()} more lines · click to expand`}
-          </text>
+          <box width="100%" minWidth={0} paddingX={1}>
+            <text fg={theme.dim} wrapMode="none">
+              {expanded()
+                ? `… click to collapse (${rows().length} lines)`
+                : `… ${hiddenLines()} more lines · click to expand`}
+            </text>
+          </box>
         </Show>
       </box>
     </Show>

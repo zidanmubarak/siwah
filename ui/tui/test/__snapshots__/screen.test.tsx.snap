@@ -48,8 +48,8 @@ exports[`transcript, tool card and diff snapshot: transcript-120x34 1`] = `
    ● read    math_utils.py                                                                                   12ms · ▸   
                                                                                                                         
      math_utils.py                                                                          +1 -1 split · auto copy     
-      Before                                                  After                                                     
-    @@ -1,2 +1,2 @@                                                                                                     
+           Before                                                  After                                                
+     @@ -1,2 +1,2 @@                                                                                                    
        1   def add(a, b):                                      1   def add(a, b):                                       
        2 -     return a - b                                    2 +     return a + b                                     
                                                                                                                         
