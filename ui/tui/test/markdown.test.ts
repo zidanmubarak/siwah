@@ -3,14 +3,26 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { classifyMarkdown, markdownBlocks, parseInline } from "../src/ui/MarkdownText"
+import {
+  classifyMarkdown,
+  markdownBlocks as exportedBlocks,
+  tableCells as exportedTableCells,
+  parseInline,
+} from "../src/ui/MarkdownText"
+import { isTableSeparator, markdownBlocks, tableCells } from "../src/ui/markdownBlocks"
 import { plainInline } from "../src/ui/markdownInline"
 import { clearMarkdownLinkCache, markdownHref } from "../src/ui/markdownLink"
 
 test("code fences toggle deterministically without leaking state", () => {
   const rows = classifyMarkdown("before\n```ts\nconst x = 1\n```\nafter\n")
   expect(rows[0]).toEqual({ text: "before", code: false })
-  expect(rows[1]).toEqual({ text: "const x = 1", code: true, lang: "typescript", fenceId: 1 })
+  expect(rows[1]).toEqual({
+    text: "const x = 1",
+    code: true,
+    lang: "typescript",
+    label: "ts",
+    fenceId: 1,
+  })
   expect(rows[2]).toEqual({ text: "after", code: false })
 
   const second = classifyMarkdown("plain\n")
@@ -51,10 +63,50 @@ test("fenced code groups into one code block", () => {
   const blocks = markdownBlocks(classifyMarkdown("before\n```py\na = 1\nb = 2\n```\nafter\n"))
   expect(blocks).toEqual([
     { kind: "line", text: "before", code: false },
-    { kind: "code", lines: ["a = 1", "b = 2"], language: "python" },
+    { kind: "code", lines: ["a = 1", "b = 2"], language: "python", label: "py" },
     { kind: "line", text: "after", code: false },
     { kind: "line", text: "", code: false },
   ])
+})
+
+test("empty and unlabeled fences are preserved with display labels", () => {
+  expect(markdownBlocks(classifyMarkdown("```py\n```"))).toEqual([
+    { kind: "code", language: "python", lines: [], label: "py" },
+  ])
+  expect(markdownBlocks(classifyMarkdown("```\n```"))).toEqual([
+    { kind: "code", language: "text", lines: [] },
+  ])
+  expect(markdownBlocks(classifyMarkdown("```tsx\nconst x = 1\n```"))).toEqual([
+    { kind: "code", language: "typescriptreact", lines: ["const x = 1"], label: "tsx" },
+  ])
+})
+
+test("list continuations stay body text while indented code needs blank context", () => {
+  const blocks = markdownBlocks(classifyMarkdown("- item\n    continuation\n\n    indented code\n"))
+  expect(blocks[0]).toMatchObject({ kind: "line", text: "- item", list: "bullet", depth: 0 })
+  expect(blocks[1]).toMatchObject({
+    kind: "line",
+    text: "    continuation",
+    list: "continuation",
+  })
+  expect(blocks[3]).toMatchObject({ kind: "line", code: true, text: "indented code" })
+})
+
+test("table cells respect escaped pipes and pipes inside code spans", () => {
+  const table = markdownBlocks(classifyMarkdown("| A | B |\n|---|---|\n| `x | y` | a \\| b |"))
+  expect(table[0]).toMatchObject({
+    kind: "table",
+    header: ["A", "B"],
+    rows: [["`x | y`", "a | b"]],
+  })
+  expect(tableCells("| `x | y` | a \\| b |")).toEqual(["`x | y`", "a | b"])
+  expect(isTableSeparator("|---|---|")).toBe(true)
+  expect(isTableSeparator("| `a | b` | c |")).toBe(false)
+})
+
+test("MarkdownText re-exports block helpers for existing consumers", () => {
+  expect(exportedBlocks).toBe(markdownBlocks)
+  expect(exportedTableCells).toBe(tableCells)
 })
 
 test("setext headings are recognized", () => {
@@ -164,4 +216,12 @@ test("mermaid fences become a mermaid block", () => {
     kind: "mermaid",
     lines: ["flowchart LR", "A --> B"],
   })
+})
+
+test("block context tracks ordered tasks and quotes", () => {
+  const blocks = markdownBlocks(classifyMarkdown("1. first\n    second\n- [x] done\n> quoted\n"))
+  expect(blocks[0]).toMatchObject({ kind: "line", list: "ordered", depth: 0 })
+  expect(blocks[1]).toMatchObject({ kind: "line", list: "continuation" })
+  expect(blocks[2]).toMatchObject({ kind: "line", list: "task", depth: 0 })
+  expect(blocks[3]).toMatchObject({ kind: "line", list: "quote", depth: 1 })
 })

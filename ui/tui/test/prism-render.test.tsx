@@ -18,8 +18,8 @@ test("adjacent fenced blocks retain language and render independently", async ()
   ready()
   const source = "```py\nprint('hello')\n```\n```ts\nconst x = 42\n```"
   expect(markdownBlocks(classifyMarkdown(source))).toEqual([
-    { kind: "code", language: "python", lines: ["print('hello')"] },
-    { kind: "code", language: "typescript", lines: ["const x = 42"] },
+    { kind: "code", language: "python", lines: ["print('hello')"], label: "py" },
+    { kind: "code", language: "typescript", lines: ["const x = 42"], label: "ts" },
   ])
   const setup = await testRender(() => <MarkdownText content={source} streaming={false} />, {
     width: 100,
@@ -28,10 +28,35 @@ test("adjacent fenced blocks retain language and render independently", async ()
   try {
     await setup.renderOnce()
     const frame = setup.captureCharFrame()
-    expect(frame).toContain("python")
-    expect(frame).toContain("typescript")
+    expect(frame).toContain("py")
+    expect(frame).toContain("ts")
+    expect(frame).not.toContain("python")
+    expect(frame).not.toContain("typescript")
     expect(frame).toContain("print('hello')")
     expect(frame).toContain("const x = 42")
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
+test("unlabeled fences show code and empty fences still render", async () => {
+  ready()
+  const content = "```\nplain\n```\n```py\n```"
+  expect(markdownBlocks(classifyMarkdown(content))).toEqual([
+    { kind: "code", language: "text", lines: ["plain"] },
+    { kind: "code", language: "python", lines: [], label: "py" },
+  ])
+  const setup = await testRender(() => <MarkdownText content={content} streaming={false} />, {
+    width: 80,
+    height: 16,
+  })
+  try {
+    await setup.renderOnce()
+    const frame = setup.captureCharFrame()
+    expect(frame).toContain("code")
+    expect(frame).toContain("py")
+    expect(frame).toContain("plain")
+    expect(frame).toContain("0 lines")
   } finally {
     setup.renderer.destroy()
   }

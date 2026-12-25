@@ -95,6 +95,7 @@ function CodeLine(props: {
 export function CodeBlock(props: {
   lines: string[]
   language?: string
+  label?: string
   added?: boolean
   width: number
   relative?: boolean
@@ -102,6 +103,11 @@ export function CodeBlock(props: {
 }) {
   const theme = useTheme()
   const language = () => normalizeLanguage(props.language)
+  const displayLabel = () => {
+    if (props.label !== undefined) return props.label
+    const normalized = language()
+    return normalized === "text" ? "code" : normalized
+  }
   const gutter = () => (props.width >= 24 ? Math.max(2, String(props.lines.length).length) : 0)
   const source = () => props.source ?? props.lines.join("\n")
   return (
@@ -114,7 +120,7 @@ export function CodeBlock(props: {
     >
       <box flexDirection="row" gap={1} minWidth={0} backgroundColor={theme.panelAlt} paddingX={1}>
         <text fg={theme.muted} flexGrow={1} minWidth={0} wrapMode="none">
-          {clipCells(language(), Math.max(1, props.width - 10))}
+          {clipCells(displayLabel(), Math.max(1, props.width - 10))}
         </text>
         <Show when={props.width >= 42}>
           <text

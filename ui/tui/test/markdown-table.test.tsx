@@ -171,6 +171,62 @@ test("markdown tables wrap cells instead of clipping the border", async () => {
   }
 })
 
+test("stacked narrow tables show clear column labels and separators", async () => {
+  const store = new TuiStore()
+  const theme = resolveTheme("siwah-dark", false)
+  store.theme(theme)
+  setActiveStore(store)
+  setActiveTheme(theme)
+  const content =
+    "| Name | Status | Note |\n|---|---|---|\n| alpha | ready | first |\n| beta | waiting | second |"
+  const width = 24
+  const setup = await testRender(
+    () => (
+      <box backgroundColor={theme.background} width="100%" height="100%">
+        <MarkdownText content={content} streaming={false} />
+      </box>
+    ),
+    { width, height: 30 },
+  )
+  try {
+    await setup.renderOnce()
+    const frame = setup.captureCharFrame()
+    for (const expected of ["Name", "Status", "Note", "alpha", "ready", "beta", "waiting"]) {
+      expect(frame).toContain(expected)
+    }
+    const rules = frame.split("\n").filter((line) => line.includes("─"))
+    expect(rules.length).toBeGreaterThanOrEqual(2)
+    for (const line of frame.split("\n")) {
+      expect(Bun.stringWidth(line)).toBeLessThanOrEqual(width)
+    }
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
+test("table rules use a strong divider token", async () => {
+  const store = new TuiStore()
+  const theme = resolveTheme("siwah-dark", false)
+  store.theme(theme)
+  setActiveStore(store)
+  setActiveTheme(theme)
+  const setup = await testRender(
+    () => <MarkdownText content={"| A | B |\n|---|---|\n| one | two |"} streaming={false} />,
+    { width: 60, height: 12 },
+  )
+  try {
+    await setup.renderOnce()
+    const spans = setup.captureSpans().lines.flatMap((line) => line.spans)
+    const rule = spans.find((span) => span.text.includes("───"))
+    if (!rule) throw new Error("missing table rule span")
+    const marker = RGBA.fromHex(color(theme.markdownMarker))
+    const focus = RGBA.fromHex(color(theme.borderFocus))
+    expect(rule.fg.equals(marker) || rule.fg.equals(focus)).toBe(true)
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
 test("common markdown forms render without literal markers", async () => {
   const store = new TuiStore()
   const theme = resolveTheme("siwah-dark", false)

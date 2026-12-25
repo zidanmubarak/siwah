@@ -1,6 +1,13 @@
 import type { ThemeColor } from "../theme"
 
-export type MarkdownRow = { text: string; code: boolean; lang?: string; fenceId?: number }
+export type MarkdownRow = {
+  text: string
+  code: boolean
+  lang?: string
+  label?: string
+  fenceId?: number
+  emptyFence?: boolean
+}
 
 const aliases: Record<string, string> = {
   py: "python",
@@ -28,8 +35,20 @@ export function normalizeLanguage(value?: string): string {
 export function classifyMarkdown(content: string): MarkdownRow[] {
   let fence: string | null = null
   let language = "text"
+  let label: string | undefined
   let fenceId = 0
+  let fenceRows = 0
   const rows: MarkdownRow[] = []
+  const emitEmptyFence = () => {
+    rows.push({
+      text: "",
+      code: true,
+      lang: language,
+      ...(label === undefined ? {} : { label }),
+      fenceId,
+      emptyFence: true,
+    })
+  }
   for (const line of content.replace(/\r\n/g, "\n").split("\n")) {
     const marker = /^\s*(`{3,}|~{3,})(.*)$/.exec(line)
     if (marker) {
@@ -37,21 +56,35 @@ export function classifyMarkdown(content: string): MarkdownRow[] {
       const rest = marker[2] ?? ""
       if (fence === null) {
         fence = delimiter
-        language = normalizeLanguage(rest.trim().split(/\s+/, 1)[0])
+        const rawLabel = rest.trim().split(/\s+/, 1)[0] ?? ""
+        label = rawLabel || undefined
+        language = normalizeLanguage(rawLabel)
         fenceId += 1
+        fenceRows = 0
         continue
       }
       if (delimiter[0] === fence[0] && delimiter.length >= fence.length && !rest.trim()) {
+        if (fenceRows === 0) emitEmptyFence()
         fence = null
+        label = undefined
+        fenceRows = 0
         continue
       }
     }
-    rows.push(
-      fence === null
-        ? { text: line, code: false }
-        : { text: line, code: true, lang: language, fenceId },
-    )
+    if (fence === null) {
+      rows.push({ text: line, code: false })
+    } else {
+      fenceRows += 1
+      rows.push({
+        text: line,
+        code: true,
+        lang: language,
+        ...(label === undefined ? {} : { label }),
+        fenceId,
+      })
+    }
   }
+  if (fence !== null && fenceRows === 0) emitEmptyFence()
   return rows
 }
 
