@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { testRender } from "@opentui/solid"
 import { TuiStore } from "../src/state"
 import { resolveTheme } from "../src/theme"
@@ -87,6 +90,183 @@ for (const layout of ["classic", "next"] as const) {
     }
   })
 }
+
+test("permission preview disclosure stays inside the bounded panel", async () => {
+  const store = ready()
+  const lines = Array.from({ length: 12 }, (_, index) => `preview-line-${index + 1}`)
+  store.permission({
+    sessionId: "gate-session",
+    requestId: "p-long",
+    tool: "bash",
+    kind: "bash",
+    preview: lines.join("\n"),
+    choices: ["once", "deny"],
+  })
+  const ui = await testRender(() => <App store={store} initialize={false} layout="next" />, {
+    width: 100,
+    height: 30,
+  })
+  try {
+    await ui.renderOnce()
+    const frame = ui.captureCharFrame()
+    expect(frame).toContain("preview-line-1")
+    expect(frame).toContain("more lines")
+    expect(frame).not.toContain("preview-line-12")
+    const rows = frame.split("\n")
+    const disclosure = rows.findIndex((line) => line.includes("more lines"))
+    const choices = rows.findIndex((line) => line.includes("allow once"))
+    expect(disclosure).toBeGreaterThanOrEqual(0)
+    expect(choices).toBeGreaterThan(disclosure)
+    expect(rows[disclosure]).toContain("9 more lines")
+    const panel = ui.renderer.root.findDescendantById("permission-panel")
+    const preview = ui.renderer.root.findDescendantById("permission-preview")
+    expect(panel).toBeDefined()
+    expect(preview).toBeDefined()
+    if (panel && preview) {
+      expect(preview.y + preview.height).toBeLessThanOrEqual(panel.y + panel.height)
+    }
+  } finally {
+    ui.renderer.destroy()
+  }
+})
+
+test("rebound cancel binding denies and backs while Escape no longer denies", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "siwah-gate-"))
+  const configPath = join(dir, "tui.json")
+  writeFileSync(configPath, JSON.stringify({ keybinds: { cancel: "q" } }), "utf8")
+  const previousConfig = process.env.SIWAH_TUI_CONFIG
+  process.env.SIWAH_TUI_CONFIG = configPath
+  const store = ready()
+  const decisions: Array<[string, string | undefined]> = []
+  store.resolvePermission = async (decision, reason) => {
+    decisions.push([decision, reason])
+  }
+  store.permission({
+    sessionId: "gate-session",
+    requestId: "p-cancel",
+    tool: "bash",
+    kind: "bash",
+    preview: "$ command",
+    choices: ["once", "deny"],
+  })
+  const ui = await testRender(() => <App store={store} initialize={false} layout="next" />, {
+    width: 80,
+    height: 28,
+  })
+  try {
+    await ui.renderOnce()
+    expect(ui.captureCharFrame()).toContain("Q deny")
+    ui.mockInput.pressEscape()
+    await Bun.sleep(20)
+    expect(decisions).toEqual([])
+    ui.mockInput.pressKey("q")
+    await Bun.sleep(20)
+    expect(decisions).toEqual([["deny", "Denied by user"]])
+
+    decisions.length = 0
+    store.permission(null)
+    await ui.renderOnce()
+    store.permission({
+      sessionId: "gate-session",
+      requestId: "p-cancel-2",
+      tool: "bash",
+      kind: "bash",
+      preview: "$ another command",
+      choices: ["once", "deny"],
+    })
+    await Bun.sleep(20)
+    await ui.renderOnce()
+    ui.mockInput.pressKey("d")
+    await ui.renderOnce()
+    expect(ui.captureCharFrame()).toContain("Reason:")
+    ui.mockInput.pressKey("q")
+    await ui.renderOnce()
+    expect(decisions).toEqual([])
+    expect(ui.captureCharFrame()).not.toContain("Reason:")
+    ui.mockInput.pressKey("q")
+    await Bun.sleep(20)
+    expect(decisions).toEqual([["deny", "Denied by user"]])
+  } finally {
+    ui.renderer.destroy()
+    if (previousConfig === undefined) delete process.env.SIWAH_TUI_CONFIG
+    else process.env.SIWAH_TUI_CONFIG = previousConfig
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("pending permission decisions show progress and ignore repeat actions", async () => {
+  const store = ready()
+  let resolveDecision: (value: unknown) => void = () => {}
+  const pending = new Promise<unknown>((resolve) => {
+    resolveDecision = resolve
+  })
+  let calls = 0
+  ;(store as unknown as { api: Record<string, unknown> }).api = {
+    decidePermission: async () => {
+      calls += 1
+      return pending
+    },
+  }
+  store.permission({
+    sessionId: "gate-session",
+    requestId: "p-wait",
+    tool: "bash",
+    kind: "bash",
+    preview: "$ wait",
+    choices: ["once", "session", "deny"],
+  })
+  const ui = await testRender(() => <App store={store} initialize={false} layout="next" />, {
+    width: 100,
+    height: 30,
+  })
+  try {
+    await ui.renderOnce()
+    ui.mockInput.pressKey("o")
+    await Bun.sleep(20)
+    expect(calls).toBe(1)
+    expect(store.permissionSubmitting()).toBe(true)
+    expect(ui.captureCharFrame()).toContain("Waiting for response…")
+    ui.mockInput.pressKey("o")
+    ui.mockInput.pressKey("s")
+    ui.mockInput.pressEnter()
+    await Bun.sleep(20)
+    expect(calls).toBe(1)
+    resolveDecision({})
+    await Bun.sleep(20)
+    await ui.renderOnce()
+    expect(store.permissionSubmitting()).toBe(false)
+    expect(store.permission()).toBeNull()
+  } finally {
+    ui.renderer.destroy()
+  }
+})
+
+test("child-attributed permission requests show the subagent label", async () => {
+  const store = ready()
+  store.permission({
+    sessionId: "gate-session",
+    requestId: "p-child",
+    tool: "bash",
+    kind: "shell",
+    preview: "Run child command",
+    choices: ["once", "deny"],
+    subagent: "explore",
+    childSessionId: "child",
+    taskCallId: "delegate",
+  })
+  const ui = await testRender(() => <App store={store} initialize={false} layout="next" />, {
+    width: 100,
+    height: 30,
+  })
+  try {
+    await ui.renderOnce()
+    const frame = ui.captureCharFrame()
+    expect(frame).toContain("explore")
+    expect(frame).toContain("subagent")
+  } finally {
+    ui.renderer.destroy()
+  }
+})
 
 test("Zen Gate multi-select and custom answer keep the draft and submit only once", async () => {
   const store = ready()

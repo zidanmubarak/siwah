@@ -388,7 +388,7 @@ test("the 60-column activity row keeps retry status visible without a queue indi
     await setup.renderOnce()
     const frame = setup.captureCharFrame()
     expect(frame).toContain("retry 2/5 · 15.5s")
-    expect(frame).toContain("escape cancel")
+    expect(frame).toContain("Esc cancel")
     expect(frame).not.toContain("1 queued")
     store.openDialog({ type: "pending" })
     await setup.renderOnce()

@@ -240,6 +240,42 @@ export const defaultKeybinds: Record<KeyAction, string> = {
   jumpLatest: "ctrl+end",
 }
 
+const bindingKeyLabels: Record<string, string> = {
+  escape: "Esc",
+  esc: "Esc",
+  return: "Enter",
+  enter: "Enter",
+  tab: "Tab",
+  space: "Space",
+  backspace: "Backspace",
+  delete: "Delete",
+  del: "Delete",
+  insert: "Insert",
+  pageup: "PageUp",
+  pagedown: "PageDown",
+  home: "Home",
+  end: "End",
+  up: "↑",
+  down: "↓",
+  left: "←",
+  right: "→",
+}
+
+/** Human-readable key binding label, e.g. "escape" -> "Esc", "ctrl+c" -> "Ctrl+C". */
+export function formatBinding(value: string): string {
+  const cleaned = value.trim()
+  if (!cleaned) return ""
+  const parts = cleaned.toLowerCase().split("+")
+  const key = parts.pop() ?? ""
+  const modifiers = parts
+    .filter(Boolean)
+    .map((part) => (part === "ctrl" ? "Ctrl" : part[0]?.toUpperCase() + part.slice(1)))
+  const keyLabel =
+    bindingKeyLabels[key] ??
+    (key.length === 1 ? key.toUpperCase() : key ? key[0]?.toUpperCase() + key.slice(1) : "")
+  return [...modifiers, keyLabel].filter(Boolean).join("+")
+}
+
 export function bindingMatches(
   key: { name: string; ctrl?: boolean; shift?: boolean; meta?: boolean },
   binding: string,

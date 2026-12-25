@@ -340,6 +340,7 @@ export class TuiStore {
   readonly question = callableSignal<QuestionState | null>(null)
   readonly backgroundActors = callableSignal<BackgroundActor[]>([])
   readonly questionSubmitting = callableSignal(false)
+  readonly permissionSubmitting = callableSignal(false)
   readonly dialog = callableSignal<DialogState>(null)
   readonly toasts = callableSignal<Toast[]>([])
   readonly runNotice = callableSignal<RunNotice | null>(null)
@@ -441,6 +442,7 @@ export class TuiStore {
   private readonly requestVersions = new Map<string, number>()
   private readonly seenEventIds = new Set<string>()
   private readonly decidingPermissions = new WeakSet<PermissionState>()
+  private permissionDecision: PermissionState | null = null
   private questionRevision = 0
   private updateNotified = ""
   private streamBuffers = new Map<string, { content: string; reasoning: string }>()
@@ -580,7 +582,7 @@ export class TuiStore {
     this.running(false)
     this.clearCancellation()
     this.setRunPhase(null)
-    this.permission(null)
+    this.resetPermission()
     this.setQuestion(null)
     this.dialog(null)
     this.messages([])
@@ -1723,6 +1725,12 @@ export class TuiStore {
     }
   }
 
+  private resetPermission(): void {
+    this.permissionDecision = null
+    this.permissionSubmitting(false)
+    this.permission(null)
+  }
+
   async resolvePermission(decision: PermissionChoice, reason?: string): Promise<void> {
     const permission = this.permission()
     const session = this.session()
@@ -1731,11 +1739,22 @@ export class TuiStore {
     if (this.decidingPermissions.has(permission)) return
     const current = this.scope()
     if (permission.shellCommand) {
-      this.permission(null)
-      if (decision !== "deny") await this.runShell(permission.shellCommand, true)
+      this.permissionDecision = permission
+      this.permissionSubmitting(true)
+      try {
+        this.permission(null)
+        if (decision !== "deny") await this.runShell(permission.shellCommand, true)
+      } finally {
+        if (this.permissionDecision === permission) {
+          this.permissionDecision = null
+          this.permissionSubmitting(false)
+        }
+      }
       return
     }
     this.decidingPermissions.add(permission)
+    this.permissionDecision = permission
+    this.permissionSubmitting(true)
     try {
       await this.api.decidePermission(permission.sessionId, permission.requestId, decision, reason)
       if (current() && this.permission() === permission) this.permission(null)
@@ -1743,6 +1762,10 @@ export class TuiStore {
       if (current()) this.notify(errorSuggestion(error), "error")
     } finally {
       this.decidingPermissions.delete(permission)
+      if (this.permissionDecision === permission) {
+        this.permissionDecision = null
+        this.permissionSubmitting(false)
+      }
     }
   }
 
@@ -1796,7 +1819,7 @@ export class TuiStore {
     this.clearCancellation()
     this.activeRunId(null)
     this.setRunPhase(null)
-    this.permission(null)
+    this.resetPermission()
     this.setQuestion(null)
     this.providerRetry(null)
     this.pendingRunError = null
@@ -2754,6 +2777,8 @@ export class TuiStore {
         const attribution = this.eventAttribution(data)
         const tool = text(data.tool)
         const preview = text(data.preview)
+        this.permissionDecision = null
+        this.permissionSubmitting(false)
         this.permission({
           sessionId: this.session()?.id,
           requestId: text(data.request_id),
@@ -2789,7 +2814,7 @@ export class TuiStore {
           ...this.attributionFromState(current),
           ...eventFields,
         }
-        if (current) this.permission(null)
+        if (current) this.resetPermission()
         if (attribution.childSessionId) {
           const decision = sanitizeTerminalText(text(data.decision))
           const reason = sanitizeTerminalText(text(data.reason))
@@ -2916,7 +2941,7 @@ export class TuiStore {
         const reason = text(data.reason, "completed")
         this.providerRetry(null)
         this.running(false)
-        this.permission(null)
+        this.resetPermission()
         this.setQuestion(null)
         const activeId = this.session()?.id
         if (activeId) this.setSessionStatus(activeId, "idle")
@@ -2947,7 +2972,7 @@ export class TuiStore {
         this.pendingRunError = null
         this.clearQueuedPrompts()
         this.running(false)
-        this.permission(null)
+        this.resetPermission()
         this.setQuestion(null)
         const activeId = this.session()?.id
         if (activeId) this.setSessionStatus(activeId, "idle")

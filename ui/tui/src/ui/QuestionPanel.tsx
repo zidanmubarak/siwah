@@ -1,8 +1,9 @@
 import { type ScrollBoxRenderable, TextAttributes } from "@opentui/core"
 import { useKeyboard } from "@opentui/solid"
-import { createEffect, createSignal, For, Show } from "solid-js"
-import { bindingMatches } from "../commands"
+import { createEffect, createSignal, For, onCleanup, Show } from "solid-js"
+import { bindingMatches, formatBinding } from "../commands"
 import type { QuestionState } from "../state"
+import { sanitizeTerminalText } from "../terminalText"
 import { clipCells } from "../util"
 import { useDimensions, useStore, useTheme } from "./context"
 import { gateGeometry } from "./gate"
@@ -16,6 +17,50 @@ export function QuestionPanel(props: { cancelKey: string }) {
   )
 }
 
+function wrappedRows(value: string, width: number): number {
+  const rowWidth = Math.max(1, width)
+  let rows = 0
+  for (const line of value.split("\n")) {
+    let lineRows = 1
+    let used = 0
+    for (const token of line.split(/\s+/).filter(Boolean)) {
+      const size = Bun.stringWidth(token)
+      if (used === 0) {
+        if (size <= rowWidth) used = size
+        else {
+          lineRows += Math.floor((size - 1) / rowWidth)
+          used = ((size - 1) % rowWidth) + 1
+        }
+      } else if (used + 1 + size <= rowWidth) {
+        used += 1 + size
+      } else {
+        lineRows += 1
+        if (size <= rowWidth) used = size
+        else {
+          lineRows += Math.floor((size - 1) / rowWidth)
+          used = ((size - 1) % rowWidth) + 1
+        }
+      }
+    }
+    rows += lineRows
+  }
+  return rows
+}
+
+function attributionLabel(request: QuestionState): string {
+  const normalize = (value: string | undefined) =>
+    sanitizeTerminalText(value ?? "")
+      .replace(/\s+/g, " ")
+      .trim()
+  const subagent = normalize(request.subagent)
+  if (subagent) return `from subagent ${subagent}`
+  const child = normalize(request.childSessionId)
+  if (child) return `from child ${child}`
+  const task = normalize(request.taskCallId)
+  if (task) return `from task ${task}`
+  return ""
+}
+
 function QuestionContent(props: { request: QuestionState; cancelKey: string }) {
   const store = useStore()
   const theme = useTheme()
@@ -26,13 +71,52 @@ function QuestionContent(props: { request: QuestionState; cancelKey: string }) {
   const [selected, setSelected] = createSignal(0)
   const [chosen, setChosen] = createSignal<string[]>([])
   const [custom, setCustom] = createSignal(options.length === 0 && props.request.allow_custom)
+  const [startIndex, setStartIndex] = createSignal(0)
+  const [previewOverflow, setPreviewOverflow] = createSignal(false)
+  const [previewAtBottom, setPreviewAtBottom] = createSignal(false)
   let customDraft = ""
   const available = () => !store.dialog() && !store.permission()
   const enabled = () => available() && !store.questionSubmitting()
-  const visibleCount = () => geometry().optionRows
-  const startIndex = () => Math.max(0, Math.min(selected(), options.length - visibleCount()))
+  const visibleCount = () => Math.max(1, geometry().optionRows)
+  const optionsOverflow = () => options.length > visibleCount()
   const visibleOptions = () => options.slice(startIndex(), startIndex() + visibleCount())
+  const attribution = () => attributionLabel(props.request)
+  const clampSelected = (value: number) =>
+    Math.max(0, Math.min(Math.max(0, options.length - 1), value))
+  const moveSelected = (value: number) => {
+    if (options.length === 0) return
+    setSelected(clampSelected(value))
+  }
   let preview: ScrollBoxRenderable | undefined
+  const previewMetrics = () => {
+    const node = preview
+    if (!node || node.isDestroyed) return { overflow: false, atBottom: false }
+    const viewport = Math.max(1, node.height || geometry().questionRows)
+    const max = Math.max(0, node.scrollHeight - viewport)
+    return { overflow: max > 0.5, atBottom: node.scrollTop >= max - 0.5 }
+  }
+  const refreshPreview = () => {
+    const metrics = previewMetrics()
+    setPreviewOverflow(metrics.overflow)
+    setPreviewAtBottom(metrics.atBottom)
+  }
+  const estimatedPreviewOverflow = () => {
+    const description = !custom() ? (options[selected()]?.description ?? "") : ""
+    const text = [props.request.question, description].filter(Boolean).join("\n")
+    return wrappedRows(text, geometry().width) > geometry().questionRows
+  }
+  const showPreviewOverflow = () => previewOverflow() || estimatedPreviewOverflow()
+  const scrollPreview = (direction: -1 | 1) => {
+    const node = preview
+    if (!node) return
+    node.scrollBy(direction * Math.max(1, node.height || 1))
+    refreshPreview()
+  }
+  const scrollOptions = (direction: -1 | 1, delta = 1) => {
+    if (!optionsOverflow()) return
+    const step = Math.max(1, Math.abs(Math.round(delta)))
+    moveSelected(selected() + direction * step)
+  }
   const answer = (value: string | null) => {
     if (enabled()) void store.answerQuestion(value)
   }
@@ -61,9 +145,43 @@ function QuestionContent(props: { request: QuestionState; cancelKey: string }) {
     if (enabled() && props.request.allow_custom) setCustom(true)
   }
   createEffect(() => {
-    selected()
-    preview?.scrollBy({ x: 0, y: -preview.scrollHeight })
+    const total = options.length
+    const count = visibleCount()
+    const current = selected()
+    setStartIndex((start) => {
+      if (total <= count) return 0
+      const maxStart = total - count
+      const clamped = Math.max(0, Math.min(start, maxStart))
+      if (current < clamped) return Math.max(0, Math.min(current, maxStart))
+      if (current >= clamped + count) return Math.max(0, Math.min(maxStart, current - count + 1))
+      return clamped
+    })
   })
+  createEffect(() => {
+    selected()
+    const node = preview
+    if (!node) return
+    node.scrollTo({ x: 0, y: 0 })
+    refreshPreview()
+  })
+
+  const trackPreview = (node: ScrollBoxRenderable) => {
+    preview = node
+    const update = () => {
+      if (node.isDestroyed) return
+      refreshPreview()
+    }
+    node.verticalScrollBar.on("change", update)
+    node.content.on("resize", update)
+    node.viewport.on("resize", update)
+    node.afterLayout(update)
+    onCleanup(() => {
+      node.verticalScrollBar.off("change", update)
+      node.content.off("resize", update)
+      node.viewport.off("resize", update)
+      if (preview === node) preview = undefined
+    })
+  }
 
   useKeyboard((key) => {
     if (!available()) return
@@ -76,7 +194,16 @@ function QuestionContent(props: { request: QuestionState; cancelKey: string }) {
     const name = key.name.toLowerCase()
     if (name === "pageup" || name === "pagedown") {
       key.stopPropagation()
-      preview?.scrollBy((name === "pageup" ? -1 : 1) * (preview.height || 1))
+      const direction = name === "pageup" ? -1 : 1
+      const metrics = previewMetrics()
+      const atEdge = direction < 0 ? (preview?.scrollTop ?? 0) <= 0 : metrics.atBottom
+      if (metrics.overflow && !atEdge) {
+        scrollPreview(direction)
+      } else if (options.length > 0 && optionsOverflow()) {
+        moveSelected(selected() + direction * visibleCount())
+      } else if (metrics.overflow) {
+        scrollPreview(direction)
+      }
       return
     }
     if (custom()) {
@@ -88,9 +215,7 @@ function QuestionContent(props: { request: QuestionState; cancelKey: string }) {
     }
     if (name === "up" || name === "down") {
       key.stopPropagation()
-      setSelected((value) =>
-        Math.max(0, Math.min(options.length - 1, value + (name === "up" ? -1 : 1))),
-      )
+      moveSelected(selected() + (name === "up" ? -1 : 1))
     } else if (name === "tab" && props.request.allow_custom) {
       key.stopPropagation()
       showCustom()
@@ -126,14 +251,22 @@ function QuestionContent(props: { request: QuestionState; cancelKey: string }) {
       <text fg={theme.accent} attributes={TextAttributes.BOLD}>
         {clipCells(`? ${props.request.header || "siwah needs your input"}`, geometry().width)}
       </text>
+      <Show when={attribution()}>
+        <text fg={theme.muted} wrapMode="none">
+          {clipCells(attribution(), geometry().width)}
+        </text>
+      </Show>
       <scrollbox
-        ref={(node) => {
-          preview = node
-        }}
+        id="question-preview"
+        ref={trackPreview}
         maxHeight={geometry().questionRows}
         flexShrink={0}
         scrollX={false}
         verticalScrollbarOptions={{ visible: false }}
+        onMouseScroll={(event) => {
+          if (!available()) return
+          event.stopPropagation()
+        }}
       >
         <text fg={theme.text} wrapMode="word">
           {props.request.question}
@@ -149,36 +282,50 @@ function QuestionContent(props: { request: QuestionState; cancelKey: string }) {
       <Show
         when={custom()}
         fallback={
-          <For each={visibleOptions()}>
-            {(option, index) => {
-              const position = () => startIndex() + index()
-              const active = () => position() === selected()
-              return (
-                <text
-                  fg={active() ? theme.accent : theme.text}
-                  bg={active() ? theme.selection : undefined}
-                  wrapMode="none"
-                  onMouseOver={() => {
-                    if (enabled()) setSelected(position())
-                  }}
-                  onMouseDown={(event) => {
-                    event.stopPropagation()
-                    if (event.button !== 0 || !enabled()) return
-                    setSelected(position())
-                    if (multiple()) toggle(option.label)
-                    else answer(option.label)
-                  }}
-                >
-                  {clipCells(
-                    `${active() ? "›" : " "} ${
-                      multiple() ? (chosen().includes(option.label) ? "[x]" : "[ ]") : " "
-                    } ${position() + 1}. ${option.label}`,
-                    geometry().width,
-                  )}
-                </text>
-              )
+          <box
+            id="question-options"
+            flexDirection="column"
+            flexShrink={0}
+            onMouseScroll={(event) => {
+              if (!available()) return
+              event.stopPropagation()
+              const direction = event.scroll?.direction
+              if (direction !== "up" && direction !== "down") return
+              if (!enabled()) return
+              scrollOptions(direction === "up" ? -1 : 1, event.scroll?.delta ?? 1)
             }}
-          </For>
+          >
+            <For each={visibleOptions()}>
+              {(option, index) => {
+                const position = () => startIndex() + index()
+                const active = () => position() === selected()
+                return (
+                  <text
+                    fg={active() ? theme.accent : theme.text}
+                    bg={active() ? theme.selection : undefined}
+                    wrapMode="none"
+                    onMouseOver={() => {
+                      if (enabled()) setSelected(position())
+                    }}
+                    onMouseDown={(event) => {
+                      event.stopPropagation()
+                      if (event.button !== 0 || !enabled()) return
+                      setSelected(position())
+                      if (multiple()) toggle(option.label)
+                      else answer(option.label)
+                    }}
+                  >
+                    {clipCells(
+                      `${active() ? "›" : " "} ${
+                        multiple() ? (chosen().includes(option.label) ? "[x]" : "[ ]") : " "
+                      } ${position() + 1}. ${option.label}`,
+                      geometry().width,
+                    )}
+                  </text>
+                )
+              }}
+            </For>
+          </box>
         }
       >
         <input
@@ -203,6 +350,9 @@ function QuestionContent(props: { request: QuestionState; cancelKey: string }) {
             <Show when={multiple()}>
               <text fg={theme.accent}>{`${chosen().length} selected`}</text>
             </Show>
+            <Show when={options.length > 0}>
+              <text fg={theme.dim}>{`${selected() + 1}/${options.length}`}</text>
+            </Show>
             <text fg={theme.dim}>
               {custom()
                 ? "Enter send"
@@ -210,6 +360,14 @@ function QuestionContent(props: { request: QuestionState; cancelKey: string }) {
                   ? "Space toggle · Enter answer"
                   : "↑↓ select · Enter answer"}
             </text>
+            <Show when={!custom() && optionsOverflow()}>
+              <text fg={theme.muted}>{"↕ wheel scroll"}</text>
+            </Show>
+            <Show when={showPreviewOverflow()}>
+              <text fg={theme.muted}>
+                {previewAtBottom() ? "↑ more · PgUp/PgDn scroll" : "↓ more · PgUp/PgDn scroll"}
+              </text>
+            </Show>
             <Show when={props.request.allow_custom && options.length > 0}>
               <text
                 fg={theme.accent}
@@ -228,7 +386,7 @@ function QuestionContent(props: { request: QuestionState; cancelKey: string }) {
                 if (event.button === 0) answer(null)
               }}
             >
-              {`${props.cancelKey} dismiss`}
+              {`${formatBinding(props.cancelKey)} dismiss`}
             </text>
           </box>
         }

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import type { ScrollBoxRenderable } from "@opentui/core"
 import { testRender } from "@opentui/solid"
 import type { EventEnvelope, QuestionRequest, Session } from "../src/api/client"
 import { TuiStore } from "../src/state"
@@ -208,6 +209,122 @@ test("multi-select questions toggle choices and submit newline-joined answers", 
     ui.mockInput.pressEnter()
     await ui.renderOnce()
     expect(answers).toEqual(["Unit\nAll"])
+  } finally {
+    await ui.dispose()
+  }
+})
+
+test("long option lists keep a stable window, counter and scroll hint", async () => {
+  const store = ready()
+  const options = Array.from({ length: 24 }, (_, index) => ({
+    label: `Choice-${String(index + 1).padStart(2, "0")}`,
+  }))
+  event(store, 1, "question.request", {
+    ...question,
+    request_id: "q-many",
+    question: "Pick one option",
+    options,
+    allow_custom: false,
+  })
+  const ui = await testRender(() => <App store={store} initialize={false} />, {
+    width: 80,
+    height: 29,
+  })
+  try {
+    await ui.renderOnce()
+    let frame = ui.captureCharFrame()
+    expect(frame).toContain("Choice-01")
+    expect(frame).toContain("1/24")
+    expect(frame).toContain("scroll")
+    ui.mockInput.pressArrow("down")
+    await ui.renderOnce()
+    frame = ui.captureCharFrame()
+    expect(frame).toContain("Choice-01")
+    expect(frame).toContain("2/24")
+    for (let step = 0; step < 4; step += 1) ui.mockInput.pressArrow("down")
+    await ui.renderOnce()
+    frame = ui.captureCharFrame()
+    expect(frame).toContain("6/24")
+    expect(frame).not.toContain("Choice-01")
+    expect(frame).toContain("Choice-02")
+    expect(frame).toContain("Choice-06")
+    expect(frame).toContain("scroll")
+    const optionsBox = ui.renderer.root.findDescendantById("question-options")
+    expect(optionsBox).toBeDefined()
+    if (optionsBox) {
+      await ui.mockMouse.scroll(optionsBox.x + 2, optionsBox.y + 1, "down")
+      await ui.renderOnce()
+    }
+    expect(ui.captureCharFrame()).toContain("7/24")
+  } finally {
+    await ui.dispose()
+  }
+})
+
+test("long question content shows a scroll hint and PageDown or wheel reveals more", async () => {
+  const store = ready()
+  const lines = Array.from({ length: 5 }, (_, index) => `Question line ${index + 1}`)
+  const previewLines = [
+    ...lines,
+    "Question tail marker",
+    "Description line one",
+    "Description line two",
+    "Description line three",
+  ]
+  event(store, 1, "question.request", {
+    ...question,
+    request_id: "q-long",
+    question: previewLines.slice(0, 6).join("\n"),
+    options: [
+      {
+        label: "Yes",
+        description: previewLines.slice(6).join("\n"),
+      },
+    ],
+  })
+  const ui = await testRender(() => <App store={store} initialize={false} />, {
+    width: 60,
+    height: 24,
+  })
+  try {
+    await ui.renderOnce()
+    let frame = ui.captureCharFrame()
+    expect(frame).toContain("more")
+    expect(frame).toContain("scroll")
+    expect(frame).toContain("PgUp/PgDn")
+    expect(frame).not.toContain("Question tail marker")
+    const preview = ui.renderer.root.findDescendantById("question-preview") as ScrollBoxRenderable
+    expect(preview).toBeDefined()
+    await ui.mockMouse.scroll(preview.x + 2, preview.y + 1, "down")
+    await ui.renderOnce()
+    expect(preview.scrollTop).toBeGreaterThan(0)
+    ui.mockInput.pressKey("\x1b[6~")
+    await ui.renderOnce()
+    frame = ui.captureCharFrame()
+    expect(frame).toContain("Question tail marker")
+  } finally {
+    await ui.dispose()
+  }
+})
+
+test("child-attributed question requests show the subagent label in the panel", async () => {
+  const store = ready()
+  event(store, 1, "question.request", {
+    ...question,
+    request_id: "q-child-ui",
+    subagent: "explore",
+    session_id: "child",
+    task_call_id: "delegate",
+  })
+  const ui = await testRender(() => <App store={store} initialize={false} />, {
+    width: 80,
+    height: 29,
+  })
+  try {
+    await ui.renderOnce()
+    const frame = ui.captureCharFrame()
+    expect(frame).toContain("explore")
+    expect(frame).toContain("subagent")
   } finally {
     await ui.dispose()
   }

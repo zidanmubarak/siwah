@@ -3,6 +3,7 @@ import { expect, test } from "bun:test"
 import {
   defaultKeybinds,
   filterCommands,
+  formatBinding,
   fuzzyMatch,
   helpText,
   renderCommandBody,
@@ -37,6 +38,15 @@ test("ctrl+c is copy-only and quit is a command", () => {
   expect(helpText).toContain("Ctrl+C         copy selection")
   expect(helpText).toContain("/quit          exit siwah")
   expect(helpText).not.toContain("twice to exit")
+})
+
+test("key bindings format consistently for display", () => {
+  expect(formatBinding("escape")).toBe("Esc")
+  expect(formatBinding("ctrl+c")).toBe("Ctrl+C")
+  expect(formatBinding("shift+tab")).toBe("Shift+Tab")
+  expect(formatBinding("alt+enter")).toBe("Alt+Enter")
+  expect(formatBinding("pagedown")).toBe("PageDown")
+  expect(formatBinding("q")).toBe("Q")
 })
 
 test("fuzzy matching ignores the leading slash", () => {

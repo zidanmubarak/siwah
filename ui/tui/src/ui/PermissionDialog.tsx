@@ -2,10 +2,65 @@ import { TextAttributes } from "@opentui/core"
 import { useKeyboard, usePaste } from "@opentui/solid"
 import { createEffect, createSignal, For, Show } from "solid-js"
 import type { PermissionChoice } from "../api/client"
-import { bindingMatches } from "../commands"
+import { bindingMatches, formatBinding } from "../commands"
+import type { PermissionState } from "../state"
+import { sanitizeTerminalText } from "../terminalText"
 import { clipCells, clipLines } from "../util"
 import { useDimensions, useStore, useTheme } from "./context"
 import { gateChoiceLabel, gateGeometry } from "./gate"
+
+function previewColumns(geometryWidth: number): number {
+  return Math.max(1, geometryWidth - 2)
+}
+
+function clipPreview(value: string, maxRows: number, columns: number): string {
+  if (!value) return value
+  if (maxRows <= 0) return ""
+  const lines = value.split("\n")
+  const rowWidth = Math.max(1, columns)
+  const rowsOf = (line: string) => Math.max(1, Math.ceil(Bun.stringWidth(line) / rowWidth))
+  const totalRows = lines.reduce((sum, line) => sum + rowsOf(line), 0)
+  if (totalRows <= maxRows) return value
+  if (maxRows === 1) {
+    if (lines.length > 1) return clipCells(`… ${lines.length - 1} more lines`, rowWidth)
+    return clipCells(lines[0] ?? "", rowWidth)
+  }
+  if (lines.every((line) => rowsOf(line) === 1)) return clipLines(value, maxRows - 1)
+  const allowedRows = maxRows - 1
+  const shown: string[] = []
+  let usedRows = 0
+  for (const line of lines) {
+    const rows = rowsOf(line)
+    if (usedRows + rows <= allowedRows) {
+      shown.push(line)
+      usedRows += rows
+      continue
+    }
+    const remaining = allowedRows - usedRows
+    if (shown.length === 0 && remaining > 0) {
+      shown.push(clipCells(line, Math.max(1, remaining * rowWidth - 1)))
+      usedRows += remaining
+    }
+    break
+  }
+  const hiddenLines = lines.length - shown.length
+  if (hiddenLines > 0) return `${shown.join("\n")}\n… ${hiddenLines} more lines`
+  return `${shown.join("\n")}\n… view full with v`
+}
+
+function attributionLabel(request: PermissionState): string {
+  const normalize = (value: string | undefined) =>
+    sanitizeTerminalText(value ?? "")
+      .replace(/\s+/g, " ")
+      .trim()
+  const subagent = normalize(request.subagent)
+  if (subagent) return `from subagent ${subagent}`
+  const child = normalize(request.childSessionId)
+  if (child) return `from child ${child}`
+  const task = normalize(request.taskCallId)
+  if (task) return `from task ${task}`
+  return ""
+}
 
 export function PermissionDialog(props: { cancelKey: string }) {
   const store = useStore()
@@ -14,6 +69,7 @@ export function PermissionDialog(props: { cancelKey: string }) {
   const geometry = () => gateGeometry(dimensions().width, dimensions().height)
   const permission = () => store.permission()
   const available = () => Boolean(permission()) && !store.dialog() && !store.cancelling()
+  const submitting = () => store.permissionSubmitting()
   const [denying, setDenying] = createSignal(false)
   const [reason, setReason] = createSignal("")
   createEffect(() => {
@@ -22,12 +78,12 @@ export function PermissionDialog(props: { cancelKey: string }) {
     setReason("")
   })
   const choose = (decision: PermissionChoice) => {
-    if (!available() || !permission()?.choices.includes(decision)) return
+    if (!available() || submitting() || !permission()?.choices.includes(decision)) return
     if (decision === "deny") setDenying(true)
     else void store.resolvePermission(decision)
   }
   usePaste((event) => {
-    if (!available() || !denying()) return
+    if (!available() || !denying() || submitting()) return
     event.preventDefault()
     event.stopPropagation()
     if (event.metadata?.kind !== "binary") {
@@ -37,13 +93,23 @@ export function PermissionDialog(props: { cancelKey: string }) {
   useKeyboard((key) => {
     if (!available()) return
     if (store.running() && bindingMatches(key, props.cancelKey)) return
+    if (submitting()) {
+      key.stopPropagation()
+      return
+    }
+    if (bindingMatches(key, props.cancelKey)) {
+      key.stopPropagation()
+      if (denying()) setDenying(false)
+      else if (permission()?.choices.includes("deny"))
+        void store.resolvePermission("deny", "Denied by user")
+      return
+    }
     // A modified shortcut is never an approval alias (Ctrl+O is tool output).
     if (key.ctrl || key.meta || (key.shift && !denying())) return
     const name = key.name.toLowerCase()
     if (denying()) {
       key.stopPropagation()
-      if (name === "escape") setDenying(false)
-      else if (name === "return")
+      if (name === "return")
         void store.resolvePermission("deny", reason().trim() || "Denied by user")
       else if (name === "backspace" || name === "delete")
         setReason((value) => Array.from(value).slice(0, -1).join(""))
@@ -73,11 +139,7 @@ export function PermissionDialog(props: { cancelKey: string }) {
             : name === "d" || name === "4"
               ? "deny"
               : null
-    if (name === "escape") {
-      key.stopPropagation()
-      if (permission()?.choices.includes("deny"))
-        void store.resolvePermission("deny", "Denied by user")
-    } else if (choice) {
+    if (choice) {
       key.stopPropagation()
       choose(choice)
     }
@@ -88,6 +150,7 @@ export function PermissionDialog(props: { cancelKey: string }) {
     { value: "always", label: "always allow", key: "a" },
     { value: "deny", label: "deny + reason", key: "d" },
   ]
+  const keyLabel = () => formatBinding(props.cancelKey)
   return (
     <Show when={permission()}>
       {(request) => (
@@ -129,14 +192,25 @@ export function PermissionDialog(props: { cancelKey: string }) {
               </text>
             </box>
           </box>
+          <Show when={attributionLabel(request())}>
+            <text fg={theme.muted} wrapMode="none">
+              {clipCells(attributionLabel(request()), geometry().width)}
+            </text>
+          </Show>
           <box
+            id="permission-preview"
             backgroundColor={theme.panelAlt}
             paddingX={1}
             marginY={dimensions().height >= 28 ? 1 : 0}
             maxHeight={geometry().previewRows}
+            overflow="hidden"
           >
             <text fg={theme.text} wrapMode="word">
-              {clipLines(request().preview, geometry().previewRows)}
+              {clipPreview(
+                request().preview,
+                geometry().previewRows,
+                previewColumns(geometry().width),
+              )}
             </text>
           </box>
           <Show
@@ -181,16 +255,30 @@ export function PermissionDialog(props: { cancelKey: string }) {
                 {`Reason: ${clipCells(reason(), Math.max(1, geometry().width - 10), true) || "(optional; type here)"}`}
               </text>
             </box>
-            <text fg={theme.dim}>
-              {store.running() && props.cancelKey === "escape"
-                ? "Enter deny · Esc cancel run"
-                : "Enter deny · Esc back"}
-            </text>
+            <Show
+              when={submitting()}
+              fallback={
+                <text fg={theme.dim}>
+                  {store.running()
+                    ? `Enter deny · ${keyLabel()} cancel run`
+                    : `Enter deny · ${keyLabel()} back`}
+                </text>
+              }
+            >
+              <text fg={theme.accent}>Waiting for response…</text>
+            </Show>
           </Show>
           <Show when={!denying()}>
-            <text fg={theme.dim} wrapMode="word">
-              {`${request().choices.includes("once") ? "Enter allow once · " : ""}${store.running() ? `${props.cancelKey} cancel run` : request().choices.includes("deny") ? "Esc deny" : "Waiting for your approval"}`}
-            </text>
+            <Show
+              when={submitting()}
+              fallback={
+                <text fg={theme.dim} wrapMode="word">
+                  {`${request().choices.includes("once") ? "Enter allow once · " : ""}${store.running() ? `${keyLabel()} cancel run` : request().choices.includes("deny") ? `${keyLabel()} deny` : "Waiting for your approval"}`}
+                </text>
+              }
+            >
+              <text fg={theme.accent}>Waiting for response…</text>
+            </Show>
           </Show>
         </box>
       )}

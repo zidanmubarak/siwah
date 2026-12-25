@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, onCleanup, Show } from "solid-js"
 import { backgroundWorkSummary } from "../backgroundActivity"
+import { formatBinding } from "../commands"
 import { clipCells, toolCallSummary } from "../util"
 import { useDimensions, useStore, useTheme } from "./context"
 import { Spark } from "./Motion"
@@ -111,13 +112,15 @@ export function ActivityBar(props: {
       const progress = `${Math.max(1, Math.min(99, props.position))}%`
       const notice = store.runNotice()
       const base =
-        dimensions().width < 60 ? `↓ ${progress}` : `↓ latest · ${progress} · ${props.jumpKey}`
+        dimensions().width < 60
+          ? `↓ ${progress}`
+          : `↓ latest · ${progress} · ${formatBinding(props.jumpKey)}`
       if (notice) return `${base} · ${notice.tone === "error" ? "×" : "!"} ${notice.title}`
       return base
     }
     if (kind() === "cancel" || props.gate) return ""
-    if (kind() === "question") return `${props.cancelKey} dismiss`
-    return store.running() ? `${props.cancelKey} cancel` : ""
+    if (kind() === "question") return `${formatBinding(props.cancelKey)} dismiss`
+    return store.running() ? `${formatBinding(props.cancelKey)} cancel` : ""
   }
   const available = () => Math.max(0, dimensions().width - 4)
   const rightLabel = () =>
