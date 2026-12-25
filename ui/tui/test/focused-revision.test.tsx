@@ -345,3 +345,42 @@ for (const status of ["error", "cancelled"] as const) {
     }
   })
 }
+
+test("tool cards render distinct status glyphs for every state", async () => {
+  readyStore()
+  const cases = [
+    ["running", "◌"],
+    ["ok", "●"],
+    ["error", "×"],
+    ["cancelled", "!"],
+    ["skipped", "–"],
+  ] as const
+  for (const [status, glyph] of cases) {
+    const setup = await testRender(
+      () => (
+        <ToolCard
+          tool={{
+            id: `glyph-${status}`,
+            name: "bash",
+            summary: JSON.stringify({ command: `echo ${status}` }),
+            output: "",
+            status,
+            error: status === "error" ? "failed" : null,
+            durationMs: status === "running" || status === "skipped" ? null : 10,
+          }}
+        />
+      ),
+      { width: 80, height: 6 },
+    )
+    try {
+      await setup.renderOnce()
+      const header = setup
+        .captureCharFrame()
+        .split("\n")
+        .find((line) => line.includes(`echo ${status}`))
+      expect(header).toContain(glyph)
+    } finally {
+      setup.renderer.destroy()
+    }
+  }
+})

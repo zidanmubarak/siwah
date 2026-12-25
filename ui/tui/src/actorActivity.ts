@@ -1,12 +1,10 @@
+import { sanitizeTerminalText } from "./terminalText"
+
 /** Bounded, read-only presentation of actual child/job events. */
 export const ACTOR_TRACE_LIMIT = 8_000
 
-const terminalEscapes =
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: This pattern removes terminal controls.
-  /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]|[\x00-\x08\x0b-\x1f\x7f]/g
-
 export function actorText(value: unknown): string {
-  return typeof value === "string" ? value.replace(terminalEscapes, "") : ""
+  return typeof value === "string" ? sanitizeTerminalText(value) : ""
 }
 
 export function boundedActorText(value: string): string {

@@ -44,12 +44,18 @@ test("path-based tools keep file target clipping including lsp tools", () => {
   expect(terminalFileTarget("mcp_custom")).toBe(false)
 })
 
-test("all status markers use the same dot and distinct theme tones", () => {
+test("all status markers use distinct glyphs and distinct theme tones", () => {
   const states = ["running", "ok", "error", "cancelled", "skipped"] as const
-  expect(new Set(states.map((state) => terminalStatus(state).symbol))).toEqual(new Set(["●"]))
+  expect(new Set(states.map((state) => terminalStatus(state).symbol))).toEqual(
+    new Set(["◌", "●", "×", "!", "–"]),
+  )
+  expect(states.map((state) => terminalStatus(state).symbol)).toEqual(["◌", "●", "×", "!", "–"])
   expect(new Set(states.map((state) => terminalStatus(state).tone)).size).toBe(5)
+  expect(terminalStatus("running").tone).toBe("accent")
   expect(terminalStatus("ok").tone).toBe("success")
   expect(terminalStatus("error").tone).toBe("error")
+  expect(terminalStatus("cancelled").tone).toBe("warning")
+  expect(terminalStatus("skipped").tone).toBe("dim")
 })
 
 test("duration uses measured values and never invents elapsed time", () => {
@@ -94,6 +100,8 @@ test("collapsed errors choose an actual diagnostic from output", () => {
     "error: script exited",
   )
   expect(terminalErrorExcerpt("actual failure\nsecond line", [])).toBe("actual failure")
+  expect(terminalErrorExcerpt("\x1b[31mactual failure\x1b[0m", [])).toBe("actual failure")
+  expect(terminalErrorExcerpt(null, ["\x1b[31mError: boom\x1b[0m"])).toBe("Error: boom")
   expect(terminalErrorExcerpt(null, [])).toBe("")
 })
 

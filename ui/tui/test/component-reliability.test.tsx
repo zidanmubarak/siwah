@@ -866,6 +866,70 @@ test("a long single-line tool error remains expandable", async () => {
   }
 })
 
+test("JSON tool output renders as a pretty-printed code block with copy support", async () => {
+  const store = readyStore()
+  store.toggleTool("json")
+  const setup = await testRender(
+    () => (
+      <ToolCard
+        tool={{
+          ...tool("json", "config.json", "bash"),
+          summary: JSON.stringify({ command: "cat config.json" }),
+          output: '{"b":2,"a":[1,true]}',
+          status: "ok",
+          durationMs: 8,
+        }}
+      />
+    ),
+    { width: 80, height: 20 },
+  )
+  try {
+    await setup.renderOnce()
+    const frame = setup.captureCharFrame()
+    expect(frame).toContain("output · json · 7 lines")
+    expect(frame).toContain('"b": 2,')
+    expect(frame).toContain('"a": [')
+    expect(frame).toContain("true")
+    expect(frame).toContain("copy")
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
+test("tool cards sanitize escapes in summaries, errors and expanded output", async () => {
+  const store = readyStore()
+  store.toggleTool("ansi")
+  const setup = await testRender(
+    () => (
+      <ToolCard
+        tool={{
+          id: "ansi",
+          name: "bash",
+          summary: JSON.stringify({ command: "\x1b[31mecho safe\x1b[0m" }),
+          output: "\x1b[32mvisible output\x1b[0m",
+          status: "error",
+          error: "\x1b[31mvisible failure\x1b[0m",
+          durationMs: 4,
+        }}
+      />
+    ),
+    { width: 80, height: 16 },
+  )
+  try {
+    await setup.renderOnce()
+    const frame = setup.captureCharFrame()
+    expect(frame).toContain("echo safe")
+    expect(frame).toContain("visible output")
+    expect(frame).toContain("visible failure")
+    expect(frame).not.toContain("[31m")
+    expect(frame).not.toContain("[32m")
+    const texts = descendants(setup.renderer.root).filter((node) => node instanceof TextRenderable)
+    expect(texts.every((node) => !node.plainText.includes("\x1b"))).toBe(true)
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
 test("session dialog reflects an active permission wait", async () => {
   const store = readyStore()
   const active = store.session()

@@ -40,7 +40,9 @@ import {
 import { renderCommandBody } from "./commands"
 import { saveTheme } from "./config"
 import { toastDuration } from "./flow"
+import { boundTail, sanitizeTerminalText } from "./terminalText"
 import { resolveTheme, type Theme, type ThemeColor, type ThemeName } from "./theme"
+import { MAX_LIVE_PROGRESS_CHARS } from "./ui/toolOutput"
 import {
   formatAllowance,
   formatTokens,
@@ -2547,8 +2549,8 @@ export class TuiStore {
         this.providerRetry(null)
         const tool: ToolView = {
           id: text(data.tool_call_id, `tool_${Date.now()}`),
-          name: text(data.name, "tool"),
-          summary: text(data.arguments_summary),
+          name: sanitizeTerminalText(text(data.name, "tool")),
+          summary: sanitizeTerminalText(text(data.arguments_summary)),
           status: "running",
           output: "",
           error: null,
@@ -2578,9 +2580,10 @@ export class TuiStore {
         break
       }
       case "tool.progress": {
+        const chunk = sanitizeTerminalText(text(data.chunk))
         this.updateTool(text(data.tool_call_id), (tool) => ({
           ...tool,
-          output: tool.output + text(data.chunk),
+          output: boundTail(tool.output + chunk, MAX_LIVE_PROGRESS_CHARS),
         }))
         break
       }
@@ -2592,8 +2595,8 @@ export class TuiStore {
             data.status === "ok" || data.status === "skipped" || data.status === "cancelled"
               ? data.status
               : "error",
-          output: text(data.output),
-          error: data.error ? text(data.error) : null,
+          output: sanitizeTerminalText(text(data.output)),
+          error: data.error ? sanitizeTerminalText(text(data.error)) : null,
           durationMs: number(data.duration_ms),
           edited: data.edited === true,
         })
@@ -2609,8 +2612,8 @@ export class TuiStore {
                     ...message.toolCalls,
                     finish({
                       id,
-                      name: text(data.name, "tool"),
-                      summary: text(data.arguments_summary),
+                      name: sanitizeTerminalText(text(data.name, "tool")),
+                      summary: sanitizeTerminalText(text(data.arguments_summary)),
                       status: "skipped",
                       output: "",
                       error: null,
@@ -2978,9 +2981,9 @@ export class TuiStore {
         const next = {
           id: childId,
           seq,
-          name: text(data.subagent, current?.name ?? "Subagent"),
+          name: sanitizeTerminalText(text(data.subagent, current?.name ?? "Subagent")),
           status,
-          activity: activity || current?.activity || "Working",
+          activity: sanitizeTerminalText(activity || current?.activity || "Working"),
           trace,
         }
         return {
@@ -3094,13 +3097,13 @@ export function hydrateMessages(records: ChatMessage[], running = false): UiMess
         if (outcome) knownOutcomes.add(call.id)
         const tool: ToolView = {
           id: call.id,
-          name: call.name,
-          summary: formatToolArguments(call.name, call.arguments ?? {}),
+          name: sanitizeTerminalText(call.name),
+          summary: sanitizeTerminalText(formatToolArguments(call.name, call.arguments ?? {})),
           status:
             outcome?.status ??
             (fullOutput !== undefined ? "ok" : record.id === activeId ? "running" : "cancelled"),
-          output: fullOutput ?? "",
-          error: outcome?.error ?? null,
+          output: sanitizeTerminalText(fullOutput ?? ""),
+          error: outcome?.error == null ? null : sanitizeTerminalText(outcome.error),
           durationMs: outcome?.duration_ms ?? null,
           edited: record.tool_edited?.[call.id] ?? false,
         }
@@ -3123,7 +3126,7 @@ export function hydrateMessages(records: ChatMessage[], running = false): UiMess
     if (record.role === "tool" && record.tool_call_id) {
       const tool = byToolId.get(record.tool_call_id)
       if (tool) {
-        if (!tool.output) tool.output = record.content ?? ""
+        if (!tool.output) tool.output = sanitizeTerminalText(record.content ?? "")
         if (!knownOutcomes.has(tool.id)) tool.status = "ok"
       }
     }

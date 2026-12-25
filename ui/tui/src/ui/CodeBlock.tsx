@@ -98,6 +98,7 @@ export function CodeBlock(props: {
   lines: string[]
   language?: string
   label?: string
+  header?: string
   added?: boolean
   width: number
   relative?: boolean
@@ -122,15 +123,26 @@ export function CodeBlock(props: {
       paddingX={1}
     >
       <box flexDirection="row" gap={1} minWidth={0} backgroundColor={theme.panelAlt} paddingX={1}>
-        <text fg={theme.muted} flexGrow={1} minWidth={0} wrapMode="none">
-          {clipCells(displayLabel(), Math.max(1, props.width - 10))}
-        </text>
-        <Show when={props.width >= 42}>
-          <text
-            fg={theme.dim}
-            flexShrink={0}
-            wrapMode="none"
-          >{`${props.lines.length} ${props.relative ? "snippet " : ""}${props.lines.length === 1 ? "line" : "lines"}`}</text>
+        <Show
+          when={props.header !== undefined}
+          fallback={
+            <>
+              <text fg={theme.muted} flexGrow={1} minWidth={0} wrapMode="none">
+                {clipCells(displayLabel(), Math.max(1, props.width - 10))}
+              </text>
+              <Show when={props.width >= 42}>
+                <text
+                  fg={theme.dim}
+                  flexShrink={0}
+                  wrapMode="none"
+                >{`${props.lines.length} ${props.relative ? "snippet " : ""}${props.lines.length === 1 ? "line" : "lines"}`}</text>
+              </Show>
+            </>
+          }
+        >
+          <text fg={theme.muted} flexGrow={1} minWidth={0} wrapMode="none">
+            {clipCells(props.header ?? "", Math.max(1, props.width - 10))}
+          </text>
         </Show>
         <CopyControl source={source} />
       </box>

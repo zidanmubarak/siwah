@@ -1,3 +1,5 @@
+import { sanitizeTerminalText } from "../terminalText"
+
 /** Presentation only: backend tool names and statuses remain unchanged. */
 export type TerminalToolStatus = "running" | "ok" | "error" | "cancelled" | "skipped"
 
@@ -48,15 +50,15 @@ export function terminalFileTarget(name: string): boolean {
 export function terminalStatus(status: TerminalToolStatus) {
   switch (status) {
     case "running":
-      return { symbol: "●", tone: "accent" } as const
+      return { symbol: "◌", tone: "accent" } as const
     case "ok":
       return { symbol: "●", tone: "success" } as const
     case "error":
-      return { symbol: "●", tone: "error" } as const
+      return { symbol: "×", tone: "error" } as const
     case "cancelled":
-      return { symbol: "●", tone: "warning" } as const
+      return { symbol: "!", tone: "warning" } as const
     case "skipped":
-      return { symbol: "●", tone: "dim" } as const
+      return { symbol: "–", tone: "dim" } as const
   }
 }
 
@@ -126,21 +128,23 @@ export function ledgerColumns(width: number, actionCells: number, reservedCells:
 
 /** Select an actual diagnostic, not a generated explanation of the failure. */
 export function terminalErrorExcerpt(error: string | null, output: readonly string[]): string {
-  const errors = (error ?? "")
+  const errors = sanitizeTerminalText(error ?? "")
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter(Boolean)
   const tail = output
     .slice(-80)
-    .map((line) => line.trim())
+    .map((line) => sanitizeTerminalText(line).trim())
     .filter(Boolean)
   const diagnostic = (line: string) =>
     /(?:\b[\w.]*Error:|\bException:|\b(?:error|fatal|failed)(?:\s+[A-Z]+\d+)?\s*:)/i.test(line)
-  return (
-    [...errors].reverse().find(diagnostic) ??
-    [...tail].reverse().find(diagnostic) ??
-    errors[0] ??
-    tail[tail.length - 1] ??
-    ""
-  ).replace(/[\r\n\t]/g, " ")
+  return sanitizeTerminalText(
+    (
+      [...errors].reverse().find(diagnostic) ??
+      [...tail].reverse().find(diagnostic) ??
+      errors[0] ??
+      tail[tail.length - 1] ??
+      ""
+    ).replace(/[\r\n\t]/g, " "),
+  )
 }

@@ -1,13 +1,13 @@
 import type { BoxRenderable, MouseEvent } from "@opentui/core"
 import { createEffect, createMemo, createSignal, Index, onCleanup, Show } from "solid-js"
 import type { DiffBlock, ToolView } from "../state"
+import { sanitizeTerminalText } from "../terminalText"
 import { clipCells, clipLines, fileType, toolCallSummary } from "../util"
 import { ActorDetail } from "./ActorDetail"
 import { CodeBlock, CopyControl } from "./CodeBlock"
 import { useDimensions, useStore, useTheme } from "./context"
 import { DiffView, parseUnifiedDiff } from "./DiffView"
 import { elapsedLabel } from "./spark"
-
 import {
   LEDGER_SHELL_PREVIEW_CELLS,
   ledgerAction,
@@ -19,6 +19,7 @@ import {
   terminalFileTarget,
   terminalStatus,
 } from "./terminalTool"
+import { formatToolOutput } from "./toolOutput"
 
 export const MAX_TOOL_LINES = 1000
 
@@ -32,17 +33,21 @@ export function ToolCard(props: { tool: ToolView; diff?: DiffBlock; alternate?: 
   const isEdit = () => props.tool.name === "edit_file" || props.tool.edited === true
   const isWrite = () => props.tool.name === "write_file" && !isEdit()
   const isCode = () => props.tool.name === "read_file" || isWrite()
-  const summary = createMemo(() => toolCallSummary(props.tool.name, props.tool.summary))
+  const summary = createMemo(() =>
+    sanitizeTerminalText(
+      toolCallSummary(props.tool.name, sanitizeTerminalText(props.tool.summary ?? "")),
+    ),
+  )
   const action = () =>
     terminalAction(props.tool.name, isEdit(), isBash() || summary().startsWith("$"))
   const target = () => {
     const value = summary()
-    if (action() === "$") return value.replace(/^\$\s?/, "")
+    if (action() === "$") return sanitizeTerminalText(value.replace(/^\$\s?/, ""))
     const cell =
       props.tool.name === "edit_notebook"
         ? /^@@ [^\n]*? @@ (cell \d+ \([^\n]*\))$/m.exec(props.diff?.patch ?? "")?.[1]
         : undefined
-    return [cell, value].filter(Boolean).join(" · ")
+    return sanitizeTerminalText([cell, value].filter(Boolean).join(" · "))
   }
   const displayAction = () => ledgerAction(action(), props.tool.name)
   let root: BoxRenderable | undefined
@@ -50,6 +55,10 @@ export function ToolCard(props: { tool: ToolView; diff?: DiffBlock; alternate?: 
   const width = () => measuredWidth() || Math.max(0, dimensions().width - 6)
   const bodyWidth = () => Math.max(1, width() - 4)
   const expanded = () => store.isToolExpanded(props.tool.id)
+  const formatted = createMemo(() =>
+    formatToolOutput(typeof props.tool.output === "string" ? props.tool.output : ""),
+  )
+  const errorText = createMemo(() => sanitizeTerminalText(props.tool.error ?? ""))
   const status = () => terminalStatus(props.tool.status)
   const statusColor = () => theme[status().tone]
   const [clock, setClock] = createSignal(Date.now())
@@ -68,8 +77,8 @@ export function ToolCard(props: { tool: ToolView; diff?: DiffBlock; alternate?: 
     const duration = terminalDuration(props.tool.durationMs, state)
     const hasDetail =
       Boolean(props.diff) ||
-      (props.tool.output || "").trim().length > 0 ||
-      (props.tool.status === "error" && Boolean(props.tool.error?.trim()))
+      formatted().source.trim().length > 0 ||
+      (props.tool.status === "error" && Boolean(errorText().trim()))
     const disclosure = hasDetail ? (expanded() ? "▾" : "▸") : ""
     const value = [
       state === "ok"
@@ -110,7 +119,7 @@ export function ToolCard(props: { tool: ToolView; diff?: DiffBlock; alternate?: 
     )
   const flatTarget = () => {
     const value = action() === "$" ? ledgerShellPreview(target(), store.session()?.cwd) : target()
-    return value.replace(/[\r\n\t]/g, " ")
+    return sanitizeTerminalText(value).replace(/[\r\n\t]/g, " ")
   }
   const fileTarget = () => terminalFileTarget(props.tool.name)
   const actionText = () => clipCells(displayAction(), columns().action)
@@ -122,10 +131,9 @@ export function ToolCard(props: { tool: ToolView; diff?: DiffBlock; alternate?: 
     )
   const labelTruncated = () => actionText() !== displayAction() || targetText() !== target()
   const fullTargetVisible = () => expanded() && (action() === "$" || labelTruncated())
-  const outputLines = createMemo(() => {
-    const output = (props.tool.output || "").replace(/\r/g, "").replace(/\n+$/, "")
-    return output ? output.split("\n") : []
-  })
+  const outputLines = createMemo(() => formatted().lines)
+  const lineLabel = (count: number) => `${count} ${count === 1 ? "line" : "lines"}`
+  const jsonHeader = () => `output · json · ${lineLabel(outputLines().length)}`
   const liveTail = createMemo(() => {
     if (props.tool.status !== "running" || expanded()) return []
     const output = outputLines()
@@ -134,7 +142,7 @@ export function ToolCard(props: { tool: ToolView; diff?: DiffBlock; alternate?: 
       .slice(-2)
       .map((line) => clipCells(line.trimEnd() || " ", Math.max(1, bodyWidth() - 2)))
   })
-  const hasError = () => props.tool.status === "error" && Boolean(props.tool.error?.trim())
+  const hasError = () => props.tool.status === "error" && Boolean(errorText().trim())
   const canExpand = () =>
     action() === "$" ||
     labelTruncated() ||
@@ -155,8 +163,8 @@ export function ToolCard(props: { tool: ToolView; diff?: DiffBlock; alternate?: 
   )
   const errorDetail = createMemo(() => {
     if (props.tool.status !== "error") return ""
-    if (!expanded()) return terminalErrorExcerpt(props.tool.error, outputLines())
-    if (hasError()) return clipLines(props.tool.error ?? "", MAX_TOOL_LINES)
+    if (!expanded()) return terminalErrorExcerpt(errorText(), outputLines())
+    if (hasError()) return clipLines(errorText(), MAX_TOOL_LINES)
     const output = outputLines()
     return output.length > MAX_TOOL_LINES
       ? terminalErrorExcerpt(null, output.slice(Math.max(MAX_TOOL_LINES, output.length - 80)))
@@ -328,39 +336,53 @@ export function ToolCard(props: { tool: ToolView; diff?: DiffBlock; alternate?: 
           <Show
             when={isCode() && props.tool.status !== "error"}
             fallback={
-              <box flexDirection="column" width="100%" minWidth={0}>
-                <box
-                  flexDirection="row"
-                  gap={1}
-                  minWidth={0}
-                  backgroundColor={theme.panelAlt}
-                  paddingX={1}
-                >
-                  <text fg={theme.muted} flexGrow={1} minWidth={0} wrapMode="none">
-                    {clipCells(
-                      `output · ${outputLines().length} ${outputLines().length === 1 ? "line" : "lines"}`,
-                      Math.max(1, bodyWidth() - 10),
-                    )}
-                  </text>
-                  <CopyControl source={() => props.tool.output} />
-                </box>
-                <Index each={lines()}>
-                  {(line) => (
-                    <text fg={theme.muted} wrapMode="word">
-                      {line() || " "}
-                    </text>
-                  )}
-                </Index>
-              </box>
+              <Show
+                when={formatted().kind === "json"}
+                fallback={
+                  <box flexDirection="column" width="100%" minWidth={0}>
+                    <box
+                      flexDirection="row"
+                      gap={1}
+                      minWidth={0}
+                      backgroundColor={theme.panelAlt}
+                      paddingX={1}
+                    >
+                      <text fg={theme.muted} flexGrow={1} minWidth={0} wrapMode="none">
+                        {clipCells(
+                          `output · ${lineLabel(outputLines().length)}`,
+                          Math.max(1, bodyWidth() - 10),
+                        )}
+                      </text>
+                      <CopyControl source={() => formatted().source} />
+                    </box>
+                    <Index each={lines()}>
+                      {(line) => (
+                        <text fg={theme.muted} wrapMode="word">
+                          {line() || " "}
+                        </text>
+                      )}
+                    </Index>
+                  </box>
+                }
+              >
+                <CodeBlock
+                  lines={lines()}
+                  language="json"
+                  header={jsonHeader()}
+                  width={bodyWidth()}
+                  source={formatted().source}
+                />
+              </Show>
             }
           >
             <CodeBlock
               lines={lines()}
-              language={codeFiletype() ?? "text"}
+              language={formatted().kind === "json" ? "json" : (codeFiletype() ?? "text")}
+              header={formatted().kind === "json" ? jsonHeader() : undefined}
               added={isWrite()}
               relative={!isWrite()}
               width={bodyWidth()}
-              source={props.tool.output}
+              source={formatted().source}
             />
           </Show>
         </box>

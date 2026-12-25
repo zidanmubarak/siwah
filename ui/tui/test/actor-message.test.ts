@@ -40,6 +40,9 @@ test("actor trace reflects streamed tool actions and text", () => {
 
 test("actor trace is bounded and strips terminal escape sequences", () => {
   expect(actorText("\x1b[31mhello\x1b[0m")).toBe("hello")
+  expect(actorText("\x1b]8;;https://x\x07link\x1b]8;;\x07")).toBe("link")
+  expect(actorText("\x1b[1;31mred\x1b[0m\tok\nnext\r")).toBe("red\tok\nnext")
+  expect(actorText(42)).toBe("")
   const trace = childTrace("", "message.delta", { text: `${"x".repeat(20_000)}last` })
   expect(trace.length).toBeLessThanOrEqual(ACTOR_TRACE_LIMIT)
   expect(trace.endsWith("last")).toBe(true)
