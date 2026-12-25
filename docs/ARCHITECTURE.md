@@ -181,7 +181,7 @@ The daemon exposes a versioned local HTTP + SSE API. The full contract is in
 - generated TypeScript types committed under `ui/tui/src/api/schema.d.ts`;
 - CI regenerates the OpenAPI document and types and fails on drift.
 
-The protocol version is independent of the application version. At 1.6.2 the
+The protocol version is independent of the application version. At 1.6.3 the
 protocol is `0.1`; changes within that minor are additive. Omission of the
 `X-Siwah-Protocol` header is supported for local clients; an incompatible
 supplied header returns `409`.
