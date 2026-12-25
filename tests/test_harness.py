@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import shutil
 import sys
 from pathlib import Path
@@ -401,6 +402,49 @@ def test_harness_upgrade_preserves_user_edits(tmp_path: Path):
     path.write_text("my own prompt\n", encoding="utf-8")
     _upgrade_default(path, DEFAULT_SYSTEM_PROMPT, LEGACY_SYSTEM_PROMPTS)
     assert path.read_text(encoding="utf-8") == "my own prompt\n"
+
+
+def test_legacy_1363_prompt_and_guidance_upgrade(tmp_path: Path, monkeypatch):
+    from siwah.harness.bootstrap import _upgrade_default
+    from siwah.harness.defaults import (
+        DEFAULT_SYSTEM_PROMPT,
+        DEFAULT_TOOL_GUIDANCE,
+        LEGACY_SYSTEM_PROMPTS,
+        LEGACY_TOOL_GUIDANCE,
+    )
+
+    prompt_sha = "92bc3001710e3124ff617d3cb5df29620f686097e8d81da16914121fef7980dd"
+    guidance_sha = "aae6842b57965b439f64ca710a1b46861bb5414f585457c8da59e54370c6cc4a"
+    old_prompt = next(
+        prior
+        for prior in LEGACY_SYSTEM_PROMPTS
+        if hashlib.sha256(prior.encode("utf-8")).hexdigest() == prompt_sha
+    )
+    old_guidance = next(
+        prior
+        for prior in LEGACY_TOOL_GUIDANCE
+        if hashlib.sha256(prior.encode("utf-8")).hexdigest() == guidance_sha
+    )
+
+    use_home(monkeypatch, tmp_path)
+    home = tmp_path / "home" / "harness"
+    prompt_path = home / "prompts" / "system.md"
+    guidance_path = home / "tool_guidance" / "01-workflow.md"
+    prompt_path.parent.mkdir(parents=True)
+    guidance_path.parent.mkdir(parents=True)
+    prompt_path.write_text(old_prompt, encoding="utf-8")
+    guidance_path.write_text(old_guidance, encoding="utf-8")
+
+    ensure_harness()
+    assert prompt_path.read_text(encoding="utf-8") == DEFAULT_SYSTEM_PROMPT
+    assert guidance_path.read_text(encoding="utf-8") == DEFAULT_TOOL_GUIDANCE
+
+    prompt_path.write_text("my own edited prompt\n", encoding="utf-8")
+    guidance_path.write_text("my own edited guidance\n", encoding="utf-8")
+    _upgrade_default(prompt_path, DEFAULT_SYSTEM_PROMPT, LEGACY_SYSTEM_PROMPTS)
+    _upgrade_default(guidance_path, DEFAULT_TOOL_GUIDANCE, LEGACY_TOOL_GUIDANCE)
+    assert prompt_path.read_text(encoding="utf-8") == "my own edited prompt\n"
+    assert guidance_path.read_text(encoding="utf-8") == "my own edited guidance\n"
 
 
 def test_default_prompt_teaches_clarification_before_edits(tmp_path: Path, monkeypatch):

@@ -9,6 +9,8 @@ from siwah.tools.base import Tool, ToolContext
 from siwah.tools.fs import EditFileTool, GlobTool, GrepTool, ReadFileTool, WriteFileTool
 from siwah.tools.repo import RepoMapTool
 from siwah.tools.runtime import BashTool, TodoTool, _looks_long_running, default_tools
+from siwah.tools.task import TaskTool
+from siwah.tools.verify import VerifyTool
 
 
 def make_context(workspace: Path, **kwargs) -> ToolContext:
@@ -88,6 +90,24 @@ def test_glob_and_grep(tmp_path: Path):
 def test_repo_map_has_no_budget_knob():
     parameters = RepoMapTool().parameters
     assert "budget_tokens" not in parameters.get("properties", {})
+
+
+def test_tool_descriptions_document_file_and_verification_contracts():
+    read = ReadFileTool.description.lower()
+    edit = EditFileTool.description.lower()
+    write = WriteFileTool.description.lower()
+    todo = TodoTool().description.lower()
+    task = TaskTool().description.lower()
+    verify = VerifyTool().description.lower()
+
+    assert "line-number prefix" in read and "display-only" in read
+    assert "read" in read and "before" in read
+    assert "read" in edit and "replace_all" in edit
+    assert "whole file" in edit or "whole-file" in edit
+    assert "read" in write and "full" in write and "overwrite" in write
+    assert "replace=true" in todo and "unfinished" in todo
+    assert "self-contained" in task and "evidence" in task and "verification" in task
+    assert "verification" in verify and "evidence" in verify
 
 
 def test_capability_metadata_classifies_read_and_plan_tools():

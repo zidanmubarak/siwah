@@ -11,8 +11,9 @@ from .base import Tool, ToolContext, ToolResult, object_schema
 class VerifyTool(Tool):
     name = "verify"
     description = (
-        "Run the project's configured tests, lint, and type checks now. Use it before "
-        "claiming a change is complete and report the result honestly."
+        "Run the project's configured verification (tests, lint, and type checks) now. "
+        "Use it before claiming a change is complete, cite the concrete evidence, and "
+        "report failures or skipped checks honestly."
     )
     kind = "bash"
     parameters = object_schema({})

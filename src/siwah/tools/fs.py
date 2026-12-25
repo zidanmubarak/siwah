@@ -44,7 +44,11 @@ _MUTATION_LOCK = threading.Lock()
 
 class ReadFileTool(Tool):
     name = "read_file"
-    description = "Read a text file from the workspace. Returns numbered lines."
+    description = (
+        "Read a text file from the workspace before editing it. Returns numbered lines "
+        "with line numbers as display-only line-number prefixes; never include those "
+        "prefixes in edit strings, search patterns, or patch context."
+    )
     kind = "read"
     concurrency_safe = True
     plan_mode = True
@@ -162,7 +166,12 @@ class ReadFileTool(Tool):
 
 class WriteFileTool(Tool):
     name = "write_file"
-    description = "Create or replace a text file in the workspace. Writes are atomic."
+    description = (
+        "Create a new text file or replace an existing file with full content. An "
+        "existing file must be read in full before a full-file overwrite; partial "
+        "reads do not authorize replacing unseen content. Writes are atomic and "
+        "reject invalid syntax."
+    )
     kind = "write"
     parameters = object_schema(
         {
@@ -257,9 +266,11 @@ class WriteFileTool(Tool):
 class EditFileTool(Tool):
     name = "edit_file"
     description = (
-        "Edit a workspace file with exact or whitespace-fuzzy search/replace, a unified "
-        "diff, or a whole-file replacement. Fails instead of guessing when the target "
-        "is missing, ambiguous, or the file changed since it was read."
+        "Edit an existing workspace file after reading it. Use exact or whitespace-fuzzy "
+        "search/replace, a unified diff, or a whole-file replacement. Set "
+        "replace_all=true to replace every occurrence, and read the whole file before a "
+        "whole-file replacement. Fails instead of guessing when the target is missing, "
+        "ambiguous, syntax-invalid, or the file changed since it was read."
     )
     kind = "write"
     parameters = object_schema(

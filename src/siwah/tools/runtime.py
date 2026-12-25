@@ -367,7 +367,8 @@ class TodoTool(Tool):
     name = "todo"
     description = (
         "Read or update the session todo list. Omit `items` to read. Provided items "
-        "update existing ids or add new items without deleting other items. Set "
+        "update existing ids or add new items without deleting other items. Keep "
+        "unfinished items and mark work done or blocked as it finishes. Set "
         "`replace=true` only to replace the whole list; this is rejected when it "
         "would drop pending or in_progress items."
     )
