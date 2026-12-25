@@ -8,10 +8,12 @@ import os
 import re
 import threading
 import uuid
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from filelock import FileLock
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..paths import harness_dir
@@ -92,6 +94,15 @@ def board_path(team_id: str) -> Path:
     return harness_dir() / "teams" / f"{safe}.json"
 
 
+@contextlib.contextmanager
+def board_lock(team_id: str) -> Iterator[None]:
+    path = board_path(team_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock = FileLock(str(path) + ".lock", timeout=10)
+    with _LOCK, lock:
+        yield
+
+
 def load_board(team_id: str) -> TeamBoard:
     path = board_path(team_id)
     with _LOCK:
@@ -131,22 +142,23 @@ def create_task(
     title = title.strip()
     if not title:
         raise TeamError("Task title must not be empty")
-    board = load_board(team_id)
-    next_number = len(board.tasks) + 1
-    existing = {task.id for task in board.tasks}
-    while f"t{next_number}" in existing:
-        next_number += 1
-    now = _now()
-    task = TeamTask(
-        id=f"t{next_number}",
-        title=title,
-        description=description.strip(),
-        owner=owner.strip() if isinstance(owner, str) and owner.strip() else None,
-        created_at=now,
-        updated_at=now,
-    )
-    board.tasks.append(task)
-    save_board(board)
+    with board_lock(team_id):
+        board = load_board(team_id)
+        next_number = len(board.tasks) + 1
+        existing = {task.id for task in board.tasks}
+        while f"t{next_number}" in existing:
+            next_number += 1
+        now = _now()
+        task = TeamTask(
+            id=f"t{next_number}",
+            title=title,
+            description=description.strip(),
+            owner=owner.strip() if isinstance(owner, str) and owner.strip() else None,
+            created_at=now,
+            updated_at=now,
+        )
+        board.tasks.append(task)
+        save_board(board)
     return task
 
 
@@ -160,18 +172,19 @@ def update_task(
 ) -> TeamTask:
     if status is not None and status not in TASK_STATUSES:
         raise TeamError(f"status must be one of {', '.join(TASK_STATUSES)}")
-    board = load_board(team_id)
-    task = next((item for item in board.tasks if item.id == task_id), None)
-    if task is None:
-        raise TeamError(f"Unknown task: {task_id}")
-    if status is not None:
-        task.status = status
-    if result is not None:
-        task.result = result.strip()
-    if owner is not None:
-        task.owner = owner.strip() or None
-    task.updated_at = _now()
-    save_board(board)
+    with board_lock(team_id):
+        board = load_board(team_id)
+        task = next((item for item in board.tasks if item.id == task_id), None)
+        if task is None:
+            raise TeamError(f"Unknown task: {task_id}")
+        if status is not None:
+            task.status = status
+        if result is not None:
+            task.result = result.strip()
+        if owner is not None:
+            task.owner = owner.strip() or None
+        task.updated_at = _now()
+        save_board(board)
     return task
 
 
@@ -183,28 +196,29 @@ def register_member(
     role: str = "general",
     task_id: str | None = None,
 ) -> TeamMember:
-    board = load_board(team_id)
-    existing = next(
-        (item for item in board.members if item.name == name or item.session_id == session_id),
-        None,
-    )
-    if existing is not None:
-        existing.session_id = session_id
-        existing.role = role
-        existing.task_id = task_id or existing.task_id
-        existing.status = "running"
+    with board_lock(team_id):
+        board = load_board(team_id)
+        existing = next(
+            (item for item in board.members if item.name == name or item.session_id == session_id),
+            None,
+        )
+        if existing is not None:
+            existing.session_id = session_id
+            existing.role = role
+            existing.task_id = task_id or existing.task_id
+            existing.status = "running"
+            save_board(board)
+            return existing
+        member = TeamMember(
+            name=name,
+            session_id=session_id,
+            role=role,
+            task_id=task_id,
+            created_at=_now(),
+        )
+        board.members.append(member)
         save_board(board)
-        return existing
-    member = TeamMember(
-        name=name,
-        session_id=session_id,
-        role=role,
-        task_id=task_id,
-        created_at=_now(),
-    )
-    board.members.append(member)
-    save_board(board)
-    return member
+        return member
 
 
 def send_message(
@@ -221,19 +235,20 @@ def send_message(
         raise TeamError("Message recipient must not be empty")
     if not text:
         raise TeamError("Message text must not be empty")
-    board = load_board(team_id)
-    message = TeamMessage(
-        id=f"m{uuid.uuid4().hex[:8]}",
-        sender_id=sender_id,
-        sender_name=sender_name,
-        recipient=recipient,
-        text=text,
-        created_at=_now(),
-    )
-    board.messages.append(message)
-    if len(board.messages) > 500:
-        board.messages = board.messages[-500:]
-    save_board(board)
+    with board_lock(team_id):
+        board = load_board(team_id)
+        message = TeamMessage(
+            id=f"m{uuid.uuid4().hex[:8]}",
+            sender_id=sender_id,
+            sender_name=sender_name,
+            recipient=recipient,
+            text=text,
+            created_at=_now(),
+        )
+        board.messages.append(message)
+        if len(board.messages) > 500:
+            board.messages = board.messages[-500:]
+        save_board(board)
     return message
 
 
@@ -245,26 +260,28 @@ def inbox(
     include_read: bool = False,
     mark_read: bool = True,
 ) -> list[TeamMessage]:
-    board = load_board(team_id)
-    aliases = {session_id, "all", "everyone"}
-    if member_name:
-        aliases.add(member_name)
-    if session_id == team_id:
-        aliases.add("lead")
-    selected: list[TeamMessage] = []
-    changed = False
-    for message in board.messages:
-        if message.recipient not in aliases:
-            continue
-        if message.read and not include_read:
-            continue
-        selected.append(message)
-        if mark_read and not message.read:
-            message.read = True
-            changed = True
-    if changed:
-        save_board(board)
-    return selected
+    lock = board_lock(team_id) if mark_read else contextlib.nullcontext()
+    with lock:
+        board = load_board(team_id)
+        aliases = {session_id, "all", "everyone"}
+        if member_name:
+            aliases.add(member_name)
+        if session_id == team_id:
+            aliases.add("lead")
+        selected: list[TeamMessage] = []
+        changed = False
+        for message in board.messages:
+            if message.recipient not in aliases:
+                continue
+            if message.read and not include_read:
+                continue
+            selected.append(message)
+            if mark_read and not message.read:
+                message.read = True
+                changed = True
+        if changed:
+            save_board(board)
+        return selected
 
 
 def member_name_for(board: TeamBoard, session_id: str) -> str | None:
@@ -313,6 +330,7 @@ __all__ = [
     "TeamMember",
     "TeamMessage",
     "TeamTask",
+    "board_lock",
     "board_path",
     "create_task",
     "format_board",

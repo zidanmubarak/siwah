@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from ..core import team as team_store
 from ..permissions.policy import PermissionRequest
 from .base import Tool, ToolContext, ToolResult, boolean_property, object_schema, string_property
+
+_WRITE_ACTIONS = frozenset({"create_task", "update_task", "message", "spawn"})
 
 
 class TeamTool(Tool):
@@ -40,8 +42,9 @@ class TeamTool(Tool):
 
     async def run(self, context: ToolContext, **arguments: Any) -> ToolResult:
         action = str(arguments.get("action") or "").strip().lower()
+        kind: Literal["read", "write"] = "write" if action in _WRITE_ACTIONS else "read"
         allowed, reason = await context.authorize(
-            PermissionRequest(tool=self.name, kind="read", preview=f"Team {action}")
+            PermissionRequest(tool=self.name, kind=kind, preview=f"Team {action}")
         )
         if not allowed:
             return ToolResult.failure(reason or "Team tool denied")

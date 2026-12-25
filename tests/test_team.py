@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -8,7 +11,7 @@ from siwah.config import AgentConfig, PermissionsConfig
 from siwah.core import team as team_store
 from siwah.core.storage import Store
 from siwah.core.subagents import SubagentResult
-from siwah.permissions.policy import PermissionPolicy
+from siwah.permissions.policy import Approval, PermissionPolicy, PermissionRequest
 from siwah.tools.base import ToolContext
 from siwah.tools.team import TeamTool
 
@@ -144,3 +147,88 @@ async def test_team_tool_creates_tasks_messages_and_spawns_teammate(tmp_path: Pa
         assert status.ok and "done" in status.output and "alice" in status.output
     finally:
         store.close()
+
+
+@pytest.mark.asyncio
+async def test_team_mutations_require_write_permission(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("SIWAH_HOME", str(tmp_path / "home"))
+    store = Store()
+    workspace = tmp_path / "repo"
+    workspace.mkdir()
+    requests: list[PermissionRequest] = []
+
+    async def deny_write(request: PermissionRequest) -> Approval:
+        requests.append(request)
+        return Approval(decision="deny", reason="write permission denied")
+
+    try:
+        lead = store.create_session(cwd=str(workspace), model="mock/model", title="lead")
+        context = ToolContext(
+            workspace=workspace,
+            policy=PermissionPolicy(workspace, PermissionsConfig()),
+            session_id=lead.id,
+            agent_config=AgentConfig(),
+            approver=deny_write,
+            store=store,
+        )
+        tool = TeamTool()
+        for arguments in (
+            {"action": "create_task", "title": "Blocked task"},
+            {"action": "update_task", "task_id": "t1", "status": "done"},
+            {"action": "message", "to": "alice", "text": "Blocked message"},
+            {"action": "spawn", "name": "alice", "prompt": "Blocked spawn"},
+        ):
+            result = await tool.run(context, **arguments)
+            assert not result.ok
+            assert "denied" in (result.error or "").lower()
+        assert [(request.kind, request.preview) for request in requests] == [
+            ("write", "Team create_task"),
+            ("write", "Team update_task"),
+            ("write", "Team message"),
+            ("write", "Team spawn"),
+        ]
+        board = team_store.load_board(lead.id)
+        assert board.tasks == []
+        assert board.messages == []
+        assert board.members == []
+        assert (await tool.run(context, action="status")).ok
+        assert (await tool.run(context, action="list_tasks")).ok
+
+        read_only_context = ToolContext(
+            workspace=workspace,
+            policy=PermissionPolicy(workspace, PermissionsConfig(profile="read-only")),
+            session_id=lead.id,
+            agent_config=AgentConfig(),
+            store=store,
+        )
+        denied = await tool.run(read_only_context, action="create_task", title="Blocked task")
+        assert not denied.ok and "denied" in (denied.error or "").lower()
+        assert (await tool.run(read_only_context, action="status")).ok
+        assert (await tool.run(read_only_context, action="list_tasks")).ok
+        assert (await tool.run(read_only_context, action="inbox")).ok
+    finally:
+        store.close()
+
+
+def test_team_concurrent_process_writes_preserve_tasks(tmp_path: Path, monkeypatch):
+    home = tmp_path / "home"
+    monkeypatch.setenv("SIWAH_HOME", str(home))
+    team_id = "ses_concurrent"
+    script = (
+        "from siwah.core import team\n"
+        "for index in range(10):\n"
+        f"    team.create_task({team_id!r}, title=f'task {{index}}')\n"
+    )
+    env = {**os.environ, "SIWAH_HOME": str(home)}
+    workers = [subprocess.Popen([sys.executable, "-c", script], env=env) for _ in range(2)]
+    try:
+        for worker in workers:
+            assert worker.wait(timeout=60) == 0
+    finally:
+        for worker in workers:
+            if worker.poll() is None:
+                worker.kill()
+                worker.wait()
+    board = team_store.load_board(team_id)
+    assert len(board.tasks) == 20
+    assert len({task.id for task in board.tasks}) == 20
