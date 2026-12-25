@@ -5,8 +5,15 @@ import { pathToFileURL } from "node:url"
 // biome-ignore lint/suspicious/noControlCharactersInRegex: Terminal links must reject control codes.
 const controlCodes = /[\x00-\x1f\x7f-\x9f]/
 
-/** Only activate HTTP(S) and existing files inside the active workspace. No shell. */
-export function markdownHref(value: string, cwd: string): string | null {
+const cache = new Map<string, string | null>()
+const cacheLimit = 1024
+
+/** Clear resolved destinations when files or the active workspace may have changed. */
+export function clearMarkdownLinkCache(): void {
+  cache.clear()
+}
+
+function resolveMarkdownHref(value: string, cwd: string): string | null {
   if (!value || controlCodes.test(value) || value.length > 4096) return null
   if (/^https?:\/\//i.test(value)) {
     try {
@@ -47,4 +54,17 @@ export function markdownHref(value: string, cwd: string): string | null {
   } catch {
     return null
   }
+}
+
+/** Only activate HTTP(S) and existing files inside the active workspace. No shell. */
+export function markdownHref(value: string, cwd: string): string | null {
+  const key = `${cwd}\0${value}`
+  if (cache.has(key)) return cache.get(key) ?? null
+  const resolved = resolveMarkdownHref(value, cwd)
+  if (cache.size >= cacheLimit) {
+    const oldest = cache.keys().next().value
+    if (oldest !== undefined) cache.delete(oldest)
+  }
+  cache.set(key, resolved)
+  return resolved
 }

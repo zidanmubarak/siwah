@@ -35,7 +35,7 @@ test("markdown uses the available width and colors inline code without a backgro
     expect(background).toBeDefined()
     for (const token of ["work/", "../hidden/"]) {
       const span = spans.find((entry) => entry.text === token)
-      expect(span?.fg.equals(RGBA.fromHex(color(theme.user)))).toBe(true)
+      expect(span?.fg.equals(RGBA.fromHex(color(theme.markdownCode)))).toBe(true)
       expect(background && span?.bg.equals(background)).toBe(true)
     }
     await setup.resize(60, 10)
@@ -101,7 +101,7 @@ for (const name of ["siwah-light", "mono"] as const) {
       if (name !== "mono") {
         expect(code).toBeDefined()
         if (!code) throw new Error("inline code span missing")
-        expect(code.fg.equals(RGBA.fromHex(color(theme.user)))).toBe(true)
+        expect(code.fg.equals(RGBA.fromHex(color(theme.markdownCode)))).toBe(true)
       }
       if (code) {
         const sameBackground =

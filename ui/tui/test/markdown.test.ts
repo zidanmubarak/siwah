@@ -1,6 +1,11 @@
 import { expect, test } from "bun:test"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 
 import { classifyMarkdown, markdownBlocks, parseInline } from "../src/ui/MarkdownText"
+import { plainInline } from "../src/ui/markdownInline"
+import { clearMarkdownLinkCache, markdownHref } from "../src/ui/markdownLink"
 
 test("code fences toggle deterministically without leaking state", () => {
   const rows = classifyMarkdown("before\n```ts\nconst x = 1\n```\nafter\n")
@@ -94,6 +99,63 @@ test("inline markdown keeps surrounding text", () => {
     { text: " only.", kind: "text" },
   ])
   expect(parseInline("plain text")).toEqual([{ text: "plain text", kind: "text" }])
+})
+
+test("inline markdown preserves identifiers, math, escapes and nested spans", () => {
+  expect(parseInline("use read_file and write_file now")).toEqual([
+    { text: "use read_file and write_file now", kind: "text" },
+  ])
+  expect(parseInline("__init__ and foo_bar_baz")).toEqual([
+    { text: "__init__ and foo_bar_baz", kind: "text" },
+  ])
+  expect(parseInline("2 * 3 * 4")).toEqual([{ text: "2 * 3 * 4", kind: "text" }])
+  expect(parseInline("\\*not italic\\*")).toEqual([{ text: "*not italic*", kind: "text" }])
+  expect(parseInline("**bold with `code`**")).toEqual([
+    { text: "bold with ", kind: "bold" },
+    { text: "code", kind: "code", bold: true },
+  ])
+  expect(parseInline("[**bold** link](https://example.test/a_(b))")).toEqual([
+    { text: "bold", kind: "bold", href: "https://example.test/a_(b)" },
+    { text: " link", kind: "link", href: "https://example.test/a_(b)" },
+  ])
+  expect(parseInline("see https://example.test/docs.")).toEqual([
+    { text: "see ", kind: "text" },
+    { text: "https://example.test/docs", kind: "link", href: "https://example.test/docs" },
+    { text: ".", kind: "text" },
+  ])
+})
+
+test("inline markdown handles variable backtick runs and underscore emphasis", () => {
+  expect(parseInline("``a ` b``")).toEqual([{ text: "a ` b", kind: "code" }])
+  expect(parseInline("_italic_ and __bold text__")).toEqual([
+    { text: "italic", kind: "italic" },
+    { text: " and ", kind: "text" },
+    { text: "bold text", kind: "bold" },
+  ])
+})
+
+test("plainInline strips inline markup", () => {
+  expect(plainInline("**bold** and [link](https://example.test) and `code`")).toBe(
+    "bold and link and code",
+  )
+})
+
+test("markdownHref caches resolutions until cleared", () => {
+  const root = mkdtempSync(join(tmpdir(), "siwah-inline-link-"))
+  const file = join(root, "doc.md")
+  writeFileSync(file, "hello")
+  try {
+    clearMarkdownLinkCache()
+    const first = markdownHref("doc.md", root)
+    expect(first).toMatch(/^file:.*doc\.md$/)
+    rmSync(file)
+    expect(markdownHref("doc.md", root)).toBe(first)
+    clearMarkdownLinkCache()
+    expect(markdownHref("doc.md", root)).toBeNull()
+  } finally {
+    clearMarkdownLinkCache()
+    rmSync(root, { recursive: true, force: true })
+  }
 })
 
 test("mermaid fences become a mermaid block", () => {

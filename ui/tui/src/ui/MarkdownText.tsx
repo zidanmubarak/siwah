@@ -1,12 +1,3 @@
-import { TextAttributes } from "@opentui/core"
-import { render as renderMermaid, sourceBox } from "lovely-mermaid"
-import { createMemo, Index, Match, Show, Switch } from "solid-js"
-import { CodeBlock as PrismCodeBlock } from "./CodeBlock"
-import { useDimensions, useLayout, useStore, useTheme } from "./context"
-import { markdownHref } from "./markdownLink"
-import { tableNeedsStack, wrapMessageCells } from "./messageLayout"
-import { classifyMarkdown, type MarkdownRow } from "./prism"
-
 /**
  * Small streaming markdown renderer.
  *
@@ -17,11 +8,19 @@ import { classifyMarkdown, type MarkdownRow } from "./prism"
  * rules, and pipe tables) and remains differential because it is made of Text
  * renderables.
  */
+import { TextAttributes } from "@opentui/core"
+import { render as renderMermaid, sourceBox } from "lovely-mermaid"
+import { createMemo, Index, Match, Show, Switch } from "solid-js"
+import { CodeBlock as PrismCodeBlock } from "./CodeBlock"
+import { useDimensions, useLayout, useStore, useTheme } from "./context"
+import { parseInline, plainInline } from "./markdownInline"
+import { markdownHref } from "./markdownLink"
+import { tableNeedsStack, wrapMessageCells } from "./messageLayout"
+import { classifyMarkdown, type MarkdownRow } from "./prism"
+
+export type { InlineKind, InlineSegment } from "./markdownInline"
+export { parseInline } from "./markdownInline"
 export { classifyMarkdown } from "./prism"
-
-type InlineKind = "text" | "code" | "bold" | "italic" | "bolditalic" | "strike" | "link" | "image"
-
-export type InlineSegment = { text: string; kind: InlineKind; href?: string }
 
 type Align = "left" | "center" | "right"
 type LineBlock = { kind: "line"; text: string; code: boolean }
@@ -30,51 +29,6 @@ type CodeBlock = { kind: "code"; lines: string[]; language: string }
 type MermaidBlock = { kind: "mermaid"; lines: string[] }
 type TableBlock = { kind: "table"; header: string[]; rows: string[][]; align: Align[] }
 export type MarkdownBlock = LineBlock | HeadingBlock | CodeBlock | MermaidBlock | TableBlock
-
-const inlinePattern =
-  /(!\[[^\]]*\]\([^)]+\)|`[^`]+`|\*\*\*[^*]+\*\*\*|\*\*[^*]+\*\*|__[^_]+__|~~[^~]+~~|\*[^*\n]+\*|_[^_\n]+_|\[[^\]]+\]\([^)]+\)|<https?:\/\/[^>]+>|https?:\/\/[^\s<>()]+)/g
-
-export function parseInline(value: string | null | undefined): InlineSegment[] {
-  if (!value) return []
-  const segments: InlineSegment[] = []
-  let last = 0
-  inlinePattern.lastIndex = 0
-  for (const match of value.matchAll(inlinePattern)) {
-    const token = match[0]
-    const index = match.index ?? 0
-    if (index > last) segments.push({ text: value.slice(last, index), kind: "text" })
-    if (token.startsWith("![") && token.includes("](")) {
-      const image = /^!\[([^\]]*)\]\(([^)]+)\)$/.exec(token)
-      if (image) segments.push({ text: image[1] ?? "", kind: "image", href: image[2] })
-      else segments.push({ text: token, kind: "text" })
-    } else if (token.startsWith("`") && token.endsWith("`")) {
-      segments.push({ text: token.slice(1, -1), kind: "code" })
-    } else if (token.startsWith("***") && token.endsWith("***")) {
-      segments.push({ text: token.slice(3, -3), kind: "bolditalic" })
-    } else if (token.startsWith("**") && token.endsWith("**")) {
-      segments.push({ text: token.slice(2, -2), kind: "bold" })
-    } else if (token.startsWith("__") && token.endsWith("__")) {
-      segments.push({ text: token.slice(2, -2), kind: "bold" })
-    } else if (token.startsWith("~~") && token.endsWith("~~")) {
-      segments.push({ text: token.slice(2, -2), kind: "strike" })
-    } else if (token.startsWith("*") && token.endsWith("*")) {
-      segments.push({ text: token.slice(1, -1), kind: "italic" })
-    } else if (token.startsWith("_") && token.endsWith("_")) {
-      segments.push({ text: token.slice(1, -1), kind: "italic" })
-    } else if (token.startsWith("<") && token.endsWith(">")) {
-      segments.push({ text: token.slice(1, -1), kind: "link", href: token.slice(1, -1) })
-    } else if (/^https?:\/\//.test(token)) {
-      segments.push({ text: token, kind: "link", href: token })
-    } else {
-      const link = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(token)
-      if (link) segments.push({ text: link[1] ?? "", kind: "link", href: link[2] })
-      else segments.push({ text: token, kind: "text" })
-    }
-    last = index + token.length
-  }
-  if (last < value.length) segments.push({ text: value.slice(last), kind: "text" })
-  return segments
-}
 
 function tableCells(line: string): string[] {
   return line
@@ -175,17 +129,16 @@ export function markdownBlocks(rows: MarkdownRow[]): MarkdownBlock[] {
 }
 
 function plainCell(value: string): string {
-  return value
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/\[([^\]]+)\]\(([^)]*)\)/g, "$1 ($2)")
-    .replace(/<([^>]+)>/g, "$1")
-    .replace(/`([^`]*)`/g, "$1")
-    .replace(/\*\*\*([^*]+)\*\*\*/g, "$1")
-    .replace(/\*\*([^*]+)\*\*/g, "$1")
-    .replace(/__([^_]+)__/g, "$1")
-    .replace(/~~([^~]+)~~/g, "$1")
-    .replace(/\*([^*]+)\*/g, "$1")
-    .replace(/_([^_]+)_/g, "$1")
+  return plainInline(value)
+}
+
+function atxHeading(text: string): { depth: number; body: string } | null {
+  const match = /^(#{1,6})[ \t]+(.*)$/.exec(text)
+  if (!match) return null
+  let body = (match[2] ?? "").replace(/[ \t]+$/, "")
+  if (/^#+$/.test(body)) body = ""
+  else body = body.replace(/[ \t]+#+$/, "")
+  return { depth: (match[1] ?? "").length, body }
 }
 
 function useContentWidth() {
@@ -377,7 +330,7 @@ function HeadingView(props: { text: string }) {
   const theme = useTheme()
   const store = useStore()
   return (
-    <text fg={theme.accent} attributes={TextAttributes.BOLD} wrapMode="word">
+    <text fg={theme.markdownHeading} attributes={TextAttributes.BOLD} wrapMode="word">
       {inline(props.text, theme, store.session()?.cwd ?? store.workspacePath())}
     </text>
   )
@@ -389,10 +342,11 @@ function LineView(props: { text: string; code: boolean; width: number }) {
   // Parse data, not JSX: appending to a paragraph must update the same Text
   // renderable, preserving selection and the viewport's layout anchor.
   const line = createMemo(() => {
-    const normal = { body: props.text, prefix: "", tone: "text", bold: false }
+    const normal = { body: props.text, prefix: "", tone: "text", bold: false, depth: 0 }
     if (props.code) return { ...normal, tone: "code" }
-    const heading = /^(#{1,6})\s+(.*)$/.exec(props.text)
-    if (heading) return { ...normal, body: heading[2] ?? "", tone: "heading", bold: true }
+    const heading = atxHeading(props.text)
+    if (heading)
+      return { ...normal, body: heading.body, tone: "heading", bold: true, depth: heading.depth }
     const bullet = /^(\s*)([-*+])\s+(.*)$/.exec(props.text)
     if (bullet) {
       const depth = Math.min(4, Math.floor((bullet[1]?.length ?? 0) / 2))
@@ -424,9 +378,9 @@ function LineView(props: { text: string; code: boolean; width: number }) {
     return normal
   })
   const color = () => {
-    if (line().tone === "heading") return theme.accent
+    if (line().tone === "heading") return theme.markdownHeading
     if (line().tone === "code") return theme.user
-    if (line().tone === "quote") return theme.muted
+    if (line().tone === "quote") return theme.markdownQuote
     if (line().tone === "rule") return theme.border
     return theme.assistant
   }
@@ -511,55 +465,39 @@ export function MarkdownText(props: { content: string; streaming: boolean }) {
 
 function inline(value: string | null | undefined, theme: ReturnType<typeof useTheme>, cwd: string) {
   return parseInline(value ?? "").map((segment) => {
-    switch (segment.kind) {
-      case "code":
-        return <span style={{ fg: theme.user }}>{segment.text}</span>
-      case "bold":
-        return (
-          <span style={{ fg: theme.text, attributes: TextAttributes.BOLD }}>{segment.text}</span>
-        )
-      case "italic":
-        return (
-          <span style={{ fg: theme.text, attributes: TextAttributes.ITALIC }}>{segment.text}</span>
-        )
-      case "bolditalic":
-        return (
-          <span
-            style={{
-              fg: theme.text,
-              attributes: TextAttributes.BOLD | TextAttributes.ITALIC,
-            }}
-          >
-            {segment.text}
-          </span>
-        )
-      case "strike":
-        return (
-          <span
-            style={{
-              fg: theme.dim,
-              attributes: TextAttributes.STRIKETHROUGH,
-            }}
-          >
-            {segment.text}
-          </span>
-        )
-      case "image":
-        return <span style={{ fg: theme.accentAlt }}>{`▧ ${segment.text || "image"}`}</span>
-      case "link": {
-        const href = markdownHref(segment.href ?? "", cwd)
-        const label =
-          segment.text === segment.href ? segment.text : `${segment.text} (${segment.href})`
-        return href ? (
-          <a href={href} style={{ fg: theme.accent, attributes: TextAttributes.UNDERLINE }}>
-            {label}
-          </a>
-        ) : (
-          <span style={{ fg: theme.muted }}>{label}</span>
-        )
-      }
-      default:
-        return <span>{segment.text}</span>
+    if (segment.kind === "image") {
+      return <span style={{ fg: theme.accentAlt }}>{`▧ ${segment.text || "image"}`}</span>
     }
+    const isCode = segment.kind === "code"
+    const isLink = segment.href !== undefined
+    const isStrike = segment.kind === "strike" || segment.strike === true
+    const isBold = segment.kind === "bold" || segment.kind === "bolditalic" || segment.bold === true
+    const isItalic =
+      segment.kind === "italic" || segment.kind === "bolditalic" || segment.italic === true
+    const style: {
+      fg?: string
+      bold?: boolean
+      italic?: boolean
+      underline?: boolean
+      strikethrough?: boolean
+    } = {}
+    if (isCode) style.fg = theme.markdownCode
+    else if (isLink) style.fg = theme.markdownLink
+    else if (isStrike) style.fg = theme.markdownQuote
+    if (isLink) style.underline = true
+    if (isStrike) style.strikethrough = true
+    if (isBold) style.bold = true
+    if (isItalic) style.italic = true
+    if (isLink) {
+      const href = markdownHref(segment.href ?? "", cwd)
+      if (href)
+        return (
+          <a href={href} style={style}>
+            {segment.text}
+          </a>
+        )
+      return <span style={{ ...style, fg: theme.muted, underline: false }}>{segment.text}</span>
+    }
+    return <span style={style}>{segment.text}</span>
   })
 }
