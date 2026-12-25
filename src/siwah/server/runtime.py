@@ -1095,17 +1095,20 @@ class DaemonRuntime:
         tool_call_id: str | None,
         emit: EventEmitter,
     ) -> str | None:
+        from ..core.subagents import question_attribution
+
         request = QuestionRequest(
             request_id=f"qst_{uuid.uuid4().hex}",
             tool_call_id=tool_call_id,
             **question.model_dump(),
         )
+        attribution = question_attribution.get() or {}
         future: asyncio.Future[str | None] = asyncio.get_running_loop().create_future()
         entry = (request, future)
         self._questions[session_id] = entry
         reason = "cancelled"
         try:
-            await emit("question.request", request.model_dump(mode="json"))
+            await emit("question.request", {**request.model_dump(mode="json"), **attribution})
             answer = await asyncio.wait_for(future, timeout=QUESTION_TIMEOUT_S)
             reason = "answered" if answer is not None else "dismissed"
             return answer
@@ -1115,7 +1118,10 @@ class DaemonRuntime:
         finally:
             if self._questions.get(session_id) is entry:
                 self._questions.pop(session_id, None)
-            await emit("question.resolved", {"request_id": request.request_id, "reason": reason})
+            await emit(
+                "question.resolved",
+                {"request_id": request.request_id, "reason": reason, **attribution},
+            )
 
     def pending_question(self, session_id: str) -> QuestionRequest | None:
         pending = self._questions.get(session_id)

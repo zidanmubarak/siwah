@@ -38,6 +38,26 @@ test("actor trace reflects streamed tool actions and text", () => {
   )
 })
 
+test("child trace formats JSON tool arguments and appends bounded progress", () => {
+  const start = childTrace("", "subagent.start", { description: "Inspect parser" })
+  expect(start).toContain("[start] Inspect parser")
+  const JSON_args = JSON.stringify({
+    subagent_type: "explore",
+    description: "Inspect parser",
+    prompt: "x".repeat(1_000),
+  })
+  let trace = childTrace(start, "tool.start", { name: "task", arguments_summary: JSON_args })
+  expect(trace).toContain("[tool] task explore · Inspect parser")
+  expect(trace).not.toContain('"prompt"')
+  trace = childTrace(trace, "tool.progress", {
+    tool_call_id: "call",
+    chunk: `${"y".repeat(20_000)}last-chunk`,
+  })
+  expect(trace.length).toBeLessThanOrEqual(ACTOR_TRACE_LIMIT)
+  expect(trace.endsWith("last-chunk")).toBe(true)
+  expect(trace).toContain("[earlier activity omitted]")
+})
+
 test("actor trace is bounded and strips terminal escape sequences", () => {
   expect(actorText("\x1b[31mhello\x1b[0m")).toBe("hello")
   expect(actorText("\x1b]8;;https://x\x07link\x1b]8;;\x07")).toBe("link")

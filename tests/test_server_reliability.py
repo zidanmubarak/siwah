@@ -107,7 +107,14 @@ async def test_session_tool_progress_recovers_after_event_replay_expires(
             {
                 "seq": 2,
                 "type": "subagent.event",
-                "data": {**child, "event": "tool.start", "data": {"name": "read_file"}},
+                "data": {
+                    **child,
+                    "description": "internal task prompt",
+                    "start_seq": 1,
+                    "trace": "[start] internal task prompt\n[tool] read_file\n",
+                    "event": "tool.start",
+                    "data": {"name": "read_file"},
+                },
             },
             {
                 "seq": 3,
@@ -123,6 +130,47 @@ async def test_session_tool_progress_recovers_after_event_replay_expires(
         ]
     finally:
         await runtime.close()
+
+
+async def test_tool_activity_retains_unlinked_subagents_and_first_seen_order():
+    bus = EventBus("session", retention=10)
+    unlinked = {"task_call_id": None, "session_id": "review-child", "subagent": "review"}
+    linked = {"task_call_id": "task", "session_id": "explore-child", "subagent": "explore"}
+    await bus.publish("subagent.start", {**unlinked, "description": "background review"})
+    await bus.publish("subagent.start", {**linked, "description": "Inspect parser"})
+    await bus.publish(
+        "subagent.event",
+        {**unlinked, "event": "tool.start", "data": {"name": "read_file"}},
+    )
+    await bus.publish("subagent.end", {**unlinked, "status": "completed", "text": "done"})
+    items = bus.tool_activity()
+    assert [item["data"]["session_id"] for item in items] == ["review-child", "explore-child"]
+    review = items[0]["data"]
+    assert review["task_call_id"] is None
+    assert review["description"] == "background review"
+    assert review["start_seq"] == 1
+    assert review["status"] == "completed"
+    assert "[start] background review" in review["trace"]
+    assert "[tool] read_file" in review["trace"]
+    assert "[completed]" in review["trace"]
+
+
+async def test_subagent_tool_activity_trace_is_bounded():
+    bus = EventBus("session", retention=10)
+    child = {"task_call_id": "task", "session_id": "child", "subagent": "explore"}
+    await bus.publish("subagent.start", {**child, "description": "Inspect"})
+    await bus.publish(
+        "subagent.event",
+        {
+            **child,
+            "event": "tool.progress",
+            "data": {"tool_call_id": "call", "chunk": "x" * 20_000 + "tail"},
+        },
+    )
+    trace = bus.tool_activity()[0]["data"]["trace"]
+    assert len(trace) <= 8_000
+    assert trace.endswith("tail")
+    assert "[earlier activity omitted]" in trace
 
 
 @pytest.mark.asyncio

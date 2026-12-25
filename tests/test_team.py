@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import os
 import subprocess
 import sys
@@ -10,10 +11,12 @@ import pytest
 from siwah.config import AgentConfig, PermissionsConfig
 from siwah.core import team as team_store
 from siwah.core.storage import Store
-from siwah.core.subagents import SubagentResult
+from siwah.core.subagents import SubagentManager, SubagentResult
 from siwah.permissions.policy import Approval, PermissionPolicy, PermissionRequest
 from siwah.tools.base import ToolContext
 from siwah.tools.team import TeamTool
+
+from .conftest import ScriptedAdapter, make_loop, outcome
 
 
 def test_team_board_tasks_members_and_messages(tmp_path: Path, monkeypatch):
@@ -94,13 +97,16 @@ async def test_team_tool_creates_tasks_messages_and_spawns_teammate(tmp_path: Pa
         spawned_calls: list[dict] = []
 
         class FakeManager:
-            async def run(self, name, prompt, *, description="", background=False, **kwargs):
+            async def run(
+                self, name, prompt, *, description="", background=False, task_call_id=None, **kwargs
+            ):
                 spawned_calls.append(
                     {
                         "name": name,
                         "prompt": prompt,
                         "description": description,
                         "background": background,
+                        "task_call_id": task_call_id,
                     }
                 )
                 child = store.create_session(cwd=str(workspace), model="mock/model", title="alice")
@@ -108,6 +114,7 @@ async def test_team_tool_creates_tasks_messages_and_spawns_teammate(tmp_path: Pa
                 return SubagentResult(name, "started", child.id, None, background=True)
 
         context.subagent_manager = FakeManager()
+        context.tool_call_id = "call_team"
         spawned = await tool.run(
             context,
             action="spawn",
@@ -121,6 +128,7 @@ async def test_team_tool_creates_tasks_messages_and_spawns_teammate(tmp_path: Pa
         child_session_id = spawned.data["session_id"]
         assert spawned_calls[0]["name"] == "explore"
         assert spawned_calls[0]["background"] is True
+        assert spawned_calls[0]["task_call_id"] == "call_team"
         assert "alice" in spawned_calls[0]["prompt"]
 
         board = team_store.load_board(lead.id)
@@ -147,6 +155,56 @@ async def test_team_tool_creates_tasks_messages_and_spawns_teammate(tmp_path: Pa
         assert status.ok and "done" in status.output and "alice" in status.output
     finally:
         store.close()
+
+
+@pytest.mark.asyncio
+async def test_team_spawn_links_subagent_start_to_team_tool_call(
+    config, store: Store, sample_repo: Path
+):
+    adapter = ScriptedAdapter([outcome(text="teammate finished")], config.providers["mock"])
+    loop = make_loop(config, store, adapter)
+    lead = store.create_session(cwd=str(sample_repo), model="mock/model-a", title="lead")
+    events: list[tuple[str, dict]] = []
+    finished = asyncio.Event()
+
+    async def emit(event: str, data: dict) -> None:
+        events.append((event, data))
+        if event == "subagent.end":
+            finished.set()
+
+    manager = SubagentManager(
+        config=config,
+        store=store,
+        router=loop.router,
+        tools=loop.tools.tools(),
+        parent_session=lead,
+        emit=emit,
+    )
+    context = ToolContext(
+        workspace=sample_repo,
+        policy=PermissionPolicy(sample_repo, PermissionsConfig(mode="yolo")),
+        session_id=lead.id,
+        agent_config=AgentConfig(),
+        store=store,
+        subagent_manager=manager,
+        tool_call_id="call_team",
+    )
+    try:
+        spawned = await TeamTool().run(
+            context,
+            action="spawn",
+            name="alice",
+            prompt="Inspect the README",
+            role="explore",
+        )
+        assert spawned.ok, spawned.output
+        start = next(data for name, data in events if name == "subagent.start")
+        assert start["task_call_id"] == "call_team"
+        assert start["subagent"] == "explore"
+        assert start["description"] == "alice"
+        await asyncio.wait_for(finished.wait(), timeout=5)
+    finally:
+        await loop.close_jobs()
 
 
 @pytest.mark.asyncio

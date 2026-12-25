@@ -5,7 +5,7 @@
  */
 
 import { createSignal } from "solid-js"
-import { actorText, boundedActorText, childTrace } from "./actorActivity"
+import { actorText, appendActorTrace, boundedActorText, childTrace } from "./actorActivity"
 import {
   ApiError,
   type AuthStatus,
@@ -57,7 +57,19 @@ import {
 type ChildProgress = {
   id: string
   seq: number
+  startSeq: number
   name: string
+  description?: string
+  status: "running" | "completed" | "error" | "cancelled"
+  activity: string
+  trace?: string
+}
+
+export type BackgroundActor = {
+  id: string
+  startSeq: number
+  name: string
+  description?: string
   status: "running" | "completed" | "error" | "cancelled"
   activity: string
   trace?: string
@@ -66,7 +78,7 @@ type ChildProgress = {
 type BackgroundJobProgress = {
   id: string
   seq: number
-  status: "running" | "completed" | "failed" | "killed"
+  status: "running" | "completed" | "failed" | "killed" | "cancelled"
   lines: number
   exitCode: number | null
   outputTail?: string
@@ -122,11 +134,17 @@ export type PermissionState = {
   preview: string
   choices: string[]
   shellCommand?: string
+  subagent?: string
+  childSessionId?: string
+  taskCallId?: string
 }
 
 export type QuestionState = QuestionRequest & {
   sessionId: string
   options: NonNullable<QuestionRequest["options"]>
+  subagent?: string
+  childSessionId?: string
+  taskCallId?: string
 }
 
 export type Effort = "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "off"
@@ -285,6 +303,7 @@ export class TuiStore {
   readonly todos = callableSignal<TodoItem[]>([])
   readonly permission = callableSignal<PermissionState | null>(null)
   readonly question = callableSignal<QuestionState | null>(null)
+  readonly backgroundActors = callableSignal<BackgroundActor[]>([])
   readonly questionSubmitting = callableSignal(false)
   readonly dialog = callableSignal<DialogState>(null)
   readonly toasts = callableSignal<Toast[]>([])
@@ -512,7 +531,7 @@ export class TuiStore {
     return () => current() && this.requestVersions.get(key) === version
   }
 
-  private beginSessionChange(): number {
+  private beginSessionChange(resetExpanded = true): number {
     this.sessionEpoch += 1
     this.sessionLoading = true
     this.streamAbort?.abort()
@@ -535,7 +554,8 @@ export class TuiStore {
     this.contextState({ window: null, tokens: null, percent: null })
     this.checkpoints([])
     this.plan(null)
-    this.expandedTools([])
+    if (resetExpanded) this.expandedTools([])
+    this.backgroundActors([])
     this.focusMessage(null)
     this.runtimeError(null)
     this.runNotice(null)
@@ -1375,7 +1395,7 @@ export class TuiStore {
   async openSession(sessionId: string, options: { after?: number } = {}): Promise<void> {
     if (!this.api) return
     const sameSession = this.session()?.id === sessionId
-    const epoch = this.beginSessionChange()
+    const epoch = this.beginSessionChange(!sameSession)
     try {
       const [session, messageList, usage] = await Promise.all([
         this.api.session(sessionId),
@@ -1439,7 +1459,6 @@ export class TuiStore {
       this.todos(todosFromSession(session))
       this.checkpoints([])
       this.plan(null)
-      this.expandedTools([])
       this.loadHistory()
       this.mergeHistory(
         messageList.messages
@@ -1829,7 +1848,19 @@ export class TuiStore {
     this.questionSubmitting(true)
     try {
       await this.api.answerQuestion(session.id, question.request_id, value)
-      if (current() && this.question() === question) this.setQuestion(null)
+      if (current()) {
+        const attribution = this.attributionFromState(question)
+        if (attribution.childSessionId) {
+          const label = this.questionTraceLabel(question.header, question.question)
+          this.updateActorTrace(
+            attribution.childSessionId,
+            attribution.taskCallId,
+            `[${value === null ? "dismissed" : "answered"}] question: ${label}`,
+            "Working",
+          )
+        }
+        if (this.question() === question) this.setQuestion(null)
+      }
     } catch (error) {
       if (current() && this.question() === question) {
         if (error instanceof ApiError && error.status === 404) this.setQuestion(null)
@@ -1966,21 +1997,53 @@ export class TuiStore {
     })
   }
 
-  cancelRunningTools(): void {
+  cancelRunningTools(options: { settleActors?: boolean } = {}): void {
+    const settleActors = options.settleActors ?? true
     this.messages((current) =>
-      current.map((message) =>
-        message.toolCalls.some((tool) => tool.status === "running")
-          ? {
-              ...message,
-              toolCalls: message.toolCalls.map((tool) =>
-                tool.status === "running"
-                  ? { ...tool, status: "cancelled" as const, error: null }
-                  : tool,
-              ),
+      current.map((message) => {
+        const changes = message.toolCalls.some(
+          (tool) =>
+            tool.status === "running" ||
+            (settleActors &&
+              (tool.children?.some((child) => child.status === "running") ||
+                tool.backgroundJob?.status === "running")),
+        )
+        if (!changes) return message
+        return {
+          ...message,
+          toolCalls: message.toolCalls.map((tool) => {
+            let next =
+              tool.status === "running"
+                ? { ...tool, status: "cancelled" as const, error: null }
+                : tool
+            if (settleActors) {
+              const children = next.children?.map((child) =>
+                child.status === "running"
+                  ? { ...child, status: "cancelled" as const, activity: "Cancelled" }
+                  : child,
+              )
+              const backgroundJob =
+                next.backgroundJob?.status === "running"
+                  ? { ...next.backgroundJob, status: "cancelled" as const }
+                  : next.backgroundJob
+              if (children !== next.children || backgroundJob !== next.backgroundJob) {
+                next = { ...next, children, backgroundJob }
+              }
             }
-          : message,
-      ),
+            return next
+          }),
+        }
+      }),
     )
+    if (settleActors) {
+      this.backgroundActors((current) =>
+        current.map((actor) =>
+          actor.status === "running"
+            ? { ...actor, status: "cancelled" as const, activity: "Cancelled" }
+            : actor,
+        ),
+      )
+    }
   }
 
   async selectModel(model: string): Promise<void> {
@@ -2650,27 +2713,63 @@ export class TuiStore {
         break
       }
       case "permission.request": {
+        const attribution = this.eventAttribution(data)
+        const tool = text(data.tool)
+        const preview = text(data.preview)
         this.permission({
           sessionId: this.session()?.id,
           requestId: text(data.request_id),
           toolCallId: text(data.tool_call_id) || undefined,
-          tool: text(data.tool),
+          tool,
           kind: text(data.kind),
-          preview: text(data.preview),
+          preview,
           choices: Array.isArray(data.choices)
             ? data.choices.map((choice) => String(choice))
             : ["once", "deny"],
+          ...attribution,
         })
+        if (attribution.childSessionId) {
+          const cleanTool = sanitizeTerminalText(tool || "tool")
+          const cleanPreview = sanitizeTerminalText(preview)
+            .replace(/\s+/g, " ")
+            .trim()
+            .slice(0, 200)
+          this.updateActorTrace(
+            attribution.childSessionId,
+            attribution.taskCallId,
+            `[waiting] permission: ${cleanTool}${cleanPreview ? ` · ${cleanPreview}` : ""}`,
+            "Waiting for permission",
+          )
+        }
         break
       }
       case "permission.resolved": {
-        if (this.permission()?.requestId === text(data.request_id)) this.permission(null)
+        const requestId = text(data.request_id)
+        const current = this.permission()?.requestId === requestId ? this.permission() : null
+        const eventFields = this.eventAttribution(data)
+        const attribution = {
+          ...this.attributionFromState(current),
+          ...eventFields,
+        }
+        if (current) this.permission(null)
+        if (attribution.childSessionId) {
+          const decision = sanitizeTerminalText(text(data.decision))
+          const reason = sanitizeTerminalText(text(data.reason))
+          const detail = [decision, reason].filter(Boolean).join(" · ")
+          this.updateActorTrace(
+            attribution.childSessionId,
+            attribution.taskCallId,
+            `[resolved] permission${detail ? ` · ${detail}` : ""}`,
+            "Working",
+          )
+        }
         break
       }
       case "question.request": {
         const sessionId = this.session()?.id
         const requestId = text(data.request_id)
         if (!sessionId || !requestId || typeof data.question !== "string") break
+        const attribution = this.eventAttribution(data)
         const options = Array.isArray(data.options)
           ? data.options.flatMap((option: unknown) =>
               option &&
@@ -2686,22 +2785,48 @@ export class TuiStore {
                 : [],
             )
           : []
+        const header = text(data.header) || undefined
+        const question = data.question
         this.setQuestion({
           sessionId,
           request_id: requestId,
           tool_call_id: text(data.tool_call_id) || undefined,
-          header: text(data.header) || undefined,
-          question: data.question,
+          header,
+          question,
           options,
           multiple: data.multiple === true,
           allow_custom: data.allow_custom !== false,
+          ...attribution,
         })
+        if (attribution.childSessionId) {
+          this.updateActorTrace(
+            attribution.childSessionId,
+            attribution.taskCallId,
+            `[waiting] question: ${this.questionTraceLabel(header, question)}`,
+            "Waiting for answer",
+          )
+        }
         break
       }
       case "question.resolved": {
         // Invalidate any overlapping hydration even if the request was not replayed.
+        const requestId = text(data.request_id)
+        const current = this.question()?.request_id === requestId ? this.question() : null
+        const attribution = {
+          ...this.attributionFromState(current),
+          ...this.eventAttribution(data),
+        }
         this.questionRevision += 1
-        if (this.question()?.request_id === text(data.request_id)) this.setQuestion(null)
+        if (this.question()?.request_id === requestId) this.setQuestion(null)
+        if (attribution.childSessionId) {
+          const reason = sanitizeTerminalText(text(data.reason))
+          this.updateActorTrace(
+            attribution.childSessionId,
+            attribution.taskCallId,
+            `[resolved] question${reason ? ` · ${reason}` : ""}`,
+            "Working",
+          )
+        }
         break
       }
       case "background.result": {
@@ -2757,7 +2882,9 @@ export class TuiStore {
         this.setQuestion(null)
         const activeId = this.session()?.id
         if (activeId) this.setSessionStatus(activeId, "idle")
-        this.cancelRunningTools()
+        // A completed parent run can leave genuine background work alive;
+        // cancellation/failure reconciles still-running owned actors.
+        this.cancelRunningTools({ settleActors: reason !== "completed" })
         this.finishStreaming()
         if (reason !== "completed" && reason !== "aborted") {
           const pending = this.pendingRunError
@@ -2934,13 +3061,139 @@ export class TuiStore {
     })
   }
 
+  private eventAttribution(data: Record<string, unknown>): {
+    subagent?: string
+    childSessionId?: string
+    taskCallId?: string
+  } {
+    const sessionId = this.session()?.id
+    const child = text(data.session_id)
+    const childSessionId = child && child !== sessionId ? child : undefined
+    const subagent = text(data.subagent) || undefined
+    const taskCallId = text(data.task_call_id) || undefined
+    return {
+      ...(subagent ? { subagent } : {}),
+      ...(childSessionId ? { childSessionId } : {}),
+      ...(taskCallId ? { taskCallId } : {}),
+    }
+  }
+
+  private attributionFromState(
+    state: { subagent?: string; childSessionId?: string; taskCallId?: string } | null,
+  ): { subagent?: string; childSessionId?: string; taskCallId?: string } {
+    return {
+      ...(state?.subagent ? { subagent: state.subagent } : {}),
+      ...(state?.childSessionId ? { childSessionId: state.childSessionId } : {}),
+      ...(state?.taskCallId ? { taskCallId: state.taskCallId } : {}),
+    }
+  }
+
+  private questionTraceLabel(header: string | null | undefined, question: string): string {
+    const cleanHeader = sanitizeTerminalText(header ?? "")
+      .replace(/\s+/g, " ")
+      .trim()
+    const cleanQuestion = sanitizeTerminalText(question).replace(/\s+/g, " ").trim()
+    return sanitizeTerminalText(
+      [cleanHeader, cleanQuestion].filter(Boolean).join(" · ").slice(0, 400),
+    )
+  }
+
+  private updateActorTrace(
+    childId: string | undefined,
+    taskCallId: string | undefined,
+    entry: string,
+    activity?: string,
+  ): void {
+    if (!childId) return
+    const line = sanitizeTerminalText(entry).trimEnd()
+    if (!line) return
+    const updateChild = (child: ChildProgress): ChildProgress => {
+      const trace = appendActorTrace(child.trace ?? "", line)
+      const nextActivity =
+        activity && child.status === "running" ? sanitizeTerminalText(activity) : child.activity
+      if (trace === (child.trace ?? "") && nextActivity === child.activity) return child
+      return { ...child, trace, activity: nextActivity }
+    }
+    const updateActor = (actor: BackgroundActor): BackgroundActor => {
+      const trace = appendActorTrace(actor.trace ?? "", line)
+      const nextActivity =
+        activity && actor.status === "running" ? sanitizeTerminalText(activity) : actor.activity
+      if (trace === (actor.trace ?? "") && nextActivity === actor.activity) return actor
+      return { ...actor, trace, activity: nextActivity }
+    }
+    let found = false
+    if (taskCallId) {
+      let matched = false
+      this.updateTool(taskCallId, (call) => {
+        const children = call.children ?? []
+        if (!children.some((child) => child.id === childId)) return call
+        matched = true
+        let changed = false
+        const nextChildren = children.map((child) => {
+          if (child.id !== childId) return child
+          const next = updateChild(child)
+          if (next !== child) changed = true
+          return next
+        })
+        return changed ? { ...call, children: nextChildren } : call
+      })
+      found = matched
+    }
+    if (!found) {
+      let matched = false
+      this.messages((current) => {
+        let changed = false
+        const next = current.map((message) => {
+          if (
+            !message.toolCalls.some((tool) => tool.children?.some((child) => child.id === childId))
+          ) {
+            return message
+          }
+          matched = true
+          let messageChanged = false
+          const toolCalls = message.toolCalls.map((tool) => {
+            if (!tool.children?.some((child) => child.id === childId)) return tool
+            let toolChanged = false
+            const children = tool.children.map((child) => {
+              if (child.id !== childId) return child
+              const updated = updateChild(child)
+              if (updated !== child) toolChanged = true
+              return updated
+            })
+            if (!toolChanged) return tool
+            messageChanged = true
+            return { ...tool, children }
+          })
+          if (!messageChanged) return message
+          changed = true
+          return { ...message, toolCalls }
+        })
+        return changed ? next : current
+      })
+      found = matched
+    }
+    if (!found) {
+      this.backgroundActors((current) => {
+        let changed = false
+        const next = current.map((actor) => {
+          if (actor.id !== childId) return actor
+          const updated = updateActor(actor)
+          if (updated !== actor) changed = true
+          return updated
+        })
+        return changed ? next : current
+      })
+    }
+  }
+
   private applyToolActivity(type: string, data: Record<string, unknown>, seq: number): void {
     if (type === "subagent.start" || type === "subagent.event" || type === "subagent.end") {
       const taskId = text(data.task_call_id)
       const childId = text(data.session_id)
-      if (!taskId || !childId) return
+      if (!childId) return
       const nested = text(data.event)
       const tool = record(data.data)
+      const snapshotTrace = text(data.trace)
       let activity: string
       let status: ChildProgress["status"] = "running"
       if (type === "subagent.start") {
@@ -2963,34 +3216,74 @@ export class TuiStore {
         activity = `bash · ${number(tool.lines_read)} lines`
       } else if (nested === "job.completed") {
         activity = `bash · ${text(tool.status, "done")}`
-      } else if (["message.delta", "tool.end", "error", "budget.extended"].includes(nested)) {
+      } else if (
+        ["message.delta", "tool.progress", "tool.end", "error", "budget.extended"].includes(nested)
+      ) {
         // Keep the header stable while the detail trace receives actual deltas.
         activity = ""
+      } else if (snapshotTrace) {
+        // Hydrated snapshots may carry only the bounded trace for a
+        // trace-only update; keep the existing child and activity.
+        activity = ""
       } else {
+        return
+      }
+      const eventType = type === "subagent.event" ? nested : type
+      const eventPayload = type === "subagent.event" ? tool : data
+      const description = sanitizeTerminalText(text(data.description))
+      const rawStart = data.start_seq
+      const snapshotStart =
+        typeof rawStart === "number" && Number.isFinite(rawStart) ? rawStart : undefined
+      const nextTrace = (previous?: string) =>
+        snapshotTrace
+          ? boundedActorText(actorText(snapshotTrace))
+          : childTrace(previous ?? "", eventType, eventPayload)
+      if (!taskId) {
+        this.backgroundActors((current) => {
+          const existing = current.find((actor) => actor.id === childId)
+          if (existing && existing.status !== "running") return current
+          const actorDescription = description || existing?.description
+          const nextActor: BackgroundActor = {
+            id: childId,
+            startSeq: snapshotStart ?? existing?.startSeq ?? seq,
+            name: sanitizeTerminalText(text(data.subagent, existing?.name ?? "Subagent")),
+            ...(actorDescription ? { description: actorDescription } : {}),
+            status,
+            activity: sanitizeTerminalText(activity || existing?.activity || "Working"),
+            trace: nextTrace(existing?.trace),
+          }
+          return existing
+            ? current.map((actor) => (actor.id === childId ? nextActor : actor))
+            : [...current, nextActor]
+        })
         return
       }
       this.updateTool(taskId, (call) => {
         const children = call.children ?? []
         const current = children.find((child) => child.id === childId)
         if (current && (current.seq >= seq || current.status !== "running")) return call
-        const trace = childTrace(
-          current?.trace ?? "",
-          type === "subagent.event" ? nested : type,
-          type === "subagent.event" ? tool : data,
-        )
-        const next = {
+        const childDescription = description || current?.description
+        const next: ChildProgress = {
           id: childId,
           seq,
+          startSeq: snapshotStart ?? current?.startSeq ?? seq,
           name: sanitizeTerminalText(text(data.subagent, current?.name ?? "Subagent")),
+          ...(childDescription ? { description: childDescription } : {}),
           status,
           activity: sanitizeTerminalText(activity || current?.activity || "Working"),
-          trace,
+          trace: nextTrace(current?.trace),
         }
+        const replaced = current
+          ? children.map((child) => (child.id === childId ? next : child))
+          : [...children, next]
         return {
           ...call,
-          children: current
-            ? children.map((child) => (child.id === childId ? next : child))
-            : [...children, next],
+          children: [...replaced].sort(
+            (left, right) =>
+              left.startSeq - right.startSeq ||
+              left.seq - right.seq ||
+              left.id.localeCompare(right.id),
+          ),
         }
       })
     } else if (type === "job.started" || type === "job.progress" || type === "job.completed") {
@@ -3095,16 +3388,19 @@ export function hydrateMessages(records: ChatMessage[], running = false): UiMess
         const outcome = record.tool_outcomes?.[call.id]
         const fullOutput = record.tool_outputs?.[call.id]
         if (outcome) knownOutcomes.add(call.id)
+        const status =
+          outcome?.status ??
+          (fullOutput !== undefined ? "ok" : record.id === activeId ? "running" : "cancelled")
+        const started = Date.parse(record.created_at)
         const tool: ToolView = {
           id: call.id,
           name: sanitizeTerminalText(call.name),
           summary: sanitizeTerminalText(formatToolArguments(call.name, call.arguments ?? {})),
-          status:
-            outcome?.status ??
-            (fullOutput !== undefined ? "ok" : record.id === activeId ? "running" : "cancelled"),
+          status,
           output: sanitizeTerminalText(fullOutput ?? ""),
           error: outcome?.error == null ? null : sanitizeTerminalText(outcome.error),
           durationMs: outcome?.duration_ms ?? null,
+          ...(status === "running" && Number.isFinite(started) ? { startedAt: started } : {}),
           edited: record.tool_edited?.[call.id] ?? false,
         }
         byToolId.set(tool.id, tool)

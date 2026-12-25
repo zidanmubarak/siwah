@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from siwah.auth import AuthStore
 from siwah.config import AgentConfig, Config, PermissionRule, PermissionsConfig, VerifyConfig
 from siwah.core.storage import Session, Store
 from siwah.core.subagents import (
@@ -20,7 +21,9 @@ from siwah.core.subagents import (
 )
 from siwah.harness.prompt import build_prompt_bundle
 from siwah.permissions.policy import Approval, PermissionPolicy, PermissionRequest
-from siwah.tools.base import ToolContext
+from siwah.providers.registry import ProviderRegistry
+from siwah.server.runtime import DaemonRuntime
+from siwah.tools.base import Tool, ToolContext, ToolResult
 from siwah.tools.runtime import default_tools
 from siwah.tools.task import TaskTool
 
@@ -572,3 +575,169 @@ async def test_background_handoff_keeps_structured_fields(
     assert background.status == "completed"
     assert background.text == "child background result"
     await loop.close_jobs()
+
+
+class QuestionEmitterTool(Tool):
+    name = "emit_question"
+    description = "Emit a question request and resolution through the child stream."
+    parameters = {"type": "object", "properties": {}}
+    kind = "read"
+
+    async def run(self, context: ToolContext, **arguments: Any) -> ToolResult:
+        assert context.emit is not None
+        await context.emit(
+            "question.request",
+            {
+                "request_id": "q-child",
+                "question": "Proceed?",
+                "tool_call_id": context.tool_call_id,
+                "header": "Confirm",
+                "options": [],
+                "multiple": False,
+                "allow_custom": True,
+            },
+        )
+        await context.emit(
+            "question.resolved",
+            {"request_id": "q-child", "reason": "answered"},
+        )
+        return ToolResult.success("answered")
+
+
+@pytest.mark.asyncio
+async def test_child_question_events_forward_with_subagent_attribution(
+    config: Config, store: Store, sample_repo: Path
+):
+    adapter = ScriptedAdapter(
+        [
+            outcome(tool_calls=[tool_call("emit_question", {}, "ask_call")]),
+            outcome(text="child done"),
+        ],
+        config.providers["mock"],
+    )
+    loop = make_loop(config, store, adapter)
+    parent = store.create_session(cwd=str(sample_repo), model="mock/model-a")
+    events: list[tuple[str, dict[str, Any]]] = []
+
+    async def emit(event: str, data: dict) -> None:
+        events.append((event, data))
+
+    manager = SubagentManager(
+        config=config,
+        store=store,
+        router=loop.router,
+        tools=[QuestionEmitterTool()],
+        parent_session=parent,
+        emit=emit,
+    )
+    spec = SubagentSpec(name="asker", description="Asks questions", tools=("emit_question",))
+    try:
+        result = await manager.run("asker", "ask the user", _spec=spec, task_call_id="call_parent")
+        assert result.error is None
+        request = next(data for name, data in events if name == "question.request")
+        assert request["request_id"] == "q-child"
+        assert request["subagent"] == "asker"
+        assert request["session_id"] == result.session_id
+        assert request["task_call_id"] == "call_parent"
+        resolved = next(data for name, data in events if name == "question.resolved")
+        assert resolved == {
+            "request_id": "q-child",
+            "reason": "answered",
+            "subagent": "asker",
+            "session_id": result.session_id,
+            "task_call_id": "call_parent",
+        }
+        assert not any(
+            name == "subagent.event"
+            and data.get("event") in {"question.request", "question.resolved"}
+            for name, data in events
+        )
+    finally:
+        await loop.close_jobs()
+
+
+async def _wait_event(runtime: DaemonRuntime, session_id: str, name: str):
+    async with asyncio.timeout(5):
+        stream = runtime.bus(session_id).subscribe()
+        try:
+            async for event in stream:
+                if event.type == name:
+                    return event
+        finally:
+            await stream.aclose()
+    raise AssertionError(f"Missing {name}")
+
+
+@pytest.mark.asyncio
+async def test_child_ask_user_question_events_carry_attribution(
+    config: Config, store: Store, sample_repo: Path
+):
+    subagents = sample_repo / ".siwah" / "subagents"
+    subagents.mkdir(parents=True)
+    (subagents / "asker.md").write_text(
+        "---\nname: asker\ndescription: Asks the user\ntools: ask_user\n---\n"
+        "Ask the user for confirmation.\n",
+        encoding="utf-8",
+    )
+    adapter = ScriptedAdapter(
+        [
+            outcome(
+                tool_calls=[
+                    tool_call(
+                        "task",
+                        {
+                            "subagent_type": "asker",
+                            "prompt": "ask the user",
+                            "description": "Confirm",
+                        },
+                        "call_task",
+                    )
+                ]
+            ),
+            outcome(
+                tool_calls=[
+                    tool_call(
+                        "ask_user",
+                        {
+                            "header": "Confirm",
+                            "question": "Proceed with the change?",
+                            "options": [{"label": "Yes"}, {"label": "No"}],
+                            "allow_custom": False,
+                        },
+                        "call_ask",
+                    )
+                ]
+            ),
+            outcome(text="child done"),
+            outcome(text="parent done"),
+        ],
+        config.providers["mock"],
+    )
+    auth = AuthStore()
+    registry = ProviderRegistry(config, auth)
+    registry._adapters["mock"] = adapter
+    runtime = DaemonRuntime(config, store=store, auth=auth, registry=registry)
+    session = runtime.create_session(cwd=str(sample_repo), model="mock/model-a")
+    try:
+        runtime.start_run(session, "Delegate a confirmation question.")
+        asked = await _wait_event(runtime, session.id, "question.request")
+        assert asked.data["question"] == "Proceed with the change?"
+        assert asked.data["subagent"] == "asker"
+        parent_call = next(
+            event
+            for event in runtime.bus(session.id).history()
+            if event.type == "tool.start" and event.data.get("name") == "task"
+        )
+        assert asked.data["task_call_id"] == parent_call.data["tool_call_id"]
+        child_session_id = asked.data["session_id"]
+        assert isinstance(child_session_id, str) and child_session_id != session.id
+        assert runtime.answer_question(session.id, asked.data["request_id"], "Yes")
+        resolved = await _wait_event(runtime, session.id, "question.resolved")
+        assert resolved.data["request_id"] == asked.data["request_id"]
+        assert resolved.data["reason"] == "answered"
+        assert resolved.data["subagent"] == "asker"
+        assert resolved.data["session_id"] == child_session_id
+        assert resolved.data["task_call_id"] == parent_call.data["tool_call_id"]
+        await _wait_event(runtime, session.id, "run.end")
+    finally:
+        await runtime.close()

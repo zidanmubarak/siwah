@@ -54,7 +54,9 @@ test("expanded child inspector stays mounted as events update the card", async (
   const child = {
     id: "child-a",
     seq: 1,
+    startSeq: 1,
     name: "explore",
+    description: "Inspect parser",
     status: "running" as const,
     activity: "Starting",
     trace: "First event",
@@ -93,6 +95,45 @@ test("expanded child inspector stays mounted as events update the card", async (
     await setup.renderOnce()
     expect(setup.captureCharFrame()).toContain("Second event")
     expect(setup.renderer.root.findDescendantById("actor-detail-delegate-child-a")).toBe(detail)
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
+test("child inspector labels include descriptions and sanitize trace output", async () => {
+  ready()
+  const child = {
+    id: "child-a",
+    seq: 1,
+    startSeq: 1,
+    name: "explore",
+    description: "Inspect parser",
+    status: "running" as const,
+    activity: "read_file",
+    trace: "\x1b[31mFirst\x1b[0m\n\x1b]8;;https://x\x07link\x1b]8;;\x07",
+  }
+  const tool: ToolView = {
+    id: "delegate",
+    name: "task",
+    summary: "Inspect",
+    status: "running",
+    output: "",
+    error: null,
+    durationMs: null,
+    children: [child],
+  }
+  const setup = await testRender(() => <ToolCard tool={tool} />, { width: 100, height: 25 })
+  try {
+    await setup.renderOnce()
+    expect(setup.captureCharFrame()).toContain("explore · Inspect parser · read_file")
+    const header = setup.renderer.root.findDescendantById("actor-header-delegate-child-a")
+    if (!header) throw new Error("Missing child inspector header")
+    await setup.mockMouse.click(header.x + 5, header.y)
+    await setup.renderOnce()
+    const frame = setup.captureCharFrame()
+    expect(frame).toContain("First")
+    expect(frame).toContain("link")
+    expect(frame).not.toContain("\x1b")
   } finally {
     setup.renderer.destroy()
   }

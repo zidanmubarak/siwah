@@ -21,7 +21,11 @@ export function ActorDetail(props: {
     return theme.success
   }
   const lines = () => {
-    const output = (props.detail?.trimEnd() || "No detailed events received yet.").split("\n")
+    const cleaned = actorText(props.detail)
+      .split("\n")
+      .map((line) => line.trimEnd())
+      .join("\n")
+    const output = (cleaned.trimEnd() || "No detailed events received yet.").split("\n")
     return output.length > 200 ? ["[earlier lines omitted]", ...output.slice(-200)] : output
   }
   return (

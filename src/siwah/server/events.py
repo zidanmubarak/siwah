@@ -14,6 +14,8 @@ from ..kernel.secrets import redact_data
 from .schema import EventEnvelope
 
 _TOOL_ACTIVITY_HISTORY = 128
+_TOOL_ACTIVITY_TRACE_LIMIT = 8_000
+_TOOL_ACTIVITY_DESCRIPTION_LIMIT = 200
 
 
 def _is_terminal_activity(entry: dict[str, Any]) -> bool:
@@ -24,11 +26,98 @@ def _is_terminal_activity(entry: dict[str, Any]) -> bool:
     return status in {"completed", "failed", "killed", "error", "cancelled"}
 
 
+def _int_value(value: Any) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+
+def _bounded_trace(value: str) -> str:
+    if len(value) <= _TOOL_ACTIVITY_TRACE_LIMIT:
+        return value
+    prefix = "[earlier activity omitted]\n"
+    return prefix + value[-(_TOOL_ACTIVITY_TRACE_LIMIT - len(prefix)) :]
+
+
+def _append_trace(trace: str, entry: str) -> str:
+    if not entry:
+        return trace
+    separator = "\n" if trace and not trace.endswith("\n") else ""
+    return _bounded_trace(f"{trace}{separator}{entry}\n")
+
+
+def _append_trace_chunk(trace: str, chunk: str) -> str:
+    return _bounded_trace(trace + chunk) if chunk else trace
+
+
+def _records_subagent_event(nested_type: str, nested: dict[str, Any]) -> bool:
+    if nested_type in {
+        "message.delta",
+        "tool.progress",
+        "tool.end",
+        "error",
+        "budget.extended",
+        "tool.start",
+    }:
+        return True
+    if nested_type == "message.start":
+        return nested.get("role") == "assistant"
+    return nested_type in {"job.started", "job.progress", "job.completed"}
+
+
+def _nested_trace(trace: str, nested_type: str, nested: dict[str, Any]) -> str:
+    if nested_type == "message.start":
+        return _append_trace(trace, "[working]")
+    if nested_type == "message.delta":
+        return _append_trace_chunk(trace, str(nested.get("text") or ""))
+    if nested_type == "tool.start":
+        name = str(nested.get("name") or "tool")
+        summary = str(nested.get("arguments_summary") or "").strip()
+        return _append_trace(trace, f"[tool] {name} {summary}".rstrip())
+    if nested_type == "tool.progress":
+        return _append_trace_chunk(trace, str(nested.get("chunk") or ""))
+    if nested_type == "tool.end":
+        status = str(nested.get("status") or "finished")
+        name = str(nested.get("name") or "tool")
+        entry = f"[{status}] {name}"
+        detail = nested.get("error") or nested.get("output_summary")
+        if detail:
+            entry += f"\n{str(detail)[:1_200]}"
+        return _append_trace(trace, entry)
+    if nested_type in {"job.started", "job.progress", "job.completed"}:
+        status = str(nested.get("status") or "")
+        entry = f"[job] {status} · {_int_value(nested.get('lines_read'))} lines"
+        if nested_type == "job.completed" and nested.get("output_tail"):
+            entry += f"\n{str(nested.get('output_tail'))[-1_200:]}"
+        return _append_trace(trace, entry)
+    if nested_type == "error":
+        message = nested.get("message") or nested.get("code") or ""
+        return _append_trace(trace, f"[error] {message}".rstrip())
+    if nested_type == "budget.extended":
+        return _append_trace(trace, f"[budget] {_int_value(nested.get('new_limit'))} steps")
+    return trace
+
+
+def _subagent_trace(event_type: str, data: dict[str, Any], trace: str) -> str:
+    if event_type == "subagent.start":
+        description = str(data.get("description") or "")[:_TOOL_ACTIVITY_DESCRIPTION_LIMIT]
+        return _append_trace(trace, f"[start] {description or 'Subagent started'}")
+    if event_type == "subagent.end":
+        status = str(data.get("status") or ("error" if data.get("error") else "completed"))
+        entry = f"[{status}] {str(data.get('error') or '')}".rstrip()
+        summary = data.get("text")
+        if isinstance(summary, str) and summary.strip():
+            entry += f"\n{summary.strip()}"
+        return _append_trace(trace, entry)
+    nested_type, nested = data.get("event"), data.get("data")
+    if isinstance(nested_type, str) and isinstance(nested, dict):
+        return _nested_trace(trace, nested_type, nested)
+    return trace
+
+
 class EventBus:
     def __init__(self, session_id: str, retention: int = 2000) -> None:
         self.session_id = session_id
         self._events: deque[EventEnvelope] = deque(maxlen=retention)
-        self._tool_activity: dict[tuple[str, str], dict[str, Any]] = {}
+        self._tool_activity: dict[tuple[str, str] | str, dict[str, Any]] = {}
         self._subscribers: set[asyncio.Queue[EventEnvelope]] = set()
         self._sequence = 0
         self._lock = asyncio.Lock()
@@ -63,40 +152,71 @@ class EventBus:
         data = envelope.data
         if event_type in {"job.started", "job.progress", "job.completed"}:
             call_id, actor_id = data.get("tool_call_id"), data.get("id")
+            if (
+                not isinstance(call_id, str)
+                or not call_id
+                or not isinstance(actor_id, str)
+                or not actor_id
+            ):
+                return
+            key: tuple[str, str] | str = (call_id, actor_id)
             fields = ("tool_call_id", "id", "status", "lines_read", "returncode")
             # The latest bounded output snapshot is enough to restore a job inspector.
-            snapshot = {key: data[key] for key in fields if key in data}
+            snapshot: dict[str, Any] = {field: data[field] for field in fields if field in data}
             if isinstance(data.get("output_tail"), str):
                 snapshot["output_tail"] = data["output_tail"][-8_000:]
         elif event_type in {"subagent.start", "subagent.event", "subagent.end"}:
             call_id, actor_id = data.get("task_call_id"), data.get("session_id")
+            if not isinstance(actor_id, str) or not actor_id:
+                return
+            # Linked children are keyed by their tool call; unlinked actors (for
+            # example background review) fall back to an actor-only key.
+            key = (call_id, actor_id) if isinstance(call_id, str) and call_id else actor_id
+            previous = self._tool_activity.get(key)
+            prev_snapshot = previous.get("data") if isinstance(previous, dict) else None
+            prev_data = prev_snapshot if isinstance(prev_snapshot, dict) else {}
+            raw_description = data.get("description") or prev_data.get("description") or ""
+            description = str(raw_description)[:_TOOL_ACTIVITY_DESCRIPTION_LIMIT]
+            raw_start = prev_data.get("start_seq")
+            start_seq = raw_start if isinstance(raw_start, int) else envelope.seq
+            previous_trace = prev_data.get("trace")
+            trace = previous_trace if isinstance(previous_trace, str) else ""
             snapshot = {
-                "task_call_id": call_id,
+                "task_call_id": call_id if isinstance(call_id, str) and call_id else None,
                 "session_id": actor_id,
-                "subagent": str(data.get("subagent") or "Subagent")[:80],
+                "subagent": str(data.get("subagent") or prev_data.get("subagent") or "Subagent")[
+                    :80
+                ],
+                "description": description,
+                "start_seq": start_seq,
+                "trace": trace,
             }
+            for preserved in ("event", "data"):
+                if preserved in prev_data:
+                    snapshot[preserved] = prev_data[preserved]
             if event_type == "subagent.event":
                 nested_type, nested = data.get("event"), data.get("data")
-                if not isinstance(nested, dict):
+                if not isinstance(nested_type, str) or not isinstance(nested, dict):
                     return
+                if not _records_subagent_event(nested_type, nested):
+                    return
+                snapshot["trace"] = _nested_trace(trace, nested_type, nested)
                 if nested_type == "tool.start":
-                    snapshot.update(
-                        event=nested_type, data={"name": str(nested.get("name") or "Tool")[:80]}
-                    )
+                    snapshot["event"] = nested_type
+                    snapshot["data"] = {"name": str(nested.get("name") or "Tool")[:80]}
                 elif nested_type == "message.start" and nested.get("role") == "assistant":
-                    snapshot.update(event=nested_type, data={"role": "assistant"})
+                    snapshot["event"] = nested_type
+                    snapshot["data"] = {"role": "assistant"}
                 elif nested_type in {"job.started", "job.progress", "job.completed"}:
-                    snapshot.update(
-                        event=nested_type,
-                        data={
-                            "status": nested.get("status"),
-                            "lines_read": nested.get("lines_read"),
-                            "returncode": nested.get("returncode"),
-                        },
-                    )
-                else:
-                    return
-            elif event_type == "subagent.end":
+                    snapshot["event"] = nested_type
+                    snapshot["data"] = {
+                        "status": nested.get("status"),
+                        "lines_read": nested.get("lines_read"),
+                        "returncode": nested.get("returncode"),
+                    }
+            elif event_type == "subagent.start":
+                snapshot["trace"] = _subagent_trace(event_type, data, "")
+            else:
                 snapshot["status"] = data.get("status") or (
                     "error" if data.get("error") else "completed"
                 )
@@ -104,17 +224,10 @@ class EventBus:
                     snapshot["error"] = data["error"][:1_000]
                 if isinstance(data.get("text"), str):
                     snapshot["text"] = data["text"][:2_000]
+                snapshot["trace"] = _subagent_trace(event_type, data, trace)
         else:
             return
-        if (
-            not isinstance(call_id, str)
-            or not isinstance(actor_id, str)
-            or not call_id
-            or not actor_id
-        ):
-            return
-        key = (call_id, actor_id)
-        self._tool_activity.pop(key, None)
+        # Updating an existing key keeps its original first-seen position.
         self._tool_activity[key] = {"seq": envelope.seq, "type": event_type, "data": snapshot}
         if len(self._tool_activity) > _TOOL_ACTIVITY_HISTORY:
             self._evict_tool_activity()

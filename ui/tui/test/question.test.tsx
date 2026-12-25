@@ -128,6 +128,54 @@ test("session reload hydrates an unanswered question and never restores a resolv
   expect(store.question()).toBeNull()
 })
 
+test("child-attributed questions populate attribution and record waiting/answered/resolved trace", async () => {
+  const store = ready()
+  const answers: Array<[string, string | null]> = []
+  internals(store).api = {
+    answerQuestion: async (_id: string, requestId: string, answer: string | null) => {
+      answers.push([requestId, answer])
+      return { ok: true }
+    },
+  }
+  event(store, 1, "message.start", { message_id: "m", role: "assistant" })
+  event(store, 2, "tool.start", { message_id: "m", tool_call_id: "delegate", name: "task" })
+  event(store, 3, "subagent.start", {
+    task_call_id: "delegate",
+    session_id: "child",
+    subagent: "explore",
+    description: "Inspect parser",
+  })
+  event(store, 4, "question.request", {
+    ...question,
+    request_id: "q-child",
+    subagent: "explore",
+    session_id: "child",
+    task_call_id: "delegate",
+  })
+  expect(store.question()).toMatchObject({
+    request_id: "q-child",
+    subagent: "explore",
+    childSessionId: "child",
+    taskCallId: "delegate",
+  })
+  const child = () => store.messages()[0]?.toolCalls[0]?.children?.[0]
+  expect(child()?.activity).toBe("Waiting for answer")
+  expect(child()?.trace).toContain("[waiting] question")
+  expect(child()?.trace).toContain(question.question)
+  await store.answerQuestion("Unit")
+  expect(answers).toEqual([["q-child", "Unit"]])
+  expect(child()?.trace).toContain("[answered] question")
+  event(store, 5, "question.resolved", {
+    request_id: "q-child",
+    reason: "answered",
+    subagent: "explore",
+    session_id: "child",
+    task_call_id: "delegate",
+  })
+  expect(store.question()).toBeNull()
+  expect(child()?.trace).toContain("[resolved] question")
+})
+
 test("multi-select questions toggle choices and submit newline-joined answers", async () => {
   const store = ready()
   const answers: (string | null)[] = []

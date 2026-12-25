@@ -172,6 +172,7 @@ class TeamTool(Tool):
                 augmented,
                 description=name,
                 background=True,
+                task_call_id=context.tool_call_id,
             )
         except Exception as exc:
             return ToolResult.failure(f"Cannot spawn teammate: {exc}")

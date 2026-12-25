@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { ACTOR_TRACE_LIMIT } from "../src/actorActivity"
 import { ApiError, type EventEnvelope, type Session, type Usage } from "../src/api/client"
 import { hydrateMessages, TuiStore } from "../src/state"
 
@@ -518,6 +519,339 @@ test("tool.start records a start timestamp for elapsed display", () => {
   const startedAt = store.messages()[0]?.toolCalls[0]?.startedAt
   expect(startedAt).toBeGreaterThan(0)
   expect(startedAt).toBeLessThanOrEqual(Date.now())
+})
+
+test("hydrated running tools restore their startedAt from the message timestamp", () => {
+  const created_at = "2026-01-01T00:00:05Z"
+  const messages = hydrateMessages(
+    [
+      {
+        id: "m",
+        seq: 1,
+        role: "assistant",
+        content: "",
+        created_at,
+        tool_calls: [{ id: "call", name: "bash", arguments: {}, arguments_valid: true }],
+      },
+    ],
+    true,
+  )
+  expect(messages[0]?.toolCalls[0]?.status).toBe("running")
+  expect(messages[0]?.toolCalls[0]?.startedAt).toBe(Date.parse(created_at))
+})
+
+test("same-session resync keeps expanded tools while session switches reset them", async () => {
+  const store = ready({ session: async (id: string) => session(id) })
+  await store.openSession("a")
+  store.toggleTool("delegate")
+  expect(store.expandedTools()).toEqual(["delegate"])
+  await store.openSession("a")
+  expect(store.expandedTools()).toEqual(["delegate"])
+  await store.openSession("b")
+  expect(store.expandedTools()).toEqual([])
+})
+
+test("subagent events carry descriptions, start order, and readable traces", () => {
+  const store = ready()
+  event(store, 1, "message.start", { message_id: "m", role: "assistant" })
+  event(store, 2, "tool.start", { message_id: "m", tool_call_id: "delegate", name: "task" })
+  event(store, 3, "subagent.start", {
+    task_call_id: "delegate",
+    session_id: "child-a",
+    subagent: "explore",
+    description: "Inspect parser",
+  })
+  const child = () => store.messages()[0]?.toolCalls[0]?.children?.[0]
+  expect(child()?.description).toBe("Inspect parser")
+  expect(child()?.startSeq).toBe(3)
+  event(store, 4, "subagent.event", {
+    task_call_id: "delegate",
+    session_id: "child-a",
+    subagent: "explore",
+    event: "tool.start",
+    data: {
+      name: "task",
+      arguments_summary: JSON.stringify({
+        subagent_type: "explore",
+        description: "Inspect parser",
+        prompt: "x".repeat(200),
+      }),
+    },
+  })
+  expect(child()?.trace).toContain("[tool] task explore · Inspect parser")
+  expect(child()?.trace).not.toContain('"prompt"')
+  expect(child()?.description).toBe("Inspect parser")
+  event(store, 5, "subagent.event", {
+    task_call_id: "delegate",
+    session_id: "child-a",
+    subagent: "explore",
+    event: "tool.progress",
+    data: { tool_call_id: "call", chunk: `${"y".repeat(20_000)}last-chunk` },
+  })
+  expect(child()?.trace?.length).toBeLessThanOrEqual(ACTOR_TRACE_LIMIT)
+  expect(child()?.trace?.endsWith("last-chunk")).toBe(true)
+})
+
+test("unlinked subagent events update background actors instead of being dropped", () => {
+  const store = ready()
+  event(store, 1, "subagent.start", {
+    task_call_id: null,
+    session_id: "review-child",
+    subagent: "review",
+    description: "background review",
+  })
+  expect(store.backgroundActors()).toMatchObject([
+    {
+      id: "review-child",
+      startSeq: 1,
+      name: "review",
+      description: "background review",
+      status: "running",
+      activity: "Starting",
+    },
+  ])
+  event(store, 2, "subagent.event", {
+    task_call_id: null,
+    session_id: "review-child",
+    subagent: "review",
+    event: "tool.start",
+    data: { name: "read_file", arguments_summary: "README.md" },
+  })
+  expect(store.backgroundActors()[0]?.activity).toBe("read_file")
+  expect(store.backgroundActors()[0]?.trace).toContain("[tool] read_file README.md")
+  event(store, 3, "permission.request", {
+    request_id: "review-permission",
+    tool_call_id: "call",
+    tool: "write_file",
+    kind: "write",
+    preview: "Write notes",
+    choices: ["once", "deny"],
+    subagent: "review",
+    session_id: "review-child",
+  })
+  expect(store.backgroundActors()[0]?.activity).toBe("Waiting for permission")
+  expect(store.backgroundActors()[0]?.trace).toContain(
+    "[waiting] permission: write_file · Write notes",
+  )
+  event(store, 4, "subagent.end", {
+    task_call_id: null,
+    session_id: "review-child",
+    subagent: "review",
+    status: "completed",
+    text: "done",
+  })
+  expect(store.backgroundActors()[0]).toMatchObject({
+    status: "completed",
+    activity: "Done",
+    name: "review",
+    description: "background review",
+  })
+})
+
+test("child-attributed permissions populate attribution and record child trace", () => {
+  const store = ready()
+  event(store, 1, "message.start", { message_id: "m", role: "assistant" })
+  event(store, 2, "tool.start", { message_id: "m", tool_call_id: "delegate", name: "task" })
+  event(store, 3, "subagent.start", {
+    task_call_id: "delegate",
+    session_id: "child-a",
+    subagent: "explore",
+    description: "Inspect parser",
+  })
+  event(store, 4, "permission.request", {
+    request_id: "perm-child",
+    tool_call_id: "call-bash",
+    tool: "bash",
+    kind: "bash",
+    preview: "Run tests",
+    choices: ["once", "deny"],
+    subagent: "explore",
+    session_id: "child-a",
+    task_call_id: "delegate",
+  })
+  expect(store.permission()).toMatchObject({
+    requestId: "perm-child",
+    subagent: "explore",
+    childSessionId: "child-a",
+    taskCallId: "delegate",
+  })
+  const child = () => store.messages()[0]?.toolCalls[0]?.children?.[0]
+  expect(child()?.activity).toBe("Waiting for permission")
+  expect(child()?.trace).toContain("[waiting] permission: bash · Run tests")
+  event(store, 5, "permission.resolved", {
+    request_id: "perm-child",
+    decision: "once",
+    subagent: "explore",
+    session_id: "child-a",
+    task_call_id: "delegate",
+  })
+  expect(store.permission()).toBeNull()
+  expect(child()?.trace).toContain("[resolved] permission · once")
+  expect(child()?.activity).toBe("Working")
+})
+
+test("hydrating tool activity seeds child and unlinked traces from snapshots in start order", async () => {
+  const explore = {
+    task_call_id: "delegate",
+    session_id: "child-a",
+    subagent: "explore",
+    description: "Inspect parser",
+  }
+  const review = {
+    task_call_id: "delegate",
+    session_id: "child-b",
+    subagent: "review",
+    description: "Review diff",
+  }
+  const unlinked = {
+    task_call_id: null,
+    session_id: "review-child",
+    subagent: "review",
+    description: "background review",
+  }
+  const store = ready({
+    session: async () =>
+      session("a", {
+        last_event_seq: 10,
+        metadata: {
+          tool_activity: [
+            {
+              seq: 9,
+              type: "subagent.end",
+              data: {
+                ...explore,
+                start_seq: 4,
+                status: "completed",
+                trace: "[start] Inspect parser\n[tool] read_file\n",
+              },
+            },
+            {
+              seq: 8,
+              type: "subagent.event",
+              data: {
+                ...review,
+                start_seq: 2,
+                event: "tool.start",
+                data: { name: "grep" },
+                trace: "[start] Review diff\n[tool] grep\n",
+              },
+            },
+            {
+              seq: 10,
+              type: "subagent.end",
+              data: {
+                ...unlinked,
+                start_seq: 1,
+                status: "completed",
+                trace: "[start] background review\n",
+              },
+            },
+          ],
+        },
+      }),
+    messages: async () => ({
+      messages: [
+        {
+          id: "answer",
+          role: "assistant",
+          content: "",
+          created_at: "",
+          tool_calls: [{ id: "delegate", name: "task", arguments: {} }],
+          tool_outputs: { delegate: "delegated" },
+        },
+      ],
+    }),
+  })
+  await store.openSession("a")
+  const children = store.messages()[0]?.toolCalls[0]?.children ?? []
+  expect(children.map((child) => child.id)).toEqual(["child-b", "child-a"])
+  expect(children[0]).toMatchObject({
+    description: "Review diff",
+    startSeq: 2,
+    activity: "grep",
+    trace: "[start] Review diff\n[tool] grep\n",
+  })
+  expect(children[1]).toMatchObject({
+    description: "Inspect parser",
+    startSeq: 4,
+    status: "completed",
+    trace: "[start] Inspect parser\n[tool] read_file\n",
+  })
+  expect(store.backgroundActors()).toMatchObject([
+    {
+      id: "review-child",
+      startSeq: 1,
+      description: "background review",
+      status: "completed",
+      trace: "[start] background review\n",
+    },
+  ])
+})
+
+test("cancellation settles running child, job, and background actor display states", () => {
+  const store = ready()
+  event(store, 1, "message.start", { message_id: "m", role: "assistant" })
+  event(store, 2, "tool.start", { message_id: "m", tool_call_id: "delegate", name: "task" })
+  event(store, 3, "subagent.start", {
+    task_call_id: "delegate",
+    session_id: "child",
+    subagent: "explore",
+    description: "Inspect",
+  })
+  event(store, 4, "tool.start", { message_id: "m", tool_call_id: "shell", name: "bash" })
+  event(store, 5, "job.started", {
+    tool_call_id: "shell",
+    id: "job",
+    status: "running",
+    lines_read: 1,
+  })
+  event(store, 6, "subagent.start", {
+    task_call_id: null,
+    session_id: "review",
+    subagent: "review",
+    description: "background review",
+  })
+  event(store, 7, "cancelled", {})
+  const toolCalls = store.messages()[0]?.toolCalls ?? []
+  expect(toolCalls.find((tool) => tool.id === "delegate")?.children?.[0]?.status).toBe("cancelled")
+  expect(toolCalls.find((tool) => tool.id === "shell")?.backgroundJob?.status).toBe("cancelled")
+  expect(store.backgroundActors()[0]?.status).toBe("cancelled")
+})
+
+test("completed run.end leaves running background work active", () => {
+  const store = ready()
+  event(store, 1, "message.start", { message_id: "m", role: "assistant" })
+  event(store, 2, "tool.start", { message_id: "m", tool_call_id: "delegate", name: "task" })
+  event(store, 3, "subagent.start", {
+    task_call_id: "delegate",
+    session_id: "child",
+    subagent: "explore",
+    description: "Inspect",
+  })
+  event(store, 4, "tool.end", {
+    message_id: "m",
+    tool_call_id: "delegate",
+    status: "ok",
+    output: "started",
+  })
+  event(store, 5, "tool.start", { message_id: "m", tool_call_id: "shell", name: "bash" })
+  event(store, 6, "job.started", {
+    tool_call_id: "shell",
+    id: "job",
+    status: "running",
+    lines_read: 1,
+  })
+  event(store, 7, "subagent.start", {
+    task_call_id: null,
+    session_id: "review",
+    subagent: "review",
+    description: "background review",
+  })
+  event(store, 8, "run.end", { reason: "completed" })
+  const toolCalls = store.messages()[0]?.toolCalls ?? []
+  expect(toolCalls.find((tool) => tool.id === "delegate")?.children?.[0]?.status).toBe("running")
+  expect(toolCalls.find((tool) => tool.id === "shell")?.backgroundJob?.status).toBe("running")
+  expect(store.backgroundActors()[0]?.status).toBe("running")
 })
 
 test("cancel reconciles a lost terminal event using the daemon's live session status", async () => {

@@ -296,7 +296,9 @@ export function ToolCard(props: { tool: ToolView; diff?: DiffBlock; alternate?: 
         {(child) => (
           <ActorDetail
             id={`${props.tool.id}-${child().id}`}
-            label={`${child().name} · ${child().activity}`}
+            label={[child().name, child().description, child().activity]
+              .filter(Boolean)
+              .join(" · ")}
             status={child().status}
             detail={child().trace}
             width={bodyWidth()}

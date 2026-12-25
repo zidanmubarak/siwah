@@ -1,4 +1,5 @@
 import { sanitizeTerminalText } from "./terminalText"
+import { toolCallSummary } from "./util"
 
 /** Bounded, read-only presentation of actual child/job events. */
 export const ACTOR_TRACE_LIMIT = 8_000
@@ -13,6 +14,13 @@ export function boundedActorText(value: string): string {
   return prefix + value.slice(-(ACTOR_TRACE_LIMIT - prefix.length)).replace(/^[\uDC00-\uDFFF]/, "")
 }
 
+export function appendActorTrace(previous: string, entry: string): string {
+  if (!entry) return previous
+  return boundedActorText(
+    `${previous}${previous && !previous.endsWith("\n") ? "\n" : ""}${entry}\n`,
+  )
+}
+
 export function childTrace(previous: string, type: string, data: Record<string, unknown>): string {
   let entry = ""
   if (type === "subagent.start")
@@ -23,9 +31,14 @@ export function childTrace(previous: string, type: string, data: Record<string, 
     if (summary && !previous.trimEnd().endsWith(summary)) entry += `\n${summary}`
   } else if (type === "message.delta") {
     return boundedActorText(previous + actorText(data.text))
+  } else if (type === "tool.progress") {
+    const chunk = actorText(data.chunk)
+    return chunk ? boundedActorText(previous + chunk) : previous
   } else if (type === "message.start" && data.role === "assistant") entry = "[working]"
   else if (type === "tool.start") {
-    entry = `[tool] ${actorText(data.name)} ${actorText(data.arguments_summary)}`.trimEnd()
+    const name = actorText(data.name)
+    const summary = sanitizeTerminalText(toolCallSummary(name, actorText(data.arguments_summary)))
+    entry = `[tool] ${name} ${summary}`.trimEnd()
   } else if (type === "tool.end") {
     entry = `[${actorText(data.status) || "finished"}] ${actorText(data.name)}`
     const detail = actorText(data.error) || actorText(data.output_summary)
@@ -37,7 +50,5 @@ export function childTrace(previous: string, type: string, data: Record<string, 
   } else if (type === "error") entry = `[error] ${actorText(data.message) || actorText(data.code)}`
   else if (type === "budget.extended") entry = `[budget] ${Number(data.new_limit) || 0} steps`
   if (!entry) return previous
-  return boundedActorText(
-    `${previous}${previous && !previous.endsWith("\n") ? "\n" : ""}${entry}\n`,
-  )
+  return appendActorTrace(previous, entry)
 }

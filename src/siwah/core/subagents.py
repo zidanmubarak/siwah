@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import json
 from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -24,6 +25,11 @@ from .task_budget import TaskBudget
 PermissionResolver = Callable[[PermissionRequest, str], Awaitable[Approval]]
 EventSink = Callable[[str, dict[str, Any]], Awaitable[None]]
 BackgroundTracker = Callable[[asyncio.Task[Any]], None]
+# Runtime question callbacks emit on the parent stream; carry child identity
+# across that callback so question events stay attributable.
+question_attribution: ContextVar[dict[str, str] | None] = ContextVar(
+    "siwah_question_attribution", default=None
+)
 
 READ_ONLY_TOOLS = {
     "read_file",
@@ -473,8 +479,13 @@ class SubagentManager:
         }
 
         async def child_emit(event: str, data: dict[str, Any]) -> None:
-            if event in {"permission.request", "permission.resolved"}:
-                # The UI resolves permissions by request ID on the parent stream.
+            if event in {
+                "permission.request",
+                "permission.resolved",
+                "question.request",
+                "question.resolved",
+            }:
+                # The UI resolves permissions and questions by request ID on the parent stream.
                 payload = dict(data)
                 payload.setdefault("session_id", child.id)
                 payload["subagent"] = spec.name
@@ -487,6 +498,20 @@ class SubagentManager:
                 {**child_identity, "event": event, "data": data},
             )
 
+        async def child_ask_user(question: Any, tool_call_id: str | None) -> str | None:
+            if self.ask_user is None:
+                return None
+            attribution = {
+                "subagent": spec.name,
+                "session_id": child.id,
+                **({"task_call_id": task_call_id} if task_call_id else {}),
+            }
+            token = question_attribution.set(attribution)
+            try:
+                return await self.ask_user(question, tool_call_id)
+            finally:
+                question_attribution.reset(token)
+
         loop = AgentLoop(config=child_config, store=self.store, router=self.router, tools=tools)
 
         async def execute() -> SubagentResult:
@@ -497,7 +522,7 @@ class SubagentManager:
                         child_prompt,
                         emit=child_emit,
                         permission_resolver=self.permission_resolver,
-                        ask_user=self.ask_user,
+                        ask_user=child_ask_user if self.ask_user is not None else None,
                         model_override=model,
                         role=spec.role,
                         max_steps=step_limit,
