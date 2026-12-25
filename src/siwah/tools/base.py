@@ -177,7 +177,7 @@ class ToolRegistry:
             result = result.model_copy(update={"output": annotated, "data": data})
             if context.emit is not None:
                 await context.emit("security.taint", event)
-        limit = context.agent_config.tool_output_limit
+        limit = min(context.agent_config.tool_output_limit, MAX_INLINE_TOOL_OUTPUT_CHARS)
         if len(result.output) > limit:
             from ..core.context import summarize_text, write_tool_output
 
@@ -195,6 +195,9 @@ class ToolRegistry:
                 summary = full[:limit] + f"\n... truncated {len(full) - limit} characters"
             result = result.model_copy(update={"output": summary, "data": data})
         return result
+
+
+MAX_INLINE_TOOL_OUTPUT_CHARS = 24_000
 
 
 def object_schema(properties: dict[str, Any], required: list[str] | None = None) -> dict[str, Any]:

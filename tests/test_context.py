@@ -10,17 +10,26 @@ import pytest
 
 from siwah.config import AgentConfig, ContextConfig, PermissionsConfig
 from siwah.core.context import (
+    DEFAULT_EFFECTIVE_CONTEXT_WINDOW,
     STUB_PREFIX,
     ContextManager,
     compaction_prompt,
     context_tokens,
     estimate_image_tokens,
+    estimate_tokens,
     fallback_summary,
     is_stub,
     prune_tool_messages,
 )
 from siwah.core.storage import Store
-from siwah.core.types import Message, MessageAttachment, StreamOutcome, ToolCall, Usage
+from siwah.core.types import (
+    Message,
+    MessageAttachment,
+    ModelInfo,
+    StreamOutcome,
+    ToolCall,
+    Usage,
+)
 from siwah.permissions.policy import Approval, PermissionRequest
 from siwah.tools.base import Tool, ToolContext, ToolRegistry, ToolResult
 from siwah.tools.output import ToolOutputTool
@@ -90,6 +99,29 @@ def test_large_output_is_offloaded_and_reopened(tmp_path: Path):
     store.close()
 
 
+def test_large_output_is_bounded_inline_even_with_large_config(tmp_path: Path):
+    class HugeOutputTool(Tool):
+        name = "huge_output"
+        description = "Return a huge result."
+        kind = "read"
+        parameters = {"type": "object", "properties": {}}
+
+        async def run(self, context: ToolContext, **arguments):
+            return ToolResult.success("x" * 30_000)
+
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    store = Store(tmp_path / "state.db")
+    context = _context(workspace, store=store, tool_call_id="call_huge")
+    context.agent_config = context.agent_config.model_copy(update={"tool_output_limit": 100_000})
+    result = asyncio.run(ToolRegistry([HugeOutputTool()]).execute("huge_output", context, {}))
+    assert result.ok
+    assert len(result.output) < 10_000
+    assert "handle=call_huge" in result.output
+    assert result.data and result.data.get("full_output") == "x" * 30_000
+    store.close()
+
+
 def test_prune_tool_messages_keeps_recent_results():
     messages = [
         Message(role="tool", content="old-1", tool_call_id="call_1"),
@@ -151,8 +183,9 @@ def test_prune_tool_messages_shrinks_old_args_and_images():
     assert "old-shot.png" in (messages[0].content or "")
     assert "earlier image omitted" in (messages[0].content or "")
     old_args = messages[1].tool_calls[0].arguments
-    assert old_args == {"_pruned": True}
+    assert old_args == {"_pruned": True, "path": "a.js"}
     assert messages[1].tool_calls[0].raw_arguments is None
+    assert "write_file a.js" in (messages[2].content or "")
     assert messages[4].tool_calls[0].arguments["content"] == large
     assert messages[5].content == "recent-result"
     assert messages[7].attachments and messages[7].attachments[0].name == "latest.png"
@@ -199,11 +232,49 @@ def test_max_context_tokens_caps_advertised_model_window(config, store, sample_r
     assert loop._context_limit("mock/model-a", None) == 1000
 
 
-def test_default_context_limit_uses_provider_window(config, store, sample_repo, monkeypatch):
+def test_default_context_limit_caps_large_provider_window(config, store, sample_repo, monkeypatch):
     assert config.context.max_context_tokens is None
     loop = make_loop(config, store, ScriptedAdapter([], config.providers["mock"]))
     monkeypatch.setattr(loop, "_context_window", lambda _model: 1_000_000)
-    assert loop._context_limit("mock/model-a", None) == 1_000_000
+    assert loop._context_limit("mock/model-a", None) == DEFAULT_EFFECTIVE_CONTEXT_WINDOW
+
+
+def test_default_context_limit_uses_smaller_provider_window_and_fallback(
+    config, store, sample_repo, monkeypatch
+):
+    loop = make_loop(config, store, ScriptedAdapter([], config.providers["mock"]))
+    monkeypatch.setattr(loop, "_context_window", lambda _model: 32_000)
+    assert loop._context_limit("mock/model-a", None) == 32_000
+    monkeypatch.setattr(loop, "_context_window", lambda _model: None)
+    assert loop._context_limit("mock/model-a", None) == DEFAULT_EFFECTIVE_CONTEXT_WINDOW
+
+
+@pytest.mark.asyncio
+async def test_warm_catalog_loads_openai_chat_context_window(config, store, sample_repo):
+    class CatalogAdapter(ScriptedAdapter):
+        def __init__(self, provider_config):
+            super().__init__([], provider_config)
+            self._models: dict[str, ModelInfo] = {}
+
+        async def list_models(self) -> list[ModelInfo]:
+            model = ModelInfo(
+                id="model-a",
+                name="Model A",
+                context_window=1_000_000,
+                max_output=8_000,
+                supports_tools=True,
+            )
+            self._models = {model.id: model}
+            return [model]
+
+        def cached_model(self, model: str) -> ModelInfo | None:
+            return self._models.get(model)
+
+    adapter = CatalogAdapter(config.providers["mock"])
+    loop = make_loop(config, store, adapter)
+    await loop._warm_catalog("mock/model-a")
+    assert loop._context_window("mock/model-a") == 1_000_000
+    assert loop._context_limit("mock/model-a", None) == DEFAULT_EFFECTIVE_CONTEXT_WINDOW
 
 
 @pytest.mark.asyncio
@@ -384,6 +455,103 @@ def test_keep_recent_tool_results_uses_budget_working_set(config):
     manager = ContextManager(config.context)
     assert manager.prune(messages, context_window=1_000_000) == 0
     assert all(not is_stub(message.content) for message in messages)
+
+
+def test_context_manager_limits_working_set_for_large_window():
+    manager = ContextManager(ContextConfig(keep_recent_tool_results=8))
+    messages = [
+        Message(role="tool", content="x" * 4000, tool_call_id=f"call_{index}")
+        for index in range(60)
+    ]
+    pruned = manager.prune(messages, context_window=1_000_000)
+    inline = [message for message in messages if not is_stub(message.content)]
+    assert pruned == 28
+    assert len(inline) == 32
+    assert sum(estimate_tokens(message.content or "") for message in inline) <= int(
+        DEFAULT_EFFECTIVE_CONTEXT_WINDOW * 0.22
+    )
+
+
+def test_context_manager_prunes_count_in_batches():
+    manager = ContextManager(ContextConfig(keep_recent_tool_results=8))
+    messages = [
+        Message(role="tool", content="ok", tool_call_id=f"call_{index}") for index in range(66)
+    ]
+    assert manager.prune(messages, context_window=1_000_000) == 34
+    assert len([message for message in messages if not is_stub(message.content)]) == 32
+    messages.append(Message(role="tool", content="ok", tool_call_id="call_66"))
+    assert manager.prune(messages, context_window=1_000_000) == 0
+
+
+def test_prune_preserves_path_and_bounds_large_write_arguments():
+    manager = ContextManager(ContextConfig(keep_recent_tool_results=4))
+    large = "x" * 40_000
+    messages = [
+        Message(
+            role="assistant",
+            tool_calls=[
+                ToolCall(
+                    id="call_big",
+                    name="write_file",
+                    arguments={"path": "src/app.js", "content": large},
+                    raw_arguments=json.dumps({"path": "src/app.js", "content": large}),
+                )
+            ],
+        ),
+        Message(role="tool", content="Wrote src/app.js", tool_call_id="call_big"),
+    ]
+    assert manager.prune(messages, context_window=DEFAULT_EFFECTIVE_CONTEXT_WINDOW) == 0
+    assert messages[0].tool_calls[0].arguments == {"_pruned": True, "path": "src/app.js"}
+    assert messages[0].tool_calls[0].raw_arguments is None
+    assert messages[1].content == "Wrote src/app.js"
+
+
+def test_context_tokens_counts_replayed_reasoning_and_provider_items():
+    plain = Message(role="assistant", content="ok")
+    thinking = Message(
+        role="assistant",
+        content="ok",
+        provider_items=[{"type": "thinking", "thinking": "t" * 4000, "signature": "s" * 200}],
+    )
+    assert context_tokens([thinking], system_prompt="", tools=[]) > (
+        context_tokens([plain], system_prompt="", tools=[]) + 900
+    )
+    reasoning = Message(role="assistant", content="ok", reasoning="r" * 4000)
+    without = context_tokens([reasoning], system_prompt="", tools=[])
+    with_reasoning = context_tokens([reasoning], system_prompt="", tools=[], include_reasoning=True)
+    assert with_reasoning - without >= 1000
+
+
+def test_fallback_summary_keeps_files_after_pruning():
+    messages = [
+        Message(role="user", content="Rewrite the app"),
+        Message(
+            role="assistant",
+            tool_calls=[
+                ToolCall(
+                    id="call_write",
+                    name="write_file",
+                    arguments={"path": "src/a.js", "content": "x" * 4000},
+                )
+            ],
+        ),
+        Message(role="tool", content="Wrote src/a.js", tool_call_id="call_write"),
+        Message(
+            role="assistant",
+            tool_calls=[
+                ToolCall(
+                    id="call_edit",
+                    name="edit_file",
+                    arguments={"path": "src/b.js", "old_string": "a" * 100, "new_string": "b"},
+                )
+            ],
+        ),
+        Message(role="tool", content="Edited src/b.js", tool_call_id="call_edit"),
+    ]
+    assert prune_tool_messages(messages, keep_recent=0) == 2
+    summary = fallback_summary(messages)
+    assert "src/a.js" in summary
+    assert "src/b.js" in summary
 
 
 @pytest.mark.asyncio

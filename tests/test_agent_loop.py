@@ -615,6 +615,9 @@ async def test_todos_survive_across_runs_and_are_restored(config, store: Store, 
     )
     assert "Restored todo list" in system
     assert "2 todo items" in system
+    assert "first item" in system
+    assert "second item" in system
+    assert "Preserve these ids and unfinished items" in system
     assert any(event_type == "todo.update" for event_type, _data in events)
     todos = session_todos(store, session.id)
     assert [item["content"] for item in todos] == ["first item", "second item"]
@@ -683,7 +686,7 @@ async def test_completion_gate_requires_todo_reconciliation(
 
 
 @pytest.mark.asyncio
-async def test_completion_reconciles_last_in_progress_todo(config, store: Store, sample_repo: Path):
+async def test_completion_does_not_promote_unfinished_todo(config, store: Store, sample_repo: Path):
     config = config.model_copy(
         update={"agent": config.agent.model_copy(update={"max_completion_nudges": 1})}
     )
@@ -717,7 +720,29 @@ async def test_completion_reconciles_last_in_progress_todo(config, store: Store,
     )
     assert result.error is None
     todos = session_todos(store, session.id)
-    assert todos[0]["status"] == "done"
+    assert todos[0]["status"] == "in_progress"
+
+
+@pytest.mark.asyncio
+async def test_completed_run_emits_empty_todo_sync(config, store: Store, sample_repo: Path):
+    adapter = ScriptedAdapter([outcome(text="Done.")], config.providers["mock"])
+    loop = make_loop(config, store, adapter)
+    session = store.create_session(cwd=str(sample_repo), model="mock/model-a")
+    events: list[tuple[str, dict]] = []
+
+    async def emit(event_type: str, data: dict) -> None:
+        events.append((event_type, data))
+
+    result = await loop.run(
+        session,
+        "hello",
+        emit=emit,
+        permission_resolver=approve_all(),
+        extend_budget=True,
+    )
+    assert result.error is None
+    todo_events = [data for event_type, data in events if event_type == "todo.update"]
+    assert todo_events and todo_events[-1]["items"] == []
 
 
 async def test_alternating_successful_reads_trigger_stall_guard(config, store, sample_repo):

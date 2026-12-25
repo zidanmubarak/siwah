@@ -18,6 +18,15 @@ from .types import Message, ToolSpec
 STUB_PREFIX = "[tool output omitted from context; handle="
 IMAGE_HISTORY_USER_MESSAGES = 3
 OMITTED_IMAGE_PREFIX = "[earlier image omitted from context; re-paste if needed:"
+# Large advertised windows do not mean every token is cheap to resend. When the
+# user has not configured a cap, bound working context so pruning and
+# compaction still run on long sessions without waiting for a 1M-token model.
+DEFAULT_EFFECTIVE_CONTEXT_WINDOW = 150_000
+# Historical tool-call arguments (for example a full write_file payload) can be
+# enormous even when the tool result itself is a short confirmation. Keep only
+# tiny provenance metadata once an argument block crosses this threshold.
+MAX_INLINE_TOOL_ARGUMENT_TOKENS = 2_000
+_PRUNED_ARG_KEYS = ("path", "file", "target")
 # Keep a working set of recent tool results proportional to the context budget.
 # The count setting is a floor, not a trigger: pruning runs in cache-friendly
 # batches only after inline results exceed the high watermark and stops at the
@@ -25,6 +34,17 @@ OMITTED_IMAGE_PREFIX = "[earlier image omitted from context; re-paste if needed:
 TOOL_PRUNE_HIGH_RATIO = 0.35
 TOOL_PRUNE_LOW_RATIO = 0.22
 MIN_INLINE_TOOL_RESULTS = 64
+
+
+def effective_context_window(provider_window: int | None, configured: int | None) -> int:
+    """Resolve the context budget used for pruning, compaction, and meters."""
+
+    window = provider_window if provider_window and provider_window > 0 else None
+    if configured is not None and configured > 0:
+        return min(window, configured) if window else configured
+    if window:
+        return min(window, DEFAULT_EFFECTIVE_CONTEXT_WINDOW)
+    return DEFAULT_EFFECTIVE_CONTEXT_WINDOW
 
 
 def estimate_tokens(value: str) -> int:
@@ -90,12 +110,45 @@ def estimate_image_tokens(attachment: object) -> int:
     return max(64, min(1105, len(data) // 256))
 
 
-def tool_stub(tool_call_id: str) -> str:
-    return f"{STUB_PREFIX}{tool_call_id}] Use tool_output to reopen it."
+def tool_stub(tool_call_id: str, detail: str = "") -> str:
+    suffix = f" {detail}." if detail else ""
+    return f"{STUB_PREFIX}{tool_call_id}]{suffix} Use tool_output to reopen it."
 
 
 def is_stub(content: str | None) -> bool:
     return bool(content and content.startswith(STUB_PREFIX))
+
+
+def _pruned_arguments(arguments: dict[str, object]) -> dict[str, object]:
+    """Keep small provenance fields when redacting a historical tool call."""
+
+    pruned: dict[str, object] = {"_pruned": True}
+    if isinstance(arguments, dict):
+        for key in _PRUNED_ARG_KEYS:
+            value = arguments.get(key)
+            if isinstance(value, str) and value:
+                pruned[key] = value[:500]
+    return pruned
+
+
+def _tool_call_details(messages: list[Message]) -> dict[str, str]:
+    details: dict[str, str] = {}
+    for message in messages:
+        if message.role != "assistant":
+            continue
+        for call in message.tool_calls:
+            arguments = call.arguments if isinstance(call.arguments, dict) else {}
+            path = next(
+                (
+                    arguments.get(key)
+                    for key in _PRUNED_ARG_KEYS
+                    if isinstance(arguments.get(key), str) and arguments.get(key)
+                ),
+                "",
+            )
+            detail = f"{call.name} {path}" if path else call.name
+            details[call.id] = detail[:240]
+    return details
 
 
 def _prune_tool_call_arguments(messages: list[Message], pruned_ids: set[str]) -> None:
@@ -103,8 +156,9 @@ def _prune_tool_call_arguments(messages: list[Message], pruned_ids: set[str]) ->
 
     Tool-call arguments are resent on every request. Keeping even a clipped
     copy of hundreds of historical arguments is a large silent prompt cost, and
-    the model rarely benefits from those fragments. A tiny marker preserves the
-    call structure while letting the provider protocol stay valid.
+    the model rarely benefits from those fragments. Preserve the call's file
+    path metadata so the transcript still records which files were created or
+    edited after pruning and compaction.
     """
 
     if not pruned_ids:
@@ -115,8 +169,33 @@ def _prune_tool_call_arguments(messages: list[Message], pruned_ids: set[str]) ->
         for call in message.tool_calls:
             if call.id not in pruned_ids:
                 continue
-            call.arguments = {"_pruned": True}
+            call.arguments = _pruned_arguments(call.arguments)
             call.raw_arguments = None
+
+
+def _prune_large_tool_call_arguments(
+    messages: list[Message], *, max_tokens: int = MAX_INLINE_TOOL_ARGUMENT_TOKENS
+) -> int:
+    """Shrink oversized historical tool arguments even when results are inline."""
+
+    changed = 0
+    for message in messages:
+        if message.role != "assistant" or not message.tool_calls:
+            continue
+        for call in message.tool_calls:
+            arguments = call.arguments if isinstance(call.arguments, dict) else {}
+            raw = call.raw_arguments
+            serialized = (
+                raw
+                if isinstance(raw, str) and raw
+                else json.dumps(arguments, ensure_ascii=False, separators=(",", ":"))
+            )
+            if estimate_tokens(serialized) <= max_tokens:
+                continue
+            call.arguments = _pruned_arguments(arguments)
+            call.raw_arguments = None
+            changed += 1
+    return changed
 
 
 def _prune_old_images(messages: list[Message]) -> None:
@@ -144,12 +223,13 @@ def _prune_old_images(messages: list[Message]) -> None:
 
 
 def _apply_tool_prune(messages: list[Message], prune: list[int]) -> int:
+    details = _tool_call_details(messages)
     pruned_ids: set[str] = set()
     for index in prune:
         message = messages[index]
         call_id = message.tool_call_id or f"tool_{index}"
         pruned_ids.add(call_id)
-        message.content = tool_stub(call_id)
+        message.content = tool_stub(call_id, details.get(call_id, ""))
     _prune_tool_call_arguments(messages, pruned_ids)
     _prune_old_images(messages)
     return len(prune)
@@ -172,6 +252,7 @@ def prune_tool_messages(
     Returns the number of tool messages pruned.
     """
 
+    _prune_large_tool_call_arguments(messages)
     indexes = [
         index
         for index, message in enumerate(messages)
@@ -202,6 +283,7 @@ def prune_tool_messages_to_budget(
     bounds pathological runs of tiny results.
     """
 
+    _prune_large_tool_call_arguments(messages)
     inline = [
         (index, estimate_tokens(message.content or ""))
         for index, message in enumerate(messages)
@@ -214,6 +296,9 @@ def prune_tool_messages_to_budget(
     high_tokens = max(1, int(context_window * TOOL_PRUNE_HIGH_RATIO))
     low_tokens = max(1, int(context_window * TOOL_PRUNE_LOW_RATIO))
     count_cap = max(MIN_INLINE_TOOL_RESULTS, keep * 4)
+    # Leave headroom below a count-triggered batch so tiny results do not cause
+    # pruning (and a prompt-cache prefix mutation) on every few new results.
+    low_count = max(keep, count_cap // 2) if count_cap > keep else keep
     total_tokens = sum(tokens for _, tokens in inline)
     if total_tokens <= high_tokens and len(inline) <= count_cap:
         _prune_old_images(messages)
@@ -224,7 +309,7 @@ def prune_tool_messages_to_budget(
     for index, tokens in inline:
         if remaining_count <= keep:
             break
-        if remaining_tokens <= low_tokens and remaining_count <= count_cap:
+        if remaining_tokens <= low_tokens and remaining_count <= low_count:
             break
         prune.append(index)
         remaining_tokens -= tokens
@@ -245,6 +330,7 @@ def context_tokens(
     *,
     system_prompt: str,
     tools: list[ToolSpec],
+    include_reasoning: bool = False,
 ) -> int:
     total = estimate_tokens(system_prompt)
     total += sum(
@@ -260,8 +346,20 @@ def context_tokens(
             for item in message.attachments
             if item.mime.startswith("image/")
         )
+        if include_reasoning and message.reasoning:
+            total += estimate_tokens(message.reasoning)
+        for item in message.provider_items:
+            if isinstance(item, dict) and item.get("type") in {"reasoning", "thinking"}:
+                total += estimate_tokens(
+                    json.dumps(item, ensure_ascii=False, separators=(",", ":"))
+                )
         for call in message.tool_calls:
-            total += estimate_tokens(json.dumps(call.arguments, ensure_ascii=False))
+            serialized = (
+                call.raw_arguments
+                if isinstance(call.raw_arguments, str) and call.raw_arguments
+                else json.dumps(call.arguments, ensure_ascii=False)
+            )
+            total += estimate_tokens(serialized)
     return total
 
 
@@ -299,7 +397,7 @@ def fallback_summary(messages: list[Message], todo_text: str = "") -> str:
         "## Decisions",
         "\n".join(f"- {item}" for item in decisions[-6:]) or "(none)",
         "## Files touched",
-        "\n".join(f"- {item}" for item in sorted(files)[:30]) or "(none)",
+        "\n".join(f"- {item}" for item in sorted(files)[:60]) or "(none)",
         "## Todos",
         todo_text.strip() or "(none)",
         "## Open errors",
@@ -337,30 +435,97 @@ def parse_summary_sections(text: str) -> dict[str, str]:
     return sections
 
 
+def _parse_previous_summary(previous: str) -> tuple[str, dict[str, str]]:
+    """Split a stored summary into legacy prior text and canonical sections."""
+
+    text = (previous or "").strip()
+    if not text:
+        return "", {}
+    matches = list(_HEADING.finditer(text))
+    if not matches:
+        return text, {}
+    prior_parts: list[str] = []
+    preamble = text[: matches[0].start()].strip()
+    if preamble:
+        prior_parts.append(preamble)
+    sections: dict[str, str] = {}
+    for index, match in enumerate(matches):
+        title = match.group(1).strip()
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
+        body = text[match.end() : end].strip()
+        canonical = _SECTION_ALIASES.get(title.casefold())
+        if canonical is not None:
+            if body:
+                sections[canonical] = body
+            continue
+        if title.casefold() == "previous context" and body and not _HEADING.search(body):
+            prior_parts.append(body)
+    return "\n\n".join(prior_parts).strip(), sections
+
+
+def _merge_section(name: str, prior: str, current: str) -> str:
+    previous_body = (prior or "").strip()
+    current_body = (current or "").strip()
+    placeholders = {"", "(none)", "(not captured)"}
+    if previous_body in placeholders:
+        return current_body
+    if current_body in placeholders:
+        if name == "Todos":
+            return current_body
+        return previous_body
+    if previous_body == current_body or previous_body in current_body:
+        return current_body
+    if current_body in previous_body:
+        return previous_body
+    if name in {"Decisions", "Files touched", "Open errors"}:
+        lines: list[str] = []
+        seen: set[str] = set()
+        for line in [*previous_body.splitlines(), *current_body.splitlines()]:
+            key = line.strip()
+            if not key or key in seen:
+                continue
+            seen.add(key)
+            lines.append(line)
+        if name == "Decisions":
+            lines = lines[-20:]
+        elif name == "Files touched":
+            lines = lines[-60:]
+        else:
+            lines = lines[-10:]
+        return "\n".join(lines)
+    # Todos reflect the current session state; Goal prefers the latest summary.
+    return current_body
+
+
 def merge_compaction_summary(
     candidate: str, fallback: str, *, previous: str = ""
 ) -> tuple[str, list[str]]:
     """Validate a model summary against required sections and merge fallbacks.
 
-    Missing sections are filled from the deterministic fallback. Prior
-    compaction context is always preserved verbatim and prepended.
+    Missing sections are filled from the deterministic fallback. Prior summary
+    sections are merged into the canonical sections (so repeated compactions do
+    not nest `## Previous context` headers or duplicate the transcript summary);
+    legacy free-text prior context is preserved under one `## Previous context`.
     """
 
     fallback_sections = parse_summary_sections(fallback)
     candidate_sections = parse_summary_sections(candidate)
+    prior_text, prior_sections = _parse_previous_summary(previous)
     missing: list[str] = []
-    parts: list[str] = []
+    sections: dict[str, str] = {}
     for name in SUMMARY_SECTIONS:
         body = (candidate_sections.get(name) or "").strip()
         if not body:
             missing.append(name)
             body = (fallback_sections.get(name) or "").strip()
+        sections[name] = _merge_section(name, prior_sections.get(name, ""), body)
+    parts: list[str] = []
+    if prior_text:
+        parts.append(f"## Previous context\n{prior_text}")
+    for name in SUMMARY_SECTIONS:
+        body = sections.get(name) or ""
         parts.append(f"## {name}\n{body or '(none)'}")
-    merged = "\n\n".join(parts)
-    prior = (previous or "").strip()
-    if prior:
-        merged = f"## Previous context\n{prior}\n\n{merged}"
-    return merged, missing
+    return "\n\n".join(parts), missing
 
 
 def fit_summary(summary: str, limit: int) -> str:
@@ -370,56 +535,61 @@ def fit_summary(summary: str, limit: int) -> str:
         return summary[: max(0, limit)]
     if limit < 64:
         return summary[:limit]
-    value = summary
-    trimmable = (
-        "Decisions",
-        "Files touched",
-        "Open errors",
-        "Todos",
-        "Goal",
-    )
+
+    blocks: list[tuple[str, str]] = []
+    matches = list(_HEADING.finditer(summary))
+    if matches and matches[0].start() > 0:
+        preamble = summary[: matches[0].start()].strip()
+        if preamble:
+            blocks.append(("", preamble))
+    for index, match in enumerate(matches):
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(summary)
+        blocks.append((match.group(1).strip(), summary[match.end() : end].strip()))
 
     def render() -> str:
-        blocks: list[str] = []
-        matches = list(_HEADING.finditer(value))
-        if matches and matches[0].start() > 0:
-            preamble = value[: matches[0].start()].strip()
-            if preamble:
-                blocks.append(preamble)
-        for index, match in enumerate(matches):
-            end = matches[index + 1].start() if index + 1 < len(matches) else len(value)
-            body = value[match.end() : end].strip()
-            blocks.append(f"{match.group(0).strip()}\n{body}".strip())
-        return "\n\n".join(blocks)
+        rendered: list[str] = []
+        for title, body in blocks:
+            if not title:
+                if body:
+                    rendered.append(body)
+                continue
+            rendered.append(f"## {title}\n{body}".strip())
+        return "\n\n".join(rendered)
 
-    for _ in range(200):
+    trim_order = (
+        "previous context",
+        "decisions",
+        "files touched",
+        "open errors",
+        "todos",
+        "goal",
+    )
+    for _ in range(400):
         rendered = render()
         if len(rendered) <= limit:
             return rendered
         changed = False
-        sections = parse_summary_sections(value)
-        for name in trimmable:
-            body = sections.get(name, "")
+        for wanted in trim_order:
+            target_index = next(
+                (
+                    index
+                    for index, (title, _body) in enumerate(blocks)
+                    if title.casefold() == wanted
+                ),
+                None,
+            )
+            if target_index is None:
+                continue
+            title, body = blocks[target_index]
             lines = body.splitlines()
             if len(lines) > 1:
-                sections[name] = "\n".join(lines[1:]).strip()
+                body = "\n".join(lines[1:]).strip()
                 changed = True
             elif len(body) > 8:
-                sections[name] = body[: max(4, len(body) // 2)].rstrip() + " …"
+                body = body[: max(4, len(body) // 2)].rstrip() + " …"
                 changed = True
             if changed:
-                previous_match = re.search(
-                    r"(?ms)^## Previous context\s*$\n?(.*?)(?=^## |\Z)", value
-                )
-                rebuilt: list[str] = []
-                if previous_match:
-                    prior_text = previous_match.group(1).strip()
-                    if prior_text:
-                        rebuilt.append(f"## Previous context\n{prior_text}")
-                for section_name in SUMMARY_SECTIONS:
-                    if section_name in sections:
-                        rebuilt.append(f"## {section_name}\n{sections[section_name] or '(none)'}")
-                value = "\n\n".join(rebuilt)
+                blocks[target_index] = (title, body)
                 break
         if not changed:
             break
@@ -436,6 +606,8 @@ def compaction_prompt(
 
     chunks: list[str] = []
     for message in messages:
+        if message.role == "system" and (message.content or "").startswith("[compacted context]"):
+            continue
         content = redact_secrets(message.content or "")
         if message.tool_calls:
             calls = ", ".join(
@@ -484,10 +656,14 @@ class ContextManager:
     def __init__(self, config: ContextConfig) -> None:
         self.config = config
 
+    def effective_window(self, context_window: int | None) -> int:
+        return effective_context_window(context_window, self.config.max_context_tokens)
+
     def prune(self, messages: list[Message], *, context_window: int | None = None) -> int:
         keep = self.config.keep_recent_tool_results
-        if context_window and context_window > 0:
-            return prune_tool_messages_to_budget(messages, keep, context_window=context_window)
+        window = self.effective_window(context_window)
+        if window and window > 0:
+            return prune_tool_messages_to_budget(messages, keep, context_window=window)
         # Unknown provider window: do not fall back to aggressive count pruning,
         # which destroys working memory on large refactors. Keep a generous
         # safety floor and only prune extreme transcript sizes.
@@ -507,6 +683,7 @@ class ContextManager:
         context_window: int | None,
         pruned: int = 0,
         compacted: bool = False,
+        include_reasoning: bool = False,
     ) -> ContextState:
         countable = messages
         if (
@@ -517,12 +694,20 @@ class ContextManager:
             # The system prompt is passed separately; counting the identical
             # leading message again inflated every context reading.
             countable = messages[1:]
-        tokens = context_tokens(countable, system_prompt=system_prompt, tools=tools)
-        percent = round(min(100.0, tokens / context_window * 100.0), 2) if context_window else None
+        tokens = context_tokens(
+            countable,
+            system_prompt=system_prompt,
+            tools=tools,
+            include_reasoning=include_reasoning,
+        )
+        window = self.effective_window(context_window)
+        percent = round(min(100.0, tokens / window * 100.0), 2) if window else None
         return ContextState(tokens=tokens, percent=percent, pruned=pruned, compacted=compacted)
 
     def should_compact(self, tokens: int, context_window: int | None) -> bool:
-        return should_compact(tokens, context_window, self.config.auto_compact_percent)
+        return should_compact(
+            tokens, self.effective_window(context_window), self.config.auto_compact_percent
+        )
 
     def apply_summary(
         self, messages: list[Message], summary: str, *, keep_recent: int | None = None
@@ -579,11 +764,13 @@ def summarize_text(value: str, limit: int = 4000) -> str:
 
 
 __all__ = [
+    "DEFAULT_EFFECTIVE_CONTEXT_WINDOW",
     "ContextManager",
     "ContextState",
     "SUMMARY_SECTIONS",
     "compaction_prompt",
     "context_tokens",
+    "effective_context_window",
     "estimate_tokens",
     "fallback_summary",
     "fit_summary",

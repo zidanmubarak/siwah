@@ -27,6 +27,7 @@ from ..core.background import BackgroundResult, render_background_result
 from ..core.checkpoints import CheckpointError, CheckpointManager
 from ..core.context import (
     compaction_prompt,
+    effective_context_window,
     estimate_tokens,
     fallback_summary,
     fit_summary,
@@ -1164,12 +1165,9 @@ class DaemonRuntime:
 
     def usage(self, session: Session) -> dict[str, Any]:
         totals = self.store.usage_totals(session.id)
-        context_window = self._context_window(session.model)
-        configured = self.config.context.max_context_tokens
-        if context_window and configured and configured > 0:
-            context_window = min(context_window, configured)
-        elif not context_window:
-            context_window = configured
+        context_window = effective_context_window(
+            self._context_window(session.model), self.config.context.max_context_tokens
+        )
         # OpenAI-style prompt/input tokens already include the cache-read subset.
         provider, _, model = (session.model or "").partition("/")
         context_tokens = (
@@ -1313,7 +1311,15 @@ class DaemonRuntime:
         stubbed_tools = 0
         image_tokens = 0
         image_count = 0
+        reasoning_tokens = 0
         summary_tokens = 0
+        session_provider, _, _ = (session.model or "").partition("/")
+        provider_preset = self.config.providers.get(session_provider)
+        include_reasoning = bool(
+            provider_preset
+            and provider_preset.api == "openai_chat"
+            and provider_preset.replay_reasoning
+        )
         for message in messages:
             content = message.content or ""
             if message.role == "system" and content.startswith("[compacted context]"):
@@ -1333,11 +1339,21 @@ class DaemonRuntime:
             if message.role == "assistant":
                 counts["assistant"] += 1
                 messages_tokens += estimate_tokens(content)
+                if include_reasoning and message.reasoning:
+                    reasoning_tokens += estimate_tokens(message.reasoning)
+                for item in message.provider_items:
+                    if isinstance(item, dict) and item.get("type") in {"reasoning", "thinking"}:
+                        reasoning_tokens += estimate_tokens(
+                            json.dumps(item, ensure_ascii=False, separators=(",", ":"))
+                        )
                 for call in message.tool_calls:
                     tool_call_count += 1
-                    tool_call_tokens += estimate_tokens(
-                        json.dumps(call.arguments, ensure_ascii=False, separators=(",", ":"))
+                    serialized = (
+                        call.raw_arguments
+                        if isinstance(call.raw_arguments, str) and call.raw_arguments
+                        else json.dumps(call.arguments, ensure_ascii=False, separators=(",", ":"))
                     )
+                    tool_call_tokens += estimate_tokens(serialized)
                 continue
             counts[message.role] = counts.get(message.role, 0) + 1
             messages_tokens += estimate_tokens(content)
@@ -1396,6 +1412,14 @@ class DaemonRuntime:
                     "name": "images",
                     "tokens": image_tokens,
                     "detail": f"{image_count} recent image attachments",
+                }
+            )
+        if reasoning_tokens:
+            sections.append(
+                {
+                    "name": "reasoning",
+                    "tokens": reasoning_tokens,
+                    "detail": "replayed assistant reasoning and provider items",
                 }
             )
         if summary_tokens:

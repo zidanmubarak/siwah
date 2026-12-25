@@ -140,6 +140,59 @@ def test_bash_and_todo(tmp_path: Path):
     assert "run lint" in listed.output
 
 
+def test_todo_tool_preserves_unfinished_items_and_guards_replace(tmp_path: Path):
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    context = make_context(workspace)
+    tool = TodoTool()
+    created = asyncio.run(
+        tool.run(
+            context,
+            items=[
+                {"id": "audit", "content": "audit app", "status": "in_progress"},
+                {"id": "build", "content": "build app", "status": "pending"},
+            ],
+        )
+    )
+    assert created.ok
+
+    updated = asyncio.run(tool.run(context, items=[{"id": "audit", "status": "completed"}]))
+    assert updated.ok
+    assert [(item.id, item.status) for item in context.todos] == [
+        ("audit", "done"),
+        ("build", "pending"),
+    ]
+
+    appended = asyncio.run(tool.run(context, items=[{"content": "verify app"}]))
+    assert appended.ok
+    assert [item.content for item in context.todos] == ["audit app", "build app", "verify app"]
+    assert all(item.id for item in context.todos)
+    verify_id = context.todos[2].id
+
+    rejected = asyncio.run(
+        tool.run(
+            context,
+            items=[{"id": "audit", "content": "audit app", "status": "done"}],
+            replace=True,
+        )
+    )
+    assert not rejected.ok
+    assert "build" in (rejected.error or "")
+    assert any(item.id == "build" and item.status == "pending" for item in context.todos)
+
+    invalid = asyncio.run(tool.run(context, items=[{"id": "build", "status": "weird"}]))
+    assert not invalid.ok
+    assert next(item for item in context.todos if item.id == "build").status == "pending"
+
+    asyncio.run(tool.run(context, items=[{"id": "build", "status": "blocked"}]))
+    asyncio.run(tool.run(context, items=[{"id": verify_id, "status": "done"}]))
+    replaced = asyncio.run(
+        tool.run(context, items=[{"content": "new plan", "status": "pending"}], replace=True)
+    )
+    assert replaced.ok
+    assert [item.content for item in context.todos] == ["new plan"]
+
+
 def test_fuzzy_whitespace_and_unified_patch_edits(tmp_path: Path):
     workspace = tmp_path / "ws"
     workspace.mkdir()

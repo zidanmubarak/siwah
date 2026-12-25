@@ -353,42 +353,166 @@ class JobsTool(Tool):
         return ToolResult.failure(f"Unknown jobs action: {action}")
 
 
+_TODO_STATUSES = {"pending", "in_progress", "done", "blocked"}
+_TODO_STATUS_ALIASES = {
+    "active": "in_progress",
+    "complete": "done",
+    "completed": "done",
+    "canceled": "blocked",
+    "cancelled": "blocked",
+}
+
+
 class TodoTool(Tool):
     name = "todo"
-    description = "Read or replace the session todo list."
+    description = (
+        "Read or update the session todo list. Omit `items` to read. Provided items "
+        "update existing ids or add new items without deleting other items. Set "
+        "`replace=true` only to replace the whole list; this is rejected when it "
+        "would drop pending or in_progress items."
+    )
     kind = "read"
     parameters = object_schema(
         {
             "items": {
                 "type": "array",
-                "description": "New todo list. Omit to read the current list.",
+                "description": "Todo items to update or add. Omit to read the current list.",
                 "items": {
                     "type": "object",
                     "properties": {
-                        "id": {"type": "string"},
-                        "content": {"type": "string"},
+                        "id": {
+                            "type": "string",
+                            "description": "Existing item id to update; omit to add a new item.",
+                        },
+                        "content": {
+                            "type": "string",
+                            "description": "Task description; required when adding a new item.",
+                        },
                         "status": {
                             "type": "string",
                             "enum": ["pending", "in_progress", "done", "blocked"],
                         },
                     },
-                    "required": ["content"],
+                    "additionalProperties": False,
                 },
-            }
+            },
+            "replace": {
+                "type": "boolean",
+                "description": "Replace the entire list; refused if unfinished items would be dropped.",
+                "default": False,
+            },
         }
     )
 
     async def run(self, context: ToolContext, **arguments: Any) -> ToolResult:
         items = arguments.get("items")
+        replace = bool(arguments.get("replace", False))
         if items is not None:
-            context.todos = [
-                TodoItem(
-                    id=str(item.get("id") or index + 1),
-                    content=str(item["content"]),
-                    status=str(item.get("status", "pending")),
-                )
-                for index, item in enumerate(items)
-            ]
+            if not isinstance(items, list):
+                return ToolResult.failure("items must be a list of todo objects.")
+            parsed: list[dict[str, str]] = []
+            for position, item in enumerate(items, start=1):
+                if not isinstance(item, dict):
+                    return ToolResult.failure(f"Todo item {position} must be an object.")
+                raw_id = item.get("id")
+                item_id = str(raw_id).strip() if raw_id is not None else ""
+                raw_content = item.get("content")
+                content = str(raw_content).strip() if raw_content is not None else ""
+                status = ""
+                raw_status = item.get("status")
+                if raw_status is not None and str(raw_status).strip():
+                    status = str(raw_status).strip().lower()
+                    status = _TODO_STATUS_ALIASES.get(status, status)
+                    if status not in _TODO_STATUSES:
+                        return ToolResult.failure(
+                            f"Unknown todo status '{raw_status}'. Use pending, in_progress, "
+                            "done, or blocked."
+                        )
+                parsed.append({"id": item_id, "content": content, "status": status})
+
+            if replace:
+                incoming_ids = {entry["id"] for entry in parsed if entry["id"]}
+                dropped = [
+                    item
+                    for item in context.todos
+                    if item.status not in {"done", "blocked"} and item.id not in incoming_ids
+                ]
+                if dropped:
+                    listing = "; ".join(
+                        f"{item.id} ({item.status}): {item.content}" for item in dropped
+                    )
+                    return ToolResult.failure(
+                        "Refusing to replace the todo list because it would drop unfinished "
+                        f"items: {listing}. Keep their ids (marking them done or blocked if "
+                        "appropriate) or omit replace=true to update and add items without "
+                        "deleting existing ones."
+                    )
+                replacement: list[TodoItem] = []
+                used_ids: set[str] = set()
+                next_id = 1
+                for entry in parsed:
+                    content = entry["content"]
+                    item_id = entry["id"]
+                    if not content:
+                        if item_id:
+                            return ToolResult.failure(
+                                f"Todo item '{item_id}' is missing content; a replacement list "
+                                "must include content for every item."
+                            )
+                        return ToolResult.failure("Every new todo item requires content.")
+                    if not item_id:
+                        while str(next_id) in used_ids:
+                            next_id += 1
+                        item_id = str(next_id)
+                        next_id += 1
+                    if item_id in used_ids:
+                        return ToolResult.failure(f"Duplicate todo id '{item_id}'.")
+                    used_ids.add(item_id)
+                    replacement.append(
+                        TodoItem(
+                            id=item_id,
+                            content=content,
+                            status=entry["status"] or "pending",
+                        )
+                    )
+                context.todos = replacement
+            else:
+                todos = [item.model_copy() for item in context.todos]
+                by_id = {item.id: item for item in todos}
+                numeric_ids = [int(item_id) for item_id in by_id if item_id.isdigit()]
+                next_id = max(numeric_ids, default=0) + 1
+                for entry in parsed:
+                    item_id = entry["id"]
+                    content = entry["content"]
+                    status = entry["status"]
+                    if item_id and item_id in by_id:
+                        target = by_id[item_id]
+                        if content:
+                            target.content = content
+                        if status:
+                            target.status = status
+                        continue
+                    if not content:
+                        if item_id:
+                            return ToolResult.failure(
+                                f"Todo id '{item_id}' does not exist and has no content; "
+                                "new items require content."
+                            )
+                        return ToolResult.failure("New todo items require content.")
+                    if not item_id:
+                        while str(next_id) in by_id:
+                            next_id += 1
+                        item_id = str(next_id)
+                        next_id += 1
+                    new_item = TodoItem(
+                        id=item_id,
+                        content=content,
+                        status=status or "pending",
+                    )
+                    todos.append(new_item)
+                    by_id[item_id] = new_item
+                context.todos = todos
+
         lines = [f"[{item.status}] {item.id}: {item.content}" for item in context.todos]
         return ToolResult.success(
             "\n".join(lines) or "(no todos)", data={"count": len(context.todos)}

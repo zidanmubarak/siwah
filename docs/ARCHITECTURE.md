@@ -113,11 +113,13 @@ sessions within the model window.
 
 Compaction validates fast-model output against the canonical sections (Goal,
 Decisions, Files touched, Todos, Open errors), fills missing or unstructured
-sections from the deterministic fallback, and always prepends the previous
-checkpoint verbatim under `## Previous context`. Summaries are trimmed to
-`summary_max_chars` by dropping oldest lines and shortening long bodies while
-retaining every section heading. The `context.compact` event records `source`
-(`model` or `fallback`) and `missing_sections`.
+sections from the deterministic fallback, and merges prior summary sections into
+the canonical sections so repeated compactions do not nest headings or duplicate
+the transcript summary; legacy free-text prior context stays under one
+`## Previous context` block. Summaries are trimmed to `summary_max_chars` by
+dropping oldest lines and shortening long bodies while retaining every section
+heading. The `context.compact` event records `source` (`model` or `fallback`)
+and `missing_sections`.
 
 One session has at most one active run. Prompts submitted during an active run
 become steering corrections; legacy queued prompts are still drained for

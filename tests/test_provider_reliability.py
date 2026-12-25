@@ -123,7 +123,8 @@ async def test_echoed_credentials_never_reach_loop_errors(
     finally:
         await loop.close_jobs()
         await registry.aclose()
-    assert len(seen) == 1
+    # The loop warms the provider catalog before the first chat request.
+    assert [request.url.path for request in seen] == ["/v1/models", "/v1/chat/completions"]
     assert result.error is not None
     error_event = next(data for event_type, data in events if event_type == "error")
     end_event = next(data for event_type, data in events if event_type == "run.end")

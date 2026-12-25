@@ -28,9 +28,12 @@ from ..core.context import (
     SUMMARY_SECTIONS,
     ContextManager,
     compaction_prompt,
+    effective_context_window,
     fallback_summary,
     fit_summary,
     merge_compaction_summary,
+    summarize_text,
+    write_tool_output,
 )
 from ..core.prompt import system_prompt
 from ..core.questions import AskUser
@@ -62,7 +65,13 @@ from ..providers.profiles import load_profile
 from ..providers.registry import ProviderRegistry, RoleRouter
 from ..redaction import register_config_secrets
 from ..sandbox import Sandbox
-from ..tools.base import TodoItem, ToolContext, ToolRegistry, ToolResult
+from ..tools.base import (
+    MAX_INLINE_TOOL_OUTPUT_CHARS,
+    TodoItem,
+    ToolContext,
+    ToolRegistry,
+    ToolResult,
+)
 from ..tools.fs import GlobTool, GrepTool, ReadFileTool
 from ..tools.notebook import ReadNotebookTool
 from .background import BackgroundResult, BackgroundSink
@@ -135,9 +144,10 @@ def _exploration_nudge(
     if stage == 0 and steps >= first:
         return (
             f"You have completed {steps} steps without creating or editing any file. "
-            "If this is a build or refactor task, stop researching now: record a "
-            "concrete plan with the todo tool, then start writing or editing files "
-            "with the evidence you already have. Do not re-read unchanged files; use "
+            "If this is a build or refactor task, stop researching now: update the "
+            "existing todo list (preserving unfinished items) or record a concrete "
+            "plan with the todo tool, then start writing or editing files with the "
+            "evidence you already have. Do not re-read unchanged files; use "
             "tool_output(handle=...) for pruned results. If this is a read-only "
             "analysis, finish and report your findings now.",
             1,
@@ -293,12 +303,13 @@ def _restored_todos_text(todos: list[TodoItem]) -> str:
     for item in todos:
         counts[item.status] = counts.get(item.status, 0) + 1
     summary = ", ".join(f"{count} {status}" for status, count in sorted(counts.items()))
+    listing = "\n".join(f"- [{item.status}] {item.id}: {item.content}" for item in todos)
     return (
         "## Restored todo list\n\n"
-        f"The previous turn left {len(todos)} todo items ({summary}). "
-        "Call the todo tool to read their details before changing them. Keep the "
-        "list current: mark finished items done, and update or remove items that "
-        "are no longer relevant."
+        f"The session has {len(todos)} todo items ({summary}):\n{listing}\n\n"
+        "Preserve these ids and unfinished items. Update them by id with the todo tool; "
+        "do not replace the list with a new plan. If an item is no longer relevant, mark "
+        "it blocked and state why instead of deleting it."
     )
 
 
@@ -449,10 +460,15 @@ class AgentLoop:
 
     def _context_limit(self, model_ref: str | None, override: str | None) -> int | None:
         window = self._context_window(override or model_ref)
-        configured = self.config.context.max_context_tokens
-        if window and configured and configured > 0:
-            return min(window, configured)
-        return window or configured
+        return effective_context_window(window, self.config.context.max_context_tokens)
+
+    def _replays_reasoning(self, model_ref: str | None, override: str | None = None) -> bool:
+        ref = override or model_ref
+        if not ref or "/" not in ref:
+            return False
+        provider, _, _ = ref.partition("/")
+        preset = self.config.providers.get(provider)
+        return bool(preset and preset.api == "openai_chat" and preset.replay_reasoning)
 
     async def _warm_catalog(self, model_ref: str | None) -> None:
         """Best-effort catalog load so context limits work in non-interactive runs."""
@@ -467,7 +483,7 @@ class AgentLoop:
         if registry.cached_model(provider, model) is not None:
             return
         preset = self.config.providers.get(provider)
-        if preset is None or preset.api != "openai_responses" or not preset.models_url:
+        if preset is None or not preset.models_url:
             return
         try:
             await registry.list_models(provider)
@@ -766,6 +782,7 @@ class AgentLoop:
         consecutive_provider_failures = 0
         escalated = False
         context_notices: set[int] = set()
+        include_reasoning = self._replays_reasoning(model_ref, model_override)
 
         try:
             while True:
@@ -816,6 +833,7 @@ class AgentLoop:
                     tools=tools,
                     context_window=context_window,
                     pruned=pruned,
+                    include_reasoning=include_reasoning,
                 )
                 if compactions < 12 and context_manager.should_compact(
                     state.tokens, context_window
@@ -837,6 +855,7 @@ class AgentLoop:
                         context_window=context_window,
                         pruned=pruned,
                         compacted=True,
+                        include_reasoning=include_reasoning,
                     )
                 if allowance_exhausted():
                     return await self._allowance_stop(
@@ -1636,12 +1655,8 @@ class AgentLoop:
         await self._session_hooks(context, "SessionEnd", "completed")
         await self._session_hooks(context, "Stop", "completed")
         self.store.update_session(session.id, status="idle")
-        # The agent declared the run complete. An item still marked in_progress
-        # was being worked on when the agent stopped; pending items are not
-        # silently promoted, so incomplete plans remain visible.
-        for item in context.todos:
-            if item.status == "in_progress":
-                item.status = "done"
+        # Do not silently promote an item still marked in_progress. Unfinished
+        # work must remain visible in the todo list for the next turn.
         await self._sync_todos(session, context, emit)
         await emit("status", {"state": "idle"})
         await emit("run.end", {"reason": "completed"})
@@ -1668,7 +1683,15 @@ class AgentLoop:
         if current is not None:
             previous = str((current.metadata or {}).get("context_summary") or "").strip()
         todo_text = _todos_text(context.todos)
-        fallback = fallback_summary(messages[1:], todo_text)
+        transcript = [
+            message
+            for message in messages[1:]
+            if not (
+                message.role == "system"
+                and (message.content or "").startswith("[compacted context]")
+            )
+        ]
+        fallback = fallback_summary(transcript, todo_text)
         candidate = ""
         usage = Usage()
         if self.config.roles.fast:
@@ -1680,7 +1703,7 @@ class AgentLoop:
                         lambda: self.router.stream(
                             "fast",
                             messages=compaction_prompt(
-                                messages[1:], todo_text, previous_summary=previous
+                                transcript, todo_text, previous_summary=previous
                             ),
                             tools=[],
                             session_id=session.id,
@@ -2139,6 +2162,17 @@ class AgentLoop:
         diagnostics = await _post_edit_diagnostics(context, call, result)
         if diagnostics:
             content = f"{content}\n\n{diagnostics}".strip()
+        data = result.data if isinstance(result.data, dict) else {}
+        limit = min(context.agent_config.tool_output_limit, MAX_INLINE_TOOL_OUTPUT_CHARS)
+        if len(content) > limit:
+            handle = str(data.get("handle") or call.id)
+            if not data.get("handle") and context.session_id:
+                write_tool_output(context.session_id, handle, content)
+                data = {**data, "handle": handle}
+            content = (
+                summarize_text(content, min(limit, 6_000))
+                + f"\n... handle={handle} (call tool_output to reopen)"
+            )
         tool_message = Message(role="tool", content=redact_secrets(content), tool_call_id=call.id)
         self.store.append_message(session.id, tool_message)
         messages.append(tool_message)
@@ -2150,7 +2184,6 @@ class AgentLoop:
             )
             self.store.append_message(session.id, attachment_message)
             messages.append(attachment_message)
-        data = result.data or {}
         full_output = data.get("full_output") if isinstance(data, dict) else None
         output_for_client = full_output if isinstance(full_output, str) else result.output
         await emit(
@@ -2231,8 +2264,7 @@ class AgentLoop:
         metadata = dict(current.metadata) if current else {}
         metadata["todos"] = self._todos_payload(context.todos)
         self.store.update_session(session.id, metadata=metadata)
-        if context.todos:
-            await emit("todo.update", {"items": metadata["todos"]})
+        await emit("todo.update", {"items": metadata["todos"]})
 
     async def _persist_todos(self, session: Session, context: ToolContext) -> None:
         current = self.store.get_session(session.id)
@@ -2381,14 +2413,17 @@ class AgentLoop:
     ) -> tuple[str, str] | None:
         unfinished = [item for item in context.todos if item.status not in FINISHED_TODO_STATUSES]
         if unfinished:
-            listing = ", ".join(f"{item.id} ({item.status})" for item in unfinished)
+            listing = ", ".join(
+                f"{item.id} ({item.status}: {item.content[:80]})" for item in unfinished
+            )
             return (
                 "Completion check: the todo list still has unfinished items: "
                 f"{listing}.\n\n"
                 "Call the todo tool to read their details. Continue working on them now, "
                 "and mark every finished item done. If an item cannot be finished, mark it "
-                "blocked and explain why in the final answer. Do not give the final answer "
-                "while an item is pending or in_progress.",
+                "blocked and explain why in the final answer. Preserve existing ids and "
+                "unfinished items; do not replace the list with a new plan. Do not give "
+                "the final answer while an item is pending or in_progress.",
                 "todos",
             )
         if not current_text.strip():

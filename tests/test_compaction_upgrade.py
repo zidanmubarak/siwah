@@ -30,6 +30,62 @@ def _fallback() -> str:
     )
 
 
+def test_merge_compaction_summary_merges_previous_sections_without_nesting():
+    first, _ = merge_compaction_summary(
+        "## Goal\nRewrite UI\n\n## Decisions\n- keep API",
+        _fallback(),
+        previous="Prior decision: retain compatibility",
+    )
+    second, _ = merge_compaction_summary(
+        "## Goal\nRewrite UI v2\n\n## Decisions\n- keep API\n- add smoke test",
+        _fallback().replace("src/parser.py", "src/new.py"),
+        previous=first,
+    )
+    assert second.count("## Previous context") == 1
+    assert "## Previous context\nPrior decision: retain compatibility" in second
+    assert "## Previous context\n## Previous context" not in second
+    assert second.count("## Goal") == 1
+    assert "src/parser.py" in second
+    assert "src/new.py" in second
+    assert "keep API" in second and "add smoke test" in second
+
+
+def test_merge_compaction_summary_keeps_prior_goal_and_files_for_empty_live_update():
+    first, _ = merge_compaction_summary(
+        "## Goal\nRewrite UI\n\n## Decisions\n- keep API", _fallback()
+    )
+    merged, _missing = merge_compaction_summary(
+        "## Decisions\n- add smoke test",
+        "## Goal\n(not captured)\n\n## Decisions\n(none)\n\n## Files touched\n(none)\n\n"
+        "## Todos\n(none)\n\n## Open errors\n(none)",
+        previous=first,
+    )
+    assert "## Goal\nRewrite UI" in merged
+    assert "src/parser.py" in merged
+    assert "keep API" in merged and "add smoke test" in merged
+
+
+def test_fit_summary_trims_previous_context_and_keeps_latest_sections():
+    previous = "\n".join(f"- old note {index} " + "x" * 80 for index in range(20))
+    summary = "\n\n".join(
+        [
+            "## Previous context\n" + previous,
+            "## Goal\nShip the fix",
+            "## Decisions\n- keep current decision",
+            "## Files touched\n- src/current.py",
+            "## Todos\n- [done] done item",
+            "## Open errors\n- none",
+        ]
+    )
+    fitted = fit_summary(summary, 500)
+    assert len(fitted) <= 500
+    for section in SUMMARY_SECTIONS:
+        assert f"## {section}" in fitted
+    assert "Ship the fix" in fitted
+    assert "src/current.py" in fitted
+    assert len(fitted) < len(summary)
+
+
 def test_parse_summary_sections_aliases_and_unknown_headings():
     parsed = parse_summary_sections(
         "## Goal\ng\n\n## Files\nf.py\n\n## Notes\nignored\n\n## Files touched\nreal.py"

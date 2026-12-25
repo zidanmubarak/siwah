@@ -527,7 +527,7 @@ web_timeout_s = 30
 | `max_steps_ceiling` | `300` | Upper bound for progress-based extensions. |
 | `stall_limit` | `8` | Repeated unproductive steps before the stall guard stops a run. |
 | `max_completion_nudges` | `2` | Completion nudges for memory cues and final checks. |
-| `tool_output_limit` | `100000` | Characters before tool output is offloaded to a file handle. |
+| `tool_output_limit` | `100000` | Configured ceiling for tool output; inline results are capped at 24,000 characters before offloading to a file handle. |
 | `bash_timeout_s` | `300` | Default shell command timeout in seconds; the bash tool caps it at 600. |
 | `web_timeout_s` | `30` | Default web fetch timeout. |
 | `effort` | unset | Default reasoning effort: `minimal`, `low`, `medium`, `high`, `xhigh`, or `max`. |
@@ -590,24 +590,34 @@ enabled = true
   Older results are pruned in cache-friendly batches only when the estimated
   inline tool-result working set exceeds roughly 35% of the effective context
   window; pruning drops to about 22% (or the floor) so the model keeps its
-  working memory on a large window instead of re-reading files. Historical
-  tool-call arguments whose results are stubbed collapse to a tiny marker, and
-  image payloads outside the last three user messages are replaced in model
-  context by a short note.
+  working memory on a large window instead of re-reading files. Tiny-result
+  count batches also leave headroom below the cap so prefix caching stays warm.
+  Historical tool-call arguments whose results are stubbed collapse to a small
+  marker that preserves file paths, and oversized argument payloads are bounded
+  even while their result is inline. Image payloads outside the last three user
+  messages are replaced in model context by a short note.
 - `auto_compact_percent` defaults to `65` of the effective context window and
   is the threshold at which siwah compacts automatically. The TUI shows
   `compact` and a warning color at that point.
   Fast-model summaries missing any of the five canonical sections are completed
-  from the deterministic fallback, and the previous checkpoint is preserved
-  under `## Previous context`. Manual `siwah compact`/`/compact` uses the same
-  validation.
-- `max_context_tokens` is unset by default, so the effective context window is
-  the provider's reported model window. Set it only when you intentionally want
-  a smaller cap than the provider advertises.
+  from the deterministic fallback. On later compactions, previous sections are
+  merged into the canonical sections without nesting `## Previous context`, and
+  any legacy free-text prior note stays under one `## Previous context` block.
+  Manual `siwah compact`/`/compact` uses the same validation.
+- `max_context_tokens` is unset by default. The effective context window is the
+  smaller of the provider's reported model window and 150,000 tokens; an unknown
+  provider window also uses 150,000. Set `max_context_tokens` only when you want
+  a different explicit cap. The loop warms provider model catalogs (including
+  `openai_chat` providers) so reported windows are used for pruning, compaction,
+  and meters.
+- Replayed assistant reasoning and provider thinking items are included in the
+  context estimate when the provider sends them back, and `/context` reports
+  them in a separate `reasoning` section.
 - `/context` reports the active request estimate with separate sections for
-  tool-call arguments, inline or stubbed tool results, recent images, and the
-  compacted summary. `/cost` reports cache-hit percentage, uncached input, and
-  average input per step alongside provider cost and allowance.
+  tool-call arguments, inline or stubbed tool results, recent images, replayed
+  reasoning, and the compacted summary. `/cost` reports cache-hit percentage,
+  uncached input, and average input per step alongside provider cost and
+  allowance.
 - `siwah doctor` and the TUI `/doctor` dialog print an advisory config warning
   when `auto_compact_percent` is above 85. Warnings do not change the exit
   status.
@@ -616,7 +626,10 @@ enabled = true
   everything, keep a todo list, use `tool_output` instead of repeating pruned
   reads, and start producing the deliverable after roughly 10-15 inspection
   steps. Repeated inspection without edits earns a runtime reminder, never a
-  hard step cap.
+  hard step cap. The todo tool updates or appends items by id and refuses a
+  full-list replacement that would drop pending or in-progress items; restored
+  todo lists include the item contents, and unfinished items are not silently
+  marked done when a run ends.
 - The default system prompt recovers intent from brief or vague requests:
   infer the likely goal from conversation and repository evidence, make
   reversible assumptions, and deliver a complete result instead of stopping for
