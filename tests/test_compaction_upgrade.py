@@ -580,6 +580,15 @@ def test_is_context_length_error_classifies_only_clear_errors():
         )
     )
     assert is_context_length_error(
+        ProviderError("This model's maximum context length is 4097 tokens.", status=400)
+    )
+    assert is_context_length_error(
+        ProviderError("context length exceeded: 5000 tokens > 4096 maximum", status=400)
+    )
+    assert is_context_length_error(
+        ProviderError("context window exceeded for this model", status=400)
+    )
+    assert is_context_length_error(
         ProviderError("prompt is too long: 210000 tokens > 200000 maximum", status=400)
     )
     assert is_context_length_error(ProviderError("Request body too large", status=413))
@@ -595,6 +604,21 @@ def test_is_context_length_error_classifies_only_clear_errors():
     )
     assert not is_context_length_error(
         ProviderError("Too many requests", code="provider_rate_limited", status=429)
+    )
+    assert not is_context_length_error(
+        ProviderError(
+            "Rate limit reached: too many tokens per minute",
+            code="provider_rate_limited",
+            status=429,
+        )
+    )
+    assert not is_context_length_error(ProviderError("Token limit reached for account", status=400))
+    assert not is_context_length_error(
+        ProviderError("Unsupported context window parameter", status=400)
+    )
+    assert not is_context_length_error(ProviderError("Unsupported max context setting", status=400))
+    assert not is_context_length_error(
+        ProviderError("Payload too large for this endpoint", status=400)
     )
     assert not is_context_length_error(
         ProviderError("Internal server error", code="provider_unavailable", status=500)

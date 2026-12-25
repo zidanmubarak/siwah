@@ -30,20 +30,19 @@ _CONTEXT_LENGTH_CODES = {
 _CONTEXT_LENGTH_MARKERS = (
     "context_length_exceeded",
     "context length exceeded",
-    "context length",
-    "context window",
-    "maximum context",
-    "max context",
+    "maximum context length",
+    "max context length",
+    "exceeds the maximum context",
+    "exceeds maximum context",
+    "exceeds the context window",
+    "context window exceeded",
+    "context window is full",
     "prompt is too long",
     "input is too long",
     "input exceeds the context",
+    "input exceeds the maximum",
     "exceeds the maximum number of tokens",
-    "exceeds the context window",
-    "too many tokens",
-    "token limit",
     "reduce the length of the messages",
-    "request too large",
-    "payload too large",
 )
 
 
