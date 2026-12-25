@@ -17,11 +17,23 @@
   "mock": {
     "first_tools": [
       {
+        "name": "read_file",
+        "arguments": {
+          "path": "names.py"
+        }
+      },
+      {
         "name": "edit_file",
         "arguments": {
           "path": "names.py",
           "old_string": "return last + ' ' + first",
           "new_string": "return first + ' ' + last"
+        }
+      },
+      {
+        "name": "read_file",
+        "arguments": {
+          "path": "config.py"
         }
       },
       {

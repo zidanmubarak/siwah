@@ -237,7 +237,8 @@ def test_repeated_runs_sum_cost_and_tokens(tmp_path: Path):
     assert task.input_tokens == 4_000
     assert task.output_tokens == 200
     assert task.allowance == pytest.approx(0.0004)
-    assert task.tool_calls == 2
+    # Each run reads the file before editing it: read_file + edit_file per run.
+    assert task.tool_calls == 4
     assert report.metrics.steps == 4
     assert report.metrics.allowance == pytest.approx(0.0004)
     assert report.metrics.cache_read_ratio == pytest.approx(0.8)

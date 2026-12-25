@@ -16,6 +16,12 @@
   "mock": {
     "first_tools": [
       {
+        "name": "read_file",
+        "arguments": {
+          "path": "labels.py"
+        }
+      },
+      {
         "name": "edit_file",
         "arguments": {
           "path": "labels.py",

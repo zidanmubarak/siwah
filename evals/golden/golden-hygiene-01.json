@@ -17,6 +17,12 @@
   "mock": {
     "first_tools": [
       {
+        "name": "read_file",
+        "arguments": {
+          "path": "math_utils.py"
+        }
+      },
+      {
         "name": "edit_file",
         "arguments": {
           "path": "math_utils.py",

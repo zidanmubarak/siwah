@@ -16,11 +16,23 @@
   "mock": {
     "first_tools": [
       {
+        "name": "read_file",
+        "arguments": {
+          "path": "constants.py"
+        }
+      },
+      {
         "name": "edit_file",
         "arguments": {
           "path": "constants.py",
           "old_string": "PI = 3",
           "new_string": "PI = 3.14159"
+        }
+      },
+      {
+        "name": "read_file",
+        "arguments": {
+          "path": "geometry.py"
         }
       },
       {
