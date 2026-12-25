@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeGuard
 
 from pydantic import BaseModel, Field
 
@@ -136,6 +136,161 @@ class Tool:
         raise NotImplementedError
 
 
+def _child_path(path: str, key: str) -> str:
+    return f"{path}.{key}" if path else key
+
+
+def _index_path(path: str, index: int) -> str:
+    return f"{path}[{index}]" if path else f"[{index}]"
+
+
+def _is_int(value: Any) -> TypeGuard[int]:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_number(value: Any) -> TypeGuard[int | float]:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _describe_type(value: Any) -> str:
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, int):
+        return "integer"
+    if isinstance(value, float):
+        return "number"
+    if isinstance(value, str):
+        return "string"
+    if isinstance(value, list):
+        return "array"
+    if isinstance(value, dict):
+        return "object"
+    return type(value).__name__
+
+
+def _matches_type(value: Any, expected: str) -> bool:
+    if expected == "object":
+        return isinstance(value, dict)
+    if expected == "array":
+        return isinstance(value, list)
+    if expected == "string":
+        return isinstance(value, str)
+    if expected == "boolean":
+        return isinstance(value, bool)
+    if expected == "null":
+        return value is None
+    if expected == "integer":
+        if _is_int(value):
+            return True
+        return isinstance(value, float) and value.is_integer()
+    if expected == "number":
+        return _is_number(value)
+    return False
+
+
+def _json_equal(left: Any, right: Any) -> bool:
+    if isinstance(left, bool) or isinstance(right, bool):
+        return isinstance(left, bool) and isinstance(right, bool) and left == right
+    if _is_number(left) and _is_number(right):
+        return left == right
+    if isinstance(left, list) and isinstance(right, list):
+        return len(left) == len(right) and all(
+            _json_equal(a, b) for a, b in zip(left, right, strict=True)
+        )
+    if isinstance(left, dict) and isinstance(right, dict):
+        return left.keys() == right.keys() and all(
+            _json_equal(left[key], right[key]) for key in left
+        )
+    return type(left) is type(right) and left == right
+
+
+def _validate_tool_value(schema: dict[str, Any], value: Any, path: str, errors: list[str]) -> None:
+    label = path or "arguments"
+
+    schema_type = schema.get("type")
+    if isinstance(schema_type, str):
+        expected_types = [schema_type]
+    elif isinstance(schema_type, list):
+        expected_types = [item for item in schema_type if isinstance(item, str)]
+    else:
+        expected_types = []
+    if expected_types and not any(_matches_type(value, item) for item in expected_types):
+        errors.append(
+            f"{label}: expected {' or '.join(expected_types)}, got {_describe_type(value)}"
+        )
+
+    enum_values = schema.get("enum")
+    if isinstance(enum_values, list) and not any(
+        _json_equal(value, option) for option in enum_values
+    ):
+        rendered = ", ".join(repr(option) for option in enum_values[:8])
+        suffix = "..." if len(enum_values) > 8 else ""
+        errors.append(f"{label}: must be one of {rendered}{suffix}")
+
+    any_of = schema.get("anyOf")
+    if isinstance(any_of, list):
+        matched = False
+        for branch in any_of:
+            if not isinstance(branch, dict):
+                continue
+            branch_errors: list[str] = []
+            _validate_tool_value(branch, value, path, branch_errors)
+            if not branch_errors:
+                matched = True
+                break
+        if not matched:
+            errors.append(f"{label}: does not match any allowed schema")
+
+    if isinstance(value, dict):
+        properties = schema.get("properties")
+        property_schemas: dict[str, Any] = properties if isinstance(properties, dict) else {}
+        required = schema.get("required")
+        if isinstance(required, list):
+            for required_name in required:
+                if isinstance(required_name, str) and required_name not in value:
+                    errors.append(f"{_child_path(path, required_name)}: is required")
+        additional = schema.get("additionalProperties")
+        for key, item in value.items():
+            child = _child_path(path, key)
+            if key in property_schemas:
+                property_schema = property_schemas[key]
+                if isinstance(property_schema, dict):
+                    _validate_tool_value(property_schema, item, child, errors)
+            elif additional is False:
+                errors.append(f"{child}: is not an allowed argument")
+
+    if isinstance(value, list):
+        min_items = schema.get("minItems")
+        if _is_int(min_items) and len(value) < min_items:
+            errors.append(f"{label}: must contain at least {min_items} items")
+        max_items = schema.get("maxItems")
+        if _is_int(max_items) and len(value) > max_items:
+            errors.append(f"{label}: must contain at most {max_items} items")
+        items_schema = schema.get("items")
+        if isinstance(items_schema, dict):
+            for index, item in enumerate(value):
+                _validate_tool_value(items_schema, item, _index_path(path, index), errors)
+
+    if _is_number(value):
+        minimum = schema.get("minimum")
+        if _is_number(minimum) and value < minimum:
+            errors.append(f"{label}: must be >= {minimum}")
+        maximum = schema.get("maximum")
+        if _is_number(maximum) and value > maximum:
+            errors.append(f"{label}: must be <= {maximum}")
+
+
+def validate_tool_arguments(schema: dict[str, Any], arguments: dict[str, Any]) -> list[str]:
+    """Return field-path errors for JSON-native tool arguments that violate the schema."""
+    errors: list[str] = []
+    if not isinstance(schema, dict):
+        return errors
+    _validate_tool_value(schema, arguments, "", errors)
+    return errors
+
+
 class ToolRegistry:
     def __init__(self, tools: list[Tool]) -> None:
         self._tools = {tool.name: tool for tool in tools}
@@ -161,6 +316,12 @@ class ToolRegistry:
         tool = self.get(name)
         if tool is None:
             return ToolResult.failure(f"Unknown tool: {name}")
+        errors = validate_tool_arguments(tool.parameters, arguments)
+        if errors:
+            return ToolResult.failure(
+                f"Invalid arguments for {name}: {'; '.join(errors[:5])}",
+                error_kind="invalid_arguments",
+            )
         try:
             result = await tool.run(context, **arguments)
         except TypeError as exc:
@@ -238,4 +399,5 @@ __all__ = [
     "integer_property",
     "object_schema",
     "string_property",
+    "validate_tool_arguments",
 ]
