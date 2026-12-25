@@ -14,7 +14,12 @@ from ..providers.profiles import profile_path
 from .bootstrap import ensure_harness
 from .defaults import DEFAULT_CORE_SECTIONS, DEFAULT_SYSTEM_PROMPT, LANGUAGE_LOCK
 from .lessons import lessons_context
-from .memory import agents_context, memory_context
+from .memory import (
+    INSTRUCTIONS_HEADER,
+    PROJECT_GUIDANCE_HEADER,
+    agents_context,
+    memory_context,
+)
 from .profile import profile_context, read_profile
 from .sections import PromptBundle, PromptSection, bundle_prompt
 from .skills import skill_index_text
@@ -125,8 +130,8 @@ def _append_source(path: Path, heading: str, limit: int, workspace: Path) -> str
     return f"## {heading}\n{value}"
 
 
-def sticky_rules_text(workspace: Path) -> str:
-    """Read always-apply user and project rules."""
+def sticky_rules_text(workspace: Path, *, trust_project_prompt: bool = False) -> str:
+    """Read always-apply user rules and, when trusted, project rules."""
 
     parts = [
         _append_source(
@@ -135,18 +140,21 @@ def sticky_rules_text(workspace: Path) -> str:
             MAX_APPEND_PROMPT,
             workspace,
         ),
-        _append_source(
-            workspace.expanduser().resolve() / ".siwah" / "RULES.md",
-            "Project rules",
-            MAX_APPEND_PROMPT,
-            workspace,
-        ),
     ]
+    if trust_project_prompt:
+        parts.append(
+            _append_source(
+                workspace.expanduser().resolve() / ".siwah" / "RULES.md",
+                "Project rules",
+                MAX_APPEND_PROMPT,
+                workspace,
+            )
+        )
     return "\n\n".join(part for part in parts if part)
 
 
-def append_system_text(workspace: Path) -> str:
-    """Read user and project append-only system instructions."""
+def append_system_text(workspace: Path, *, trust_project_prompt: bool = False) -> str:
+    """Read user append-only instructions and, when trusted, project ones."""
 
     parts = [
         _append_source(
@@ -155,13 +163,16 @@ def append_system_text(workspace: Path) -> str:
             MAX_APPEND_PROMPT,
             workspace,
         ),
-        _append_source(
-            workspace.expanduser().resolve() / ".siwah" / "APPEND_SYSTEM.md",
-            "Project system instructions",
-            MAX_APPEND_PROMPT,
-            workspace,
-        ),
     ]
+    if trust_project_prompt:
+        parts.append(
+            _append_source(
+                workspace.expanduser().resolve() / ".siwah" / "APPEND_SYSTEM.md",
+                "Project system instructions",
+                MAX_APPEND_PROMPT,
+                workspace,
+            )
+        )
     return "\n\n".join(part for part in parts if part)
 
 
@@ -227,7 +238,14 @@ def _edit_format_text(edit_format: str) -> str:
     )
 
 
-def _placeholder_values(workspace: Path, model_ref: str | None) -> dict[str, str]:
+def _placeholder_values(
+    workspace: Path,
+    model_ref: str | None,
+    *,
+    trust_project_prompt: bool = False,
+    omit_project_instructions: bool = False,
+) -> dict[str, str]:
+    allow_project = trust_project_prompt and not omit_project_instructions
     return {
         "workspace": str(workspace),
         "model": model_ref or "not configured",
@@ -236,33 +254,40 @@ def _placeholder_values(workspace: Path, model_ref: str | None) -> dict[str, str
         "lessons": lessons_context(workspace),
         "skills": skill_index_text(workspace),
         "tool_guidance": tool_guidance_text(),
-        "agents_md": agents_context(workspace),
+        "agents_md": "" if omit_project_instructions else agents_context(workspace),
         "mcp": mcp_context(),
         "model_overlay": model_overlay_text(model_ref),
-        "append_system": append_system_text(workspace),
-        "rules": sticky_rules_text(workspace),
+        "append_system": append_system_text(workspace, trust_project_prompt=allow_project),
+        "rules": sticky_rules_text(workspace, trust_project_prompt=allow_project),
     }
 
 
-def _instruction_sections(workspace: Path) -> list[PromptSection]:
-    text = agents_context(workspace).strip()
-    if not text:
+def _instruction_sections(
+    workspace: Path,
+    text: str | None = None,
+) -> list[PromptSection]:
+    raw = agents_context(workspace).strip() if text is None else text.strip()
+    if not raw:
         return []
     try:
         harness_root = harness_dir().resolve()
     except OSError:
         harness_root = harness_dir()
     grouped: dict[tuple[str, str], list[str]] = {}
-    for part in re.split(r"\n\n(?=## Instructions from )", text):
+    split_pattern = (
+        rf"\n\n(?=(?:{re.escape(INSTRUCTIONS_HEADER)}|{re.escape(PROJECT_GUIDANCE_HEADER)}))"
+    )
+    for part in re.split(split_pattern, raw):
         chunk = part.strip()
         if not chunk:
             continue
         header, _, _ = chunk.partition("\n")
-        prefix = "## Instructions from "
-        path_text = header[len(prefix) :].strip() if header.startswith(prefix) else ""
         name = "instructions.project"
         source = "project"
-        if path_text:
+        if header.startswith(PROJECT_GUIDANCE_HEADER):
+            pass
+        elif header.startswith(INSTRUCTIONS_HEADER):
+            path_text = header[len(INSTRUCTIONS_HEADER) :].strip()
             try:
                 if Path(path_text).expanduser().resolve().parent == harness_root:
                     name = "instructions.user"
@@ -319,7 +344,7 @@ def _default_sections(
         ),
     ]
     if not omit_project_instructions:
-        sections.extend(_instruction_sections(workspace))
+        sections.extend(_instruction_sections(workspace, values["agents_md"]))
     for name in (
         "memory",
         "profile",
@@ -390,9 +415,12 @@ def build_prompt_bundle(
     sections without a placeholder are appended so memory, skills, and append
     instructions are not silently lost.
 
-    ``workspace/.siwah/SYSTEM.md`` is privileged and only read when
-    ``trust_project_prompt`` is true. ``workspace/.siwah/APPEND_SYSTEM.md`` is
-    append-only and is always read.
+    ``workspace/.siwah/SYSTEM.md``, ``.siwah/APPEND_SYSTEM.md``, and
+    ``.siwah/RULES.md`` are privileged and only read when
+    ``trust_project_prompt`` is true; user harness versions are always read.
+    ``omit_project_instructions`` skips workspace instruction files, project
+    append/rules, and instruction sections while keeping the core prompt, tool
+    guidance, and memory.
     """
 
     template = prompt_template(
@@ -400,9 +428,12 @@ def build_prompt_bundle(
         model_ref=model_ref,
         trust_project_prompt=trust_project_prompt,
     )
-    values = _placeholder_values(workspace, model_ref)
-    if omit_project_instructions:
-        values["agents_md"] = ""
+    values = _placeholder_values(
+        workspace,
+        model_ref,
+        trust_project_prompt=trust_project_prompt,
+        omit_project_instructions=omit_project_instructions,
+    )
     if template.strip() == DEFAULT_SYSTEM_PROMPT.strip():
         sections = _default_sections(
             workspace,
