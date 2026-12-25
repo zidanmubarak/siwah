@@ -578,10 +578,26 @@ async def test_pre_existing_failure_requires_a_candid_answer(config, store, tmp_
     result = await loop.run(session, "write", emit=_emit)
     assert result.error is None
     assert result.text == "The verifier still fails on the pre-existing OLD_FAILURE."
-    messages = store.get_messages(session.id)
     assert any(
-        message.role == "system" and "failed before your edits" in message.content
+        message.role == "system" and "failed before your edits" in (message.content or "")
+        for message in adapter.requests[-1].messages
+    )
+    messages = store.get_messages(session.id)
+    assert not any(
+        message.role == "system" and "failed before your edits" in (message.content or "")
         for message in messages
+    )
+    trajectory = [
+        json.loads(line)
+        for line in (trajectories_dir() / f"{session.id}.jsonl")
+        .read_text(encoding="utf-8")
+        .splitlines()
+        if line.strip()
+    ]
+    assert any(
+        record.get("type") == "runtime_notice"
+        and "failed before your edits" in str(record.get("content") or "")
+        for record in trajectory
     )
     await loop.close_jobs()
 

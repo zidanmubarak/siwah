@@ -697,7 +697,13 @@ class AgentLoop:
             if session_hook.context:
                 messages.append(Message(role="system", content=session_hook.context))
         if restored_todos:
-            messages.append(Message(role="system", content=_restored_todos_text(restored_todos)))
+            await self._runtime_notice(
+                session,
+                messages,
+                emit,
+                kind="restored_todos",
+                content=_restored_todos_text(restored_todos),
+            )
         sync_file_read_visibility(messages, context.file_states)
 
         async def apply_steering(notes: list[tuple[str, str]]) -> None:
@@ -854,7 +860,15 @@ class AgentLoop:
                 context.context_window = context_window
                 context.allowance = self.store.usage_totals(session.id).allowance
                 context.step = steps
-                self._append_context_notice(messages, state.percent, context_notices)
+                context_notice = self._context_notice_content(state.percent, context_notices)
+                if context_notice is not None:
+                    await self._runtime_notice(
+                        session,
+                        messages,
+                        emit,
+                        kind="context_threshold",
+                        content=context_notice,
+                    )
 
                 assistant_id = f"msg_{uuid.uuid4().hex}"
                 await emit(
@@ -1108,8 +1122,11 @@ class AgentLoop:
                     if context.verify_failed:
                         if context.verify_repair_attempts < self.config.verify.max_repair_steps:
                             context.verify_repair_attempts += 1
-                            instruction = Message(
-                                role="system",
+                            await self._runtime_notice(
+                                session,
+                                messages,
+                                emit,
+                                kind="verifier_repair",
                                 content=(
                                     "The verifier found a regression or could not finish a check. "
                                     "Fix regressions and rerun the affected verification. "
@@ -1121,12 +1138,8 @@ class AgentLoop:
                                         else ""
                                     )
                                 ),
-                            )
-                            self.store.append_message(session.id, instruction)
-                            messages.append(instruction)
-                            await emit(
-                                "verifier",
-                                {
+                                event_type="verifier",
+                                event_data={
                                     "status": "retry",
                                     "attempt": context.verify_repair_attempts,
                                     "summary": (
@@ -1182,20 +1195,19 @@ class AgentLoop:
                     ):
                         context.verify_pre_existing_nudged = True
                         summary = context.verify_report.summary if context.verify_report else ""
-                        instruction = Message(
-                            role="system",
+                        await self._runtime_notice(
+                            session,
+                            messages,
+                            emit,
+                            kind="verifier_pre_existing",
                             content=(
                                 "The verifier still reports checks that failed before "
                                 "your edits. Do not claim that verification passed. Name "
                                 "the failing checks and state that they are pre-existing "
                                 "or unverified, then finish.\n\n" + summary
                             ),
-                        )
-                        self.store.append_message(session.id, instruction)
-                        messages.append(instruction)
-                        await emit(
-                            "verifier",
-                            {
+                            event_type="verifier",
+                            event_data={
                                 "status": "retry",
                                 "attempt": 1,
                                 "summary": summary,
@@ -1224,17 +1236,19 @@ class AgentLoop:
                     ):
                         message, reason = nudge
                         completion_nudges += 1
-                        instruction = Message(role="system", content=message)
-                        self.store.append_message(session.id, instruction)
-                        messages.append(instruction)
                         unfinished = [
                             item.id
                             for item in context.todos
                             if item.status not in FINISHED_TODO_STATUSES
                         ]
-                        await emit(
-                            "completion.check",
-                            {
+                        await self._runtime_notice(
+                            session,
+                            messages,
+                            emit,
+                            kind="completion",
+                            content=message,
+                            event_type="completion.check",
+                            event_data={
                                 "status": "retry",
                                 "reason": reason,
                                 "attempt": completion_nudges,
@@ -2327,18 +2341,17 @@ class AgentLoop:
         if not enabled or unproductive_steps != stall_nudge_at or stall_nudges >= 2:
             return stall_nudges
         stall_nudges += 1
-        instruction = Message(
-            role="system",
+        await self._runtime_notice(
+            session,
+            messages,
+            emit,
+            kind="stall",
             content=(
                 "Several recent tool calls failed or repeated identical read results. "
                 "Use the evidence already gathered, or change your approach."
             ),
-        )
-        self.store.append_message(session.id, instruction)
-        messages.append(instruction)
-        await emit(
-            "completion.check",
-            {"status": "stall", "attempt": stall_nudges, "steps": steps},
+            event_type="completion.check",
+            event_data={"status": "stall", "attempt": stall_nudges, "steps": steps},
         )
         return stall_nudges
 
@@ -2368,12 +2381,14 @@ class AgentLoop:
         )
         if nudge is None:
             return stage
-        instruction = Message(role="system", content=nudge)
-        self.store.append_message(session.id, instruction)
-        messages.append(instruction)
-        await emit(
-            "completion.check",
-            {
+        await self._runtime_notice(
+            session,
+            messages,
+            emit,
+            kind="exploration",
+            content=nudge,
+            event_type="completion.check",
+            event_data={
                 "status": "exploration",
                 "attempt": stage,
                 "steps": steps,
@@ -2382,28 +2397,54 @@ class AgentLoop:
         )
         return stage
 
+    async def _runtime_notice(
+        self,
+        session: Session,
+        messages: list[Message],
+        emit: EventSink,
+        *,
+        kind: str,
+        content: str,
+        event_type: str | None = None,
+        event_data: dict[str, Any] | None = None,
+    ) -> Message:
+        message = Message(role="system", content=content)
+        messages.append(message)
+        self.store.append_trajectory(
+            session.id,
+            {
+                "type": "runtime_notice",
+                "kind": kind,
+                "content": redact_secrets(content)[:2000],
+            },
+        )
+        if event_type is not None:
+            await emit(event_type, event_data or {})
+        return message
+
+    def _context_notice_content(self, percent: float | None, seen: set[int]) -> str | None:
+        if percent is None:
+            return None
+        for threshold in (70, 85):
+            if percent < threshold or threshold in seen:
+                continue
+            seen.add(threshold)
+            return (
+                "[runtime notice] Estimated context use is "
+                f"{percent:.0f}% of the model window. Prefer concise updates, avoid "
+                "re-reading large files, and finish or compact soon. Use self_status "
+                "if you need the current limits."
+            )
+        return None
+
     def _append_context_notice(
         self, messages: list[Message], percent: float | None, seen: set[int]
     ) -> None:
         """Append one cache-safe runtime notice when context crosses a threshold."""
 
-        if percent is None:
-            return
-        for threshold in (70, 85):
-            if percent < threshold or threshold in seen:
-                continue
-            seen.add(threshold)
-            messages.append(
-                Message(
-                    role="system",
-                    content=(
-                        "[runtime notice] Estimated context use is "
-                        f"{percent:.0f}% of the model window. Prefer concise updates, avoid "
-                        "re-reading large files, and finish or compact soon. Use self_status "
-                        "if you need the current limits."
-                    ),
-                )
-            )
+        content = self._context_notice_content(percent, seen)
+        if content is not None:
+            messages.append(Message(role="system", content=content))
 
     def _completion_nudge(
         self,

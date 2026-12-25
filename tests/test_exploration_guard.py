@@ -1,13 +1,29 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
 
 from siwah.config import ContextConfig
 from siwah.core.storage import Store
+from siwah.paths import trajectories_dir
 
 from .conftest import ScriptedAdapter, make_loop, outcome, tool_call
+
+
+def trajectory_notices(session_id: str) -> list[str]:
+    path = trajectories_dir() / f"{session_id}.jsonl"
+    if not path.exists():
+        return []
+    records = [
+        json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()
+    ]
+    return [
+        str(record.get("content") or "")
+        for record in records
+        if record.get("type") == "runtime_notice"
+    ]
 
 
 @pytest.mark.asyncio
@@ -60,13 +76,25 @@ async def test_repeated_inspection_without_edits_gets_reminders_but_never_stops(
     assert result.text == "Finished the rewrite."
     assert result.steps == 25
     assert len(adapter.requests) == 25
-    notices = [
+    notices = trajectory_notices(session.id)
+    assert any("steps without creating or editing any file" in notice for notice in notices)
+    assert any("Still no file changes" in notice for notice in notices)
+    request_notices = [
+        message.content or ""
+        for message in adapter.requests[-1].messages
+        if message.role == "system"
+    ]
+    assert any("steps without creating or editing any file" in notice for notice in request_notices)
+    assert any("Still no file changes" in notice for notice in request_notices)
+    stored_notices = [
         message.content or ""
         for message in store.get_messages(session.id)
         if message.role == "system"
     ]
-    assert any("steps without creating or editing any file" in notice for notice in notices)
-    assert any("Still no file changes" in notice for notice in notices)
+    assert not any(
+        "steps without creating or editing any file" in notice for notice in stored_notices
+    )
+    assert not any("Still no file changes" in notice for notice in stored_notices)
     assert any(
         event_type == "completion.check" and data.get("status") == "exploration"
         for event_type, data in events
@@ -138,11 +166,23 @@ async def test_edit_resets_exploration_reminders(config, store: Store, sample_re
     assert result.error is None
     assert result.text == "Done."
     assert target.read_text(encoding="utf-8") == "new value\n"
-    notices = [
+    notices = trajectory_notices(session.id)
+    assert any("steps without creating or editing any file" in notice for notice in notices)
+    # After the edit the second streak is short enough that the second reminder never fires.
+    assert not any("Still no file changes" in notice for notice in notices)
+    request_notices = [
+        message.content or ""
+        for message in adapter.requests[-1].messages
+        if message.role == "system"
+    ]
+    assert any("steps without creating or editing any file" in notice for notice in request_notices)
+    assert not any("Still no file changes" in notice for notice in request_notices)
+    stored_notices = [
         message.content or ""
         for message in store.get_messages(session.id)
         if message.role == "system"
     ]
-    assert any("steps without creating or editing any file" in notice for notice in notices)
-    # After the edit the second streak is short enough that the second reminder never fires.
-    assert not any("Still no file changes" in notice for notice in notices)
+    assert not any(
+        "steps without creating or editing any file" in notice for notice in stored_notices
+    )
+    assert not any("Still no file changes" in notice for notice in stored_notices)

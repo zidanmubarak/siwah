@@ -15,6 +15,7 @@ import pytest
 from siwah.config import PermissionsConfig
 from siwah.core.storage import Store
 from siwah.harness.memory import read_memory
+from siwah.paths import trajectories_dir
 from siwah.permissions.policy import Approval, PermissionRequest
 from siwah.tools.base import Tool, ToolContext, ToolResult
 from siwah.tools.filestate import UNCHANGED_READ_STUB
@@ -33,6 +34,15 @@ def session_todos(store: Store, session_id: str) -> list[dict]:
     stored = store.get_session(session_id)
     assert stored is not None
     return stored.metadata["todos"]
+
+
+def trajectory_records(session_id: str) -> list[dict[str, Any]]:
+    path = trajectories_dir() / f"{session_id}.jsonl"
+    if not path.exists():
+        return []
+    return [
+        json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()
+    ]
 
 
 async def test_batched_reads_overlap_and_keep_message_order(
@@ -722,6 +732,15 @@ async def test_todos_survive_across_runs_and_are_restored(config, store: Store, 
     assert "first item" in system
     assert "second item" in system
     assert "Preserve these ids and unfinished items" in system
+    assert any(
+        record.get("type") == "runtime_notice"
+        and "Restored todo list" in str(record.get("content") or "")
+        for record in trajectory_records(session.id)
+    )
+    assert not any(
+        message.role == "system" and "Restored todo list" in (message.content or "")
+        for message in store.get_messages(session.id)
+    )
     assert any(event_type == "todo.update" for event_type, _data in events)
     todos = session_todos(store, session.id)
     assert [item["content"] for item in todos] == ["first item", "second item"]
@@ -1050,6 +1069,52 @@ async def test_empty_final_answer_is_nudged(config, store: Store, sample_repo: P
     assert any(
         event_type == "completion.check" and data.get("reason") == "empty"
         for event_type, data in events
+    )
+
+
+@pytest.mark.asyncio
+async def test_runtime_notices_are_ephemeral_but_audited(config, store: Store, sample_repo: Path):
+    config = config.model_copy(
+        update={"agent": config.agent.model_copy(update={"max_completion_nudges": 1})}
+    )
+    adapter = ScriptedAdapter(
+        [outcome(), outcome(text="Done.")],
+        config.providers["mock"],
+    )
+    loop = make_loop(config, store, adapter)
+    session = store.create_session(cwd=str(sample_repo), model="mock/model-a")
+    events: list[tuple[str, dict]] = []
+
+    async def emit(event_type: str, data: dict) -> None:
+        events.append((event_type, data))
+
+    result = await loop.run(
+        session,
+        "do the work",
+        emit=emit,
+        permission_resolver=approve_all(),
+        extend_budget=True,
+    )
+    assert result.error is None
+    assert result.text == "Done."
+    notice = "Your last turn produced no answer and no tool calls."
+    assert any(
+        event_type == "completion.check" and data.get("reason") == "empty"
+        for event_type, data in events
+    )
+    assert any(
+        message.role == "system" and notice in (message.content or "")
+        for message in adapter.requests[-1].messages
+    )
+    notices = [
+        record
+        for record in trajectory_records(session.id)
+        if record.get("type") == "runtime_notice"
+    ]
+    assert any(notice in str(record.get("content") or "") for record in notices)
+    assert not any(
+        message.role == "system" and notice in (message.content or "")
+        for message in store.get_messages(session.id)
     )
 
 

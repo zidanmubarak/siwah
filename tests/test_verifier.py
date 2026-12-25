@@ -8,6 +8,7 @@ import pytest
 
 from siwah.config import AgentConfig, PermissionsConfig, VerifyConfig
 from siwah.core.storage import Store
+from siwah.paths import trajectories_dir
 from siwah.permissions.policy import PermissionPolicy
 from siwah.tools.base import ToolContext
 
@@ -95,6 +96,97 @@ async def test_verifier_loop_repairs_synthetic_failures(config, store: Store, tm
             passed += 1
 
     assert passed >= 4, f"verifier repaired {passed}/5 synthetic cases"
+
+
+@pytest.mark.asyncio
+async def test_verifier_repair_notice_is_ephemeral_and_audited(
+    config, store: Store, tmp_path: Path
+):
+    from siwah.permissions.policy import Approval
+
+    cfg = config.model_copy(
+        update={
+            "verify": VerifyConfig(auto=True, retry_flaky=False, max_repair_steps=1),
+            "agent": config.agent.model_copy(update={"max_steps": 8}),
+        }
+    )
+    repo = _repo(tmp_path, "ephemeral-repair")
+    adapter = ScriptedAdapter(
+        [
+            outcome(
+                tool_calls=[
+                    tool_call("read_file", {"path": "math_utils.py"}, "read"),
+                    tool_call(
+                        "edit_file",
+                        {
+                            "path": "math_utils.py",
+                            "old_string": "return a + b",
+                            "new_string": "return a - b",
+                        },
+                        "break",
+                    ),
+                ]
+            ),
+            outcome(text="Done."),
+            outcome(
+                tool_calls=[
+                    tool_call(
+                        "edit_file",
+                        {
+                            "path": "math_utils.py",
+                            "old_string": "return a - b",
+                            "new_string": "return a + b",
+                        },
+                        "fix",
+                    )
+                ]
+            ),
+            outcome(text="Fixed."),
+        ],
+        cfg.providers["mock"],
+    )
+    loop = make_loop(cfg, store, adapter)
+    session = store.create_session(cwd=str(repo), model="mock/model-a")
+
+    async def emit(_event_type: str, _data: dict) -> None:
+        return None
+
+    async def approve(_request, _request_id):
+        return Approval(decision="once")
+
+    result = await loop.run(session, "Fix it", emit=emit, permission_resolver=approve)
+    assert result.error is None
+    assert result.text == "Fixed."
+    repair = "The verifier found a regression or could not finish a check."
+    assert any(
+        message.role == "system" and repair in (message.content or "")
+        for message in adapter.requests[2].messages
+    )
+    stored = store.get_messages(session.id)
+    assert any(
+        message.role == "tool" and "Verifier: failed" in (message.content or "")
+        for message in stored
+    )
+    assert not any(
+        message.role == "system" and repair in (message.content or "") for message in stored
+    )
+    records = [
+        json.loads(line)
+        for line in (trajectories_dir() / f"{session.id}.jsonl")
+        .read_text(encoding="utf-8")
+        .splitlines()
+        if line.strip()
+    ]
+    assert any(
+        record.get("type") == "runtime_notice"
+        and record.get("kind") == "verifier_repair"
+        and repair in str(record.get("content") or "")
+        for record in records
+    )
+    assert any(
+        record.get("type") == "verification" and record.get("verdict") == "failed"
+        for record in records
+    )
 
 
 @pytest.mark.parametrize("last_edit_succeeds", [True, False])
