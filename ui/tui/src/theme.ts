@@ -18,29 +18,47 @@ export type BuiltinThemeName =
   | "solarized"
   | "mono"
 export type ThemeName = string
+export type ThemeColor = string | undefined
 
 export type Theme = {
   name: string
   dark: boolean
-  background: string
-  panel: string
-  panelAlt: string
-  border: string
-  borderFocus: string
-  text: string
-  muted: string
-  dim: string
-  accent: string
-  accentAlt: string
-  success: string
-  warning: string
-  error: string
-  user: string
-  assistant: string
-  tool: string
-  diffAddedBg: string
-  diffRemovedBg: string
-  selection: string
+  background: ThemeColor
+  panel: ThemeColor
+  panelAlt: ThemeColor
+  border: ThemeColor
+  borderFocus: ThemeColor
+  text: ThemeColor
+  muted: ThemeColor
+  dim: ThemeColor
+  accent: ThemeColor
+  accentAlt: ThemeColor
+  success: ThemeColor
+  warning: ThemeColor
+  error: ThemeColor
+  user: ThemeColor
+  assistant: ThemeColor
+  tool: ThemeColor
+  diffAddedBg: ThemeColor
+  diffRemovedBg: ThemeColor
+  selection: ThemeColor
+  syntaxKeyword: ThemeColor
+  syntaxString: ThemeColor
+  syntaxNumber: ThemeColor
+  syntaxFunction: ThemeColor
+  syntaxType: ThemeColor
+  syntaxComment: ThemeColor
+  syntaxPunctuation: ThemeColor
+  markdownHeading: ThemeColor
+  markdownCode: ThemeColor
+  markdownLink: ThemeColor
+  markdownQuote: ThemeColor
+  markdownMarker: ThemeColor
+  diffHunkBg: ThemeColor
+  diffHunkText: ThemeColor
+  diffMetaText: ThemeColor
+  onAccent: ThemeColor
+  onWarning: ThemeColor
 }
 
 /** Overlays must erase underlying glyphs even when the terminal theme is transparent. */
@@ -49,7 +67,8 @@ export function overlayBackground(
   layer: "background" | "panel" | "panelAlt" = "panel",
 ): string {
   const color = theme[layer]
-  return color === "transparent" ? (theme.dark ? "#000000" : "#ffffff") : color
+  if (color === undefined || color === "transparent") return theme.dark ? "#000000" : "#ffffff"
+  return color
 }
 
 const themes: Record<BuiltinThemeName, Theme> = {
@@ -63,18 +82,35 @@ const themes: Record<BuiltinThemeName, Theme> = {
     borderFocus: "#d4a63a",
     text: "#d7dae0",
     muted: "#9CAAC0",
-    dim: "#73839C",
+    dim: "#91A0B7",
     accent: "#d4a63a",
-    accentAlt: "#c2324f",
+    accentAlt: "#EF7592",
     success: "#8ED3A0",
     warning: "#F0B35E",
     error: "#F07C86",
     user: "#8CB9F6",
     assistant: "#d7dae0",
     tool: "#d4a63a",
-    diffAddedBg: "#1d3329",
-    diffRemovedBg: "#352029",
-    selection: "#28364B",
+    diffAddedBg: "#16291f",
+    diffRemovedBg: "#2e1b23",
+    selection: "#232F42",
+    syntaxKeyword: "#C6A0DA",
+    syntaxString: "#95D5A2",
+    syntaxNumber: "#F5A97F",
+    syntaxFunction: "#8AADF4",
+    syntaxType: "#8BD5CA",
+    syntaxComment: "#97A6BD",
+    syntaxPunctuation: "#AAB6C8",
+    markdownHeading: "#E2BC62",
+    markdownCode: "#95D5A2",
+    markdownLink: "#8CB9F6",
+    markdownQuote: "#A0AEC4",
+    markdownMarker: "#C9A752",
+    diffHunkBg: "#1B2A3C",
+    diffHunkText: "#B8C6DE",
+    diffMetaText: "#9CAAC0",
+    onAccent: "#15151b",
+    onWarning: "#15151b",
   },
   "siwah-light": {
     name: "siwah-light",
@@ -85,19 +121,36 @@ const themes: Record<BuiltinThemeName, Theme> = {
     border: "#D6DEE9",
     borderFocus: "#B45309",
     text: "#17202B",
-    muted: "#556274",
-    dim: "#667385",
-    accent: "#B45309",
+    muted: "#4B5869",
+    dim: "#596677",
+    accent: "#A44705",
     accentAlt: "#0E766E",
     success: "#177245",
-    warning: "#9A6700",
+    warning: "#8A5A00",
     error: "#B42318",
     user: "#1D4ED8",
     assistant: "#17202B",
-    tool: "#8A5A00",
-    diffAddedBg: "#e2edf5",
-    diffRemovedBg: "#f4e1e4",
-    selection: "#DCE6F5",
+    tool: "#7A4E00",
+    diffAddedBg: "#E3F2E8",
+    diffRemovedBg: "#F9E7E8",
+    selection: "#E4EDF9",
+    syntaxKeyword: "#6E2C91",
+    syntaxString: "#176B45",
+    syntaxNumber: "#8A4B00",
+    syntaxFunction: "#1D4ED8",
+    syntaxType: "#0B6E75",
+    syntaxComment: "#556273",
+    syntaxPunctuation: "#526071",
+    markdownHeading: "#8A3A00",
+    markdownCode: "#176B45",
+    markdownLink: "#1D4ED8",
+    markdownQuote: "#4B5869",
+    markdownMarker: "#7A4E00",
+    diffHunkBg: "#EAF1FB",
+    diffHunkText: "#334155",
+    diffMetaText: "#4B5869",
+    onAccent: "#FFFFFF",
+    onWarning: "#FFFFFF",
   },
   "tokyo-night": {
     name: "tokyo-night",
@@ -109,7 +162,7 @@ const themes: Record<BuiltinThemeName, Theme> = {
     borderFocus: "#7aa2f7",
     text: "#c0caf5",
     muted: "#a9b1d6",
-    dim: "#565f89",
+    dim: "#949EC9",
     accent: "#7aa2f7",
     accentAlt: "#bb9af7",
     success: "#9ece6a",
@@ -120,30 +173,64 @@ const themes: Record<BuiltinThemeName, Theme> = {
     tool: "#e0af68",
     diffAddedBg: "#12351f",
     diffRemovedBg: "#3a1620",
-    selection: "#2f3b63",
+    selection: "#283452",
+    syntaxKeyword: "#bb9af7",
+    syntaxString: "#9ece6a",
+    syntaxNumber: "#ff9e64",
+    syntaxFunction: "#7aa2f7",
+    syntaxType: "#2ac3de",
+    syntaxComment: "#949EC9",
+    syntaxPunctuation: "#a9b1d6",
+    markdownHeading: "#7aa2f7",
+    markdownCode: "#9ece6a",
+    markdownLink: "#7dcfff",
+    markdownQuote: "#a9b1d6",
+    markdownMarker: "#e0af68",
+    diffHunkBg: "#2b3150",
+    diffHunkText: "#c0caf5",
+    diffMetaText: "#a9b1d6",
+    onAccent: "#1a1b26",
+    onWarning: "#1a1b26",
   },
   solarized: {
     name: "solarized",
     dark: true,
     background: "#002b36",
     panel: "#073642",
-    panelAlt: "#0a4350",
+    panelAlt: "#083b48",
     border: "#586e75",
     borderFocus: "#268bd2",
     text: "#eee8d5",
-    muted: "#93a1a1",
-    dim: "#657b83",
-    accent: "#268bd2",
-    accentAlt: "#6c71c4",
-    success: "#859900",
-    warning: "#b58900",
-    error: "#dc322f",
-    user: "#2aa198",
+    muted: "#C2D0CF",
+    dim: "#9BB0B5",
+    accent: "#70BBEF",
+    accentAlt: "#A7A9F5",
+    success: "#B5C93B",
+    warning: "#E0B43F",
+    error: "#FF8A85",
+    user: "#4EC9C0",
     assistant: "#eee8d5",
-    tool: "#b58900",
+    tool: "#E0B43F",
     diffAddedBg: "#0b3b2e",
     diffRemovedBg: "#4a1f20",
-    selection: "#17505e",
+    selection: "#0d4350",
+    syntaxKeyword: "#A7A9F5",
+    syntaxString: "#B5C93B",
+    syntaxNumber: "#FF9D6C",
+    syntaxFunction: "#70BBEF",
+    syntaxType: "#4EC9C0",
+    syntaxComment: "#9BB0B5",
+    syntaxPunctuation: "#C2D0CF",
+    markdownHeading: "#E0B43F",
+    markdownCode: "#4EC9C0",
+    markdownLink: "#70BBEF",
+    markdownQuote: "#C2D0CF",
+    markdownMarker: "#B5C93B",
+    diffHunkBg: "#0b3e4d",
+    diffHunkText: "#eee8d5",
+    diffMetaText: "#C2D0CF",
+    onAccent: "#002b36",
+    onWarning: "#002b36",
   },
   "obsidian-dark": {
     name: "obsidian-dark",
@@ -154,19 +241,36 @@ const themes: Record<BuiltinThemeName, Theme> = {
     border: "#393939",
     borderFocus: "#DABB79",
     text: "#E5E5E5",
-    muted: "#999999",
-    dim: "#6E6E6E",
+    muted: "#B3B3B3",
+    dim: "#9C9C9C",
     accent: "#DABB79",
-    accentAlt: "#8F7A4E",
+    accentAlt: "#BFA76E",
     success: "#8CB79B",
     warning: "#E5AB65",
     error: "#D98C88",
-    user: "#999999",
+    user: "#A6A6A6",
     assistant: "#E5E5E5",
-    tool: "#999999",
+    tool: "#A6A6A6",
     diffAddedBg: "#1B2A23",
     diffRemovedBg: "#2D1F20",
     selection: "#2B2A25",
+    syntaxKeyword: "#C6A0DA",
+    syntaxString: "#9BCB9B",
+    syntaxNumber: "#F5A97F",
+    syntaxFunction: "#8AADF4",
+    syntaxType: "#8BD5CA",
+    syntaxComment: "#A6A6A6",
+    syntaxPunctuation: "#B8B8B8",
+    markdownHeading: "#DABB79",
+    markdownCode: "#9BCB9B",
+    markdownLink: "#8AADF4",
+    markdownQuote: "#A8A8A8",
+    markdownMarker: "#BFA76E",
+    diffHunkBg: "#2A2A2A",
+    diffHunkText: "#D0D0D0",
+    diffMetaText: "#A8A8A8",
+    onAccent: "#141414",
+    onWarning: "#141414",
   },
   "ivory-light": {
     name: "ivory-light",
@@ -177,19 +281,36 @@ const themes: Record<BuiltinThemeName, Theme> = {
     border: "#D7D0C0",
     borderFocus: "#9A762F",
     text: "#24211C",
-    muted: "#777066",
-    dim: "#A59C8E",
-    accent: "#9A762F",
-    accentAlt: "#C4A66A",
-    success: "#3F7A5A",
-    warning: "#A96A1F",
+    muted: "#5F584E",
+    dim: "#6B6459",
+    accent: "#7E5C1C",
+    accentAlt: "#6B4C7A",
+    success: "#2F6B4C",
+    warning: "#8A5210",
     error: "#A34B47",
-    user: "#777066",
+    user: "#5F584E",
     assistant: "#24211C",
-    tool: "#777066",
-    diffAddedBg: "#E1EFE5",
+    tool: "#6B6459",
+    diffAddedBg: "#E3EFE7",
     diffRemovedBg: "#F4E0DE",
-    selection: "#EAE1CF",
+    selection: "#F0E8D8",
+    syntaxKeyword: "#6A3C8E",
+    syntaxString: "#2F6B4C",
+    syntaxNumber: "#8A4B00",
+    syntaxFunction: "#2C4F8A",
+    syntaxType: "#266B73",
+    syntaxComment: "#655E54",
+    syntaxPunctuation: "#554E45",
+    markdownHeading: "#7A5A1E",
+    markdownCode: "#2F6B4C",
+    markdownLink: "#2C4F8A",
+    markdownQuote: "#655E54",
+    markdownMarker: "#7E5C1C",
+    diffHunkBg: "#EDE8DC",
+    diffHunkText: "#4A4338",
+    diffMetaText: "#655E54",
+    onAccent: "#FFFFFF",
+    onWarning: "#FFFFFF",
   },
   "classic-navy": {
     name: "classic-navy",
@@ -201,9 +322,9 @@ const themes: Record<BuiltinThemeName, Theme> = {
     borderFocus: "#DABB79",
     text: "#DCE4EF",
     muted: "#93A2B7",
-    dim: "#66758A",
+    dim: "#94A3BA",
     accent: "#DABB79",
-    accentAlt: "#9C844F",
+    accentAlt: "#BBA36A",
     success: "#8CB79B",
     warning: "#E5AB65",
     error: "#D98C88",
@@ -213,52 +334,103 @@ const themes: Record<BuiltinThemeName, Theme> = {
     diffAddedBg: "#172D27",
     diffRemovedBg: "#2E1C22",
     selection: "#25344A",
+    syntaxKeyword: "#C6A0DA",
+    syntaxString: "#8FC7A3",
+    syntaxNumber: "#F5A97F",
+    syntaxFunction: "#8AADF4",
+    syntaxType: "#8BD5CA",
+    syntaxComment: "#94A3BA",
+    syntaxPunctuation: "#A9B7CB",
+    markdownHeading: "#DABB79",
+    markdownCode: "#8FC7A3",
+    markdownLink: "#8AADF4",
+    markdownQuote: "#9DACC2",
+    markdownMarker: "#C9B27E",
+    diffHunkBg: "#1F2C40",
+    diffHunkText: "#C7D2E3",
+    diffMetaText: "#93A2B7",
+    onAccent: "#17202E",
+    onWarning: "#17202E",
   },
   "terminal-native": {
     name: "terminal-native",
     dark: true,
-    background: "transparent",
-    panel: "transparent",
-    panelAlt: "transparent",
+    background: undefined,
+    panel: undefined,
+    panelAlt: undefined,
     border: "#666666",
     borderFocus: "#ffffaf",
-    text: "#ffffff",
-    muted: "#bbbbbb",
-    dim: "#888888",
+    text: undefined,
+    muted: undefined,
+    dim: undefined,
     accent: "#ffffaf",
     accentAlt: "#d7d7a0",
     success: "#87d787",
     warning: "#ffd787",
     error: "#ff8787",
     user: "#bbbbbb",
-    assistant: "#ffffff",
+    assistant: undefined,
     tool: "#bbbbbb",
-    diffAddedBg: "#005f5f",
-    diffRemovedBg: "#5f0000",
-    selection: "#444444",
+    diffAddedBg: undefined,
+    diffRemovedBg: undefined,
+    selection: undefined,
+    syntaxKeyword: "#ffffaf",
+    syntaxString: "#87d787",
+    syntaxNumber: "#ffd787",
+    syntaxFunction: "#87d7ff",
+    syntaxType: "#87d7d7",
+    syntaxComment: undefined,
+    syntaxPunctuation: undefined,
+    markdownHeading: "#ffffaf",
+    markdownCode: "#87d7d7",
+    markdownLink: "#87d7ff",
+    markdownQuote: undefined,
+    markdownMarker: "#d7d7a0",
+    diffHunkBg: undefined,
+    diffHunkText: undefined,
+    diffMetaText: undefined,
+    onAccent: "#000000",
+    onWarning: "#000000",
   },
   mono: {
     name: "mono",
     dark: true,
-    background: "transparent",
-    panel: "transparent",
-    panelAlt: "transparent",
+    background: undefined,
+    panel: undefined,
+    panelAlt: undefined,
     border: "#888888",
-    borderFocus: "#ffffff",
-    text: "#ffffff",
-    muted: "#bbbbbb",
-    dim: "#777777",
-    accent: "#ffffff",
-    accentAlt: "#dddddd",
-    success: "#ffffff",
-    warning: "#dddddd",
-    error: "#ffffff",
-    user: "#ffffff",
-    assistant: "#ffffff",
-    tool: "#dddddd",
-    diffAddedBg: "transparent",
-    diffRemovedBg: "transparent",
-    selection: "#444444",
+    borderFocus: "#888888",
+    text: undefined,
+    muted: undefined,
+    dim: undefined,
+    accent: undefined,
+    accentAlt: undefined,
+    success: undefined,
+    warning: undefined,
+    error: undefined,
+    user: undefined,
+    assistant: undefined,
+    tool: undefined,
+    diffAddedBg: undefined,
+    diffRemovedBg: undefined,
+    selection: undefined,
+    syntaxKeyword: undefined,
+    syntaxString: undefined,
+    syntaxNumber: undefined,
+    syntaxFunction: undefined,
+    syntaxType: undefined,
+    syntaxComment: undefined,
+    syntaxPunctuation: undefined,
+    markdownHeading: undefined,
+    markdownCode: undefined,
+    markdownLink: undefined,
+    markdownQuote: undefined,
+    markdownMarker: undefined,
+    diffHunkBg: undefined,
+    diffHunkText: undefined,
+    diffMetaText: undefined,
+    onAccent: "#000000",
+    onWarning: "#000000",
   },
 }
 
@@ -303,13 +475,125 @@ function xterm256(): string[] {
   return palette
 }
 
-const palettes = { "256": xterm256(), "16": ansi16 } as const
+type RGB = [number, number, number]
+type PaletteDepth = "256" | "16"
 
-function rgb(color: string): [number, number, number] | null {
-  const match = /^#([0-9a-f]{6})$/i.exec(color)
+function rgb(color: string): RGB | null {
+  const match = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(color)
   if (!match) return null
-  const value = Number.parseInt(match[1] ?? "", 16)
+  const raw = match[1] ?? ""
+  const expanded =
+    raw.length === 3
+      ? raw
+          .split("")
+          .map((part) => `${part}${part}`)
+          .join("")
+      : raw
+  const value = Number.parseInt(expanded, 16)
   return [(value >> 16) & 0xff, (value >> 8) & 0xff, value & 0xff]
+}
+
+function linearChannel(channel: number): number {
+  const value = channel / 255
+  return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
+}
+
+function luminanceOf(source: RGB): number {
+  const red = linearChannel(source[0])
+  const green = linearChannel(source[1])
+  const blue = linearChannel(source[2])
+  return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+}
+
+function relativeLuminance(color: string): number | null {
+  const source = rgb(color)
+  return source ? luminanceOf(source) : null
+}
+
+function contrastFromLuminance(first: number, second: number): number {
+  return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05)
+}
+
+type PaletteEntry = { color: string; rgb: RGB; luminance: number }
+
+function paletteEntries(colors: string[]): PaletteEntry[] {
+  return colors.flatMap((color) => {
+    const parsed = rgb(color)
+    return parsed ? [{ color, rgb: parsed, luminance: luminanceOf(parsed) }] : []
+  })
+}
+
+const palettes: Record<PaletteDepth, PaletteEntry[]> = {
+  "256": paletteEntries(xterm256()),
+  "16": paletteEntries(ansi16),
+}
+
+function rgbDistance(source: RGB, target: RGB): number {
+  return (source[0] - target[0]) ** 2 + (source[1] - target[1]) ** 2 + (source[2] - target[2]) ** 2
+}
+
+function surfaceScore(source: RGB, sourceLuminance: number, entry: PaletteEntry): number {
+  const delta = (sourceLuminance - entry.luminance) * 255 * 2
+  return rgbDistance(source, entry.rgb) + delta * delta
+}
+
+function pickSurfaceColor(
+  depth: PaletteDepth,
+  source: RGB,
+  sourceLuminance: number,
+  excluded: ReadonlySet<string>,
+): string {
+  let bestAllowed: string | undefined
+  let bestAllowedScore = Number.POSITIVE_INFINITY
+  let bestFallback = palettes[depth][0]?.color ?? "#000000"
+  let bestFallbackScore = Number.POSITIVE_INFINITY
+  for (const entry of palettes[depth]) {
+    const score = surfaceScore(source, sourceLuminance, entry)
+    if (score < bestFallbackScore) {
+      bestFallbackScore = score
+      bestFallback = entry.color
+    }
+    if (excluded.has(entry.color)) continue
+    if (score < bestAllowedScore) {
+      bestAllowedScore = score
+      bestAllowed = entry.color
+    }
+  }
+  return bestAllowed ?? bestFallback
+}
+
+function pickReadableColor(
+  depth: PaletteDepth,
+  source: RGB,
+  surfaces: readonly number[],
+  minimum: number,
+): string {
+  let best: string | undefined
+  let bestDistance = Number.POSITIVE_INFINITY
+  let fallback = palettes[depth][0]?.color ?? "#000000"
+  let fallbackContrast = -1
+  let fallbackDistance = Number.POSITIVE_INFINITY
+  for (const entry of palettes[depth]) {
+    let minContrast = Number.POSITIVE_INFINITY
+    for (const surface of surfaces) {
+      minContrast = Math.min(minContrast, contrastFromLuminance(entry.luminance, surface))
+    }
+    if (minContrast === Number.POSITIVE_INFINITY) minContrast = 21
+    const distance = rgbDistance(source, entry.rgb)
+    if (minContrast >= minimum && distance < bestDistance) {
+      bestDistance = distance
+      best = entry.color
+    }
+    if (
+      minContrast > fallbackContrast ||
+      (minContrast === fallbackContrast && distance < fallbackDistance)
+    ) {
+      fallbackContrast = minContrast
+      fallbackDistance = distance
+      fallback = entry.color
+    }
+  }
+  return best ?? fallback
 }
 
 /** Map a hex color to the nearest color a 256/16-color terminal can show. */
@@ -318,39 +602,25 @@ export function degradeColor(color: string, depth: "256" | "16"): string {
   if (!source) return color
   let best = color
   let distance = Number.POSITIVE_INFINITY
-  for (const candidate of palettes[depth]) {
-    const target = rgb(candidate)
-    if (!target) continue
-    const delta =
-      (source[0] - target[0]) ** 2 + (source[1] - target[1]) ** 2 + (source[2] - target[2]) ** 2
+  for (const entry of palettes[depth]) {
+    const delta = rgbDistance(source, entry.rgb)
     if (delta < distance) {
       distance = delta
-      best = candidate
+      best = entry.color
     }
   }
   return best
 }
 
-export function degradeTheme(theme: Theme, depth: "truecolor" | "256" | "16"): Theme {
-  if (depth === "truecolor") return theme
-  const result: Record<string, unknown> = { ...theme }
-  for (const [key, value] of Object.entries(theme)) {
-    if (typeof value === "string" && value.startsWith("#")) {
-      result[key] = degradeColor(value, depth)
-    }
-  }
-  // Preserve semantic row highlights when subtle truecolor tints quantize gray.
-  // Keep other presets' intentional palettes untouched.
-  if (theme.name === "siwah-dark" || theme.name === "siwah-light") {
-    // Limited-color terminals cannot render pale tints; use a dark blue/red
-    // that still reads as a highlighted row without a solid bright block.
-    result.diffAddedBg = depth === "16" ? "#008000" : theme.dark ? "#005f5f" : "#dcefe3"
-    result.diffRemovedBg = depth === "16" ? "#800000" : theme.dark ? "#5f0000" : "#f2e0e3"
-  }
-  return result as Theme
-}
-
 type ThemeColorKey = Exclude<keyof Theme, "name" | "dark">
+type SurfaceKey =
+  | "background"
+  | "panel"
+  | "panelAlt"
+  | "selection"
+  | "diffAddedBg"
+  | "diffRemovedBg"
+  | "diffHunkBg"
 
 const themeColorKeys: ThemeColorKey[] = [
   "background",
@@ -372,7 +642,113 @@ const themeColorKeys: ThemeColorKey[] = [
   "diffAddedBg",
   "diffRemovedBg",
   "selection",
+  "syntaxKeyword",
+  "syntaxString",
+  "syntaxNumber",
+  "syntaxFunction",
+  "syntaxType",
+  "syntaxComment",
+  "syntaxPunctuation",
+  "markdownHeading",
+  "markdownCode",
+  "markdownLink",
+  "markdownQuote",
+  "markdownMarker",
+  "diffHunkBg",
+  "diffHunkText",
+  "diffMetaText",
+  "onAccent",
+  "onWarning",
 ]
+
+const surfaceKeys: SurfaceKey[] = [
+  "background",
+  "panel",
+  "panelAlt",
+  "selection",
+  "diffAddedBg",
+  "diffRemovedBg",
+  "diffHunkBg",
+]
+const surfaceKeySet = new Set<ThemeColorKey>(surfaceKeys)
+
+export function degradeTheme(theme: Theme, depth: "truecolor" | "256" | "16"): Theme {
+  if (depth === "truecolor") return theme
+  const result: Theme = { ...theme }
+  const degraded: Partial<Record<ThemeColorKey, string>> = {}
+
+  const quantizeSurface = (key: SurfaceKey, others: SurfaceKey[] = []): void => {
+    const raw = theme[key]
+    if (typeof raw !== "string") return
+    const source = rgb(raw)
+    if (!source) return
+    const excluded = new Set<string>()
+    for (const other of others) {
+      const otherSource = theme[other]
+      const otherDegraded = degraded[other]
+      if (
+        typeof otherSource === "string" &&
+        typeof otherDegraded === "string" &&
+        raw !== otherSource
+      ) {
+        excluded.add(otherDegraded)
+      }
+    }
+    const value = pickSurfaceColor(depth, source, luminanceOf(source), excluded)
+    result[key] = value
+    degraded[key] = value
+  }
+
+  quantizeSurface("panel")
+  quantizeSurface("background")
+  quantizeSurface("panelAlt", ["panel"])
+  quantizeSurface("diffAddedBg", ["panel", "panelAlt"])
+  quantizeSurface("diffRemovedBg", ["panel", "panelAlt", "diffAddedBg"])
+  quantizeSurface("selection", ["panel", "panelAlt", "diffAddedBg", "diffRemovedBg"])
+  quantizeSurface("diffHunkBg", ["panel"])
+
+  const surfaceLuminances: number[] = []
+  for (const key of surfaceKeys) {
+    const value = result[key]
+    if (typeof value !== "string") continue
+    const luminance = relativeLuminance(value)
+    if (luminance === null) continue
+    if (!surfaceLuminances.some((existing) => Math.abs(existing - luminance) < 1e-12)) {
+      surfaceLuminances.push(luminance)
+    }
+  }
+
+  for (const key of themeColorKeys) {
+    if (surfaceKeySet.has(key) || key === "onAccent" || key === "onWarning") continue
+    const raw = theme[key]
+    if (typeof raw !== "string") continue
+    const source = rgb(raw)
+    if (!source) continue
+    const minimum = key === "border" || key === "borderFocus" ? 3 : 4.5
+    result[key] = pickReadableColor(depth, source, surfaceLuminances, minimum)
+  }
+
+  for (const [key, backgroundKey] of [
+    ["onAccent", "accent"],
+    ["onWarning", "warning"],
+  ] as const) {
+    const raw = theme[key]
+    if (typeof raw !== "string") continue
+    const source = rgb(raw)
+    if (!source) continue
+    const background = result[backgroundKey]
+    const backgroundLuminance =
+      typeof background === "string" ? relativeLuminance(background) : null
+    result[key] = pickReadableColor(
+      depth,
+      source,
+      backgroundLuminance === null ? [] : [backgroundLuminance],
+      4.5,
+    )
+  }
+
+  return result
+}
 
 function themeDirectories(home: string, workspace: string): string[] {
   return [join(home, "harness", "themes"), join(workspace, ".siwah", "themes")]
@@ -475,8 +851,28 @@ export function baseTheme(name: BuiltinThemeName): Theme {
 function colorDepth(): "truecolor" | "256" | "16" {
   if (process.env.NO_COLOR !== undefined) return "16"
   const colorterm = (process.env.COLORTERM ?? "").toLowerCase()
-  if (colorterm === "truecolor" || colorterm === "24bit") return "truecolor"
+  if (colorterm.includes("truecolor") || colorterm.includes("24bit")) return "truecolor"
   const term = (process.env.TERM ?? "").toLowerCase()
+  if (
+    term.includes("truecolor") ||
+    term.includes("24bit") ||
+    term.includes("direct") ||
+    term.includes("kitty") ||
+    term.includes("wezterm") ||
+    term.includes("alacritty") ||
+    term.includes("ghostty") ||
+    term.includes("foot") ||
+    term.includes("rio") ||
+    term.includes("contour")
+  ) {
+    return "truecolor"
+  }
+  const program = (process.env.TERM_PROGRAM ?? "").toLowerCase()
+  if (
+    ["iterm.app", "wezterm", "ghostty", "kitty", "alacritty", "rio", "contour"].includes(program)
+  ) {
+    return "truecolor"
+  }
   if (term === "dumb" || term === "") return "256"
   if (term.includes("256color") || term.includes("xterm")) return "256"
   return "16"

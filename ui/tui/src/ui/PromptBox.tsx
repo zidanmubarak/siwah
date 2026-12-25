@@ -14,6 +14,7 @@ import { useKeyboard, usePaste } from "@opentui/solid"
 import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from "solid-js"
 import type { MessageAttachment } from "../api/client"
 import type { PromptImage } from "../state"
+import type { ThemeColor } from "../theme"
 import { clipCells } from "../util"
 import { useDimensions, useStore, useTheme } from "./context"
 
@@ -40,7 +41,7 @@ export function PromptBox(props: {
   placeholder?: string
   mode: string
   stats: string
-  statsColor?: string
+  statsColor?: ThemeColor
   onChange: (value: string) => void
   onSubmit: (
     value: string,
@@ -360,7 +361,7 @@ export function PromptBox(props: {
                 }
               >
                 <text
-                  fg={theme.background}
+                  fg={theme.onWarning}
                   bg={theme.warning}
                   attributes={TextAttributes.BOLD}
                   wrapMode="none"
@@ -392,7 +393,7 @@ export function PromptBox(props: {
             {(image) => (
               <box flexDirection="row" gap={1} paddingX={1} backgroundColor={theme.panelAlt}>
                 <text
-                  fg={props.monolith ? theme.accent : theme.background}
+                  fg={props.monolith ? theme.accent : theme.onAccent}
                   bg={props.monolith ? theme.selection : theme.accentAlt}
                   attributes={TextAttributes.BOLD}
                   wrapMode="none"
@@ -524,7 +525,7 @@ export function PromptBox(props: {
                 }
               >
                 <text
-                  fg={theme.background}
+                  fg={theme.onWarning}
                   bg={theme.warning}
                   attributes={TextAttributes.BOLD}
                   wrapMode="none"

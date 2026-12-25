@@ -40,7 +40,7 @@ import {
 import { renderCommandBody } from "./commands"
 import { saveTheme } from "./config"
 import { toastDuration } from "./flow"
-import { resolveTheme, type Theme, type ThemeName } from "./theme"
+import { resolveTheme, type Theme, type ThemeColor, type ThemeName } from "./theme"
 import {
   formatAllowance,
   formatTokens,
@@ -459,7 +459,7 @@ export class TuiStore {
     const compact = percent !== null && percent >= 95 ? " · compact" : ""
     return `ctx ${size}${share}${compact}`
   }
-  contextTone = (): string => {
+  contextTone = (): ThemeColor => {
     const percent = this.contextReading().percent ?? 0
     if (percent >= 95) return this.theme().error
     if (percent >= 80) return this.theme().warning

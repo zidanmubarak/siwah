@@ -62,7 +62,7 @@ test("the Hornbill preserves its silhouette and wordmark in monochrome", async (
     "#15151b",
     "#d7dae0",
     "#d4a63a",
-    "#c2324f",
+    "#EF7592",
   ])
   const setup = await testRender(() => <Logo animated={false} />, { width: 80, height: 12 })
   try {

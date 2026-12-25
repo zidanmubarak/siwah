@@ -7,6 +7,11 @@ import { resolveTheme } from "../src/theme"
 import { setActiveStore, setActiveTheme } from "../src/ui/context"
 import { MarkdownText } from "../src/ui/MarkdownText"
 
+function color(value: string | undefined): string {
+  if (typeof value !== "string") throw new Error("expected a concrete theme color")
+  return value
+}
+
 test("markdown uses the available width and colors inline code without a background", async () => {
   const store = new TuiStore()
   const theme = resolveTheme("siwah-dark", false)
@@ -30,7 +35,7 @@ test("markdown uses the available width and colors inline code without a backgro
     expect(background).toBeDefined()
     for (const token of ["work/", "../hidden/"]) {
       const span = spans.find((entry) => entry.text === token)
-      expect(span?.fg.equals(RGBA.fromHex(theme.user))).toBe(true)
+      expect(span?.fg.equals(RGBA.fromHex(color(theme.user)))).toBe(true)
       expect(background && span?.bg.equals(background)).toBe(true)
     }
     await setup.resize(60, 10)
@@ -93,9 +98,12 @@ for (const name of ["siwah-light", "mono"] as const) {
       const code = spans.find((span) => span.text === "work/")
       // Mono has no accent color, so the renderer may merge the inline code
       // with the surrounding text into one span.
-      if (name !== "mono") expect(code).toBeDefined()
+      if (name !== "mono") {
+        expect(code).toBeDefined()
+        if (!code) throw new Error("inline code span missing")
+        expect(code.fg.equals(RGBA.fromHex(color(theme.user)))).toBe(true)
+      }
       if (code) {
-        expect(code.fg.equals(RGBA.fromHex(theme.user))).toBe(true)
         const sameBackground =
           code.bg && parent?.bg ? code.bg.equals(parent.bg) : code.bg === parent?.bg
         expect(sameBackground).toBe(true)

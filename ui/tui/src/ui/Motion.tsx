@@ -1,5 +1,6 @@
 import { createEffect, createSignal, onCleanup } from "solid-js"
 import { loadTuiConfig } from "../config"
+import type { ThemeColor } from "../theme"
 
 const pulseFrames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
 
@@ -45,7 +46,7 @@ function useFrames(active: () => boolean, length: number, interval: number) {
 }
 
 /** A compact, low-noise spinner for inline running indicators. */
-export function Pulse(props: { active: boolean; color: string; animated?: boolean }) {
+export function Pulse(props: { active: boolean; color: ThemeColor; animated?: boolean }) {
   const allowed = animationsEnabled()
   const animate = () =>
     props.active && process.env.NO_COLOR === undefined && (props.animated ?? allowed)
@@ -56,7 +57,7 @@ export function Pulse(props: { active: boolean; color: string; animated?: boolea
 const sparkFrames = ["✳", "✴", "✷", "✶", "✻", "✶", "✷", "✴"]
 
 /** Signature activity spinner. Existing tool Pulse animations are unchanged. */
-export function Spark(props: { active: boolean; color: string }) {
+export function Spark(props: { active: boolean; color: ThemeColor }) {
   const allowed = animationsEnabled()
   const animate = () => props.active && allowed
   const frame = useFrames(animate, sparkFrames.length, 150)

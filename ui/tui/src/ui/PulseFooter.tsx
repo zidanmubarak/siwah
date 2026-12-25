@@ -1,4 +1,5 @@
 import { createMemo, For, Show } from "solid-js"
+import type { ThemeColor } from "../theme"
 import { clipCells, formatTokens, gitBranch, projectName } from "../util"
 import { useDimensions, useStore, useTheme } from "./context"
 import { contextPulse } from "./pulse"
@@ -49,7 +50,7 @@ export function PulseFooter(props: { classic?: boolean; layoutWidth?: number } =
   const primaryWidth = () => basicWidth() + (showSize() ? 1 + cells(size()) : 0) + effortWidth()
   const workspaceBudget = () => Math.max(0, width() - primaryWidth() - 1)
 
-  type Notice = { label: string; color: string; action?: () => void }
+  type Notice = { label: string; color: ThemeColor; action?: () => void }
   const notices = createMemo(() => {
     const items: Notice[] = []
     const connection = store.connection()

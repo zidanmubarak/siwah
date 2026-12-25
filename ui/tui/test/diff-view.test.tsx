@@ -7,6 +7,11 @@ import { baseTheme } from "../src/theme"
 import { setActiveStore, setActiveTheme } from "../src/ui/context"
 import { DiffView } from "../src/ui/DiffView"
 
+function color(value: string | undefined): string {
+  if (typeof value !== "string") throw new Error("expected a concrete theme color")
+  return value
+}
+
 for (const width of [80, 140]) {
   test(`diff has padding, muted row backgrounds and icon-free headers at ${width} columns`, async () => {
     const store = new TuiStore()
@@ -32,8 +37,10 @@ for (const width of [80, 140]) {
       const header = frame.split("\n").find((line) => line.includes("math_utils.py"))
       expect(header).not.toMatch(/[✓◇▾▸●]/)
       const spans = setup.captureSpans().lines.flatMap((line) => line.spans)
-      const added = spans.filter((item) => item.bg.equals(RGBA.fromHex(theme.diffAddedBg)))
-      const removed = spans.filter((item) => item.bg.equals(RGBA.fromHex(theme.diffRemovedBg)))
+      const added = spans.filter((item) => item.bg.equals(RGBA.fromHex(color(theme.diffAddedBg))))
+      const removed = spans.filter((item) =>
+        item.bg.equals(RGBA.fromHex(color(theme.diffRemovedBg))),
+      )
       expect(added.some((item) => item.text.includes("return"))).toBe(true)
       expect(removed.some((item) => item.text.includes("return"))).toBe(true)
       expect(spans.some((item) => /[+-]/.test(item.text))).toBe(true)
@@ -68,10 +75,12 @@ test("added and removed diff lines paint the whole row", async () => {
     const removed = frame.lines[lines.findIndex((line) => line.includes("return a - b"))]
     expect(added).toBeDefined()
     expect(removed).toBeDefined()
-    expect(added?.spans.some((span) => span.bg.equals(RGBA.fromHex(theme.diffAddedBg)))).toBe(true)
-    expect(removed?.spans.some((span) => span.bg.equals(RGBA.fromHex(theme.diffRemovedBg)))).toBe(
-      true,
-    )
+    expect(
+      added?.spans.some((span) => span.bg.equals(RGBA.fromHex(color(theme.diffAddedBg)))),
+    ).toBe(true)
+    expect(
+      removed?.spans.some((span) => span.bg.equals(RGBA.fromHex(color(theme.diffRemovedBg)))),
+    ).toBe(true)
   } finally {
     setup.renderer.destroy()
   }
@@ -105,10 +114,12 @@ test("collapsed long diffs still show changed rows with backgrounds", async () =
     expect(text.join("\n")).toContain("more lines")
     const added = frame.lines[text.findIndex((line) => line.includes("new line one"))]
     const removed = frame.lines[text.findIndex((line) => line.includes("old line"))]
-    expect(added?.spans.some((span) => span.bg.equals(RGBA.fromHex(theme.diffAddedBg)))).toBe(true)
-    expect(removed?.spans.some((span) => span.bg.equals(RGBA.fromHex(theme.diffRemovedBg)))).toBe(
-      true,
-    )
+    expect(
+      added?.spans.some((span) => span.bg.equals(RGBA.fromHex(color(theme.diffAddedBg)))),
+    ).toBe(true)
+    expect(
+      removed?.spans.some((span) => span.bg.equals(RGBA.fromHex(color(theme.diffRemovedBg)))),
+    ).toBe(true)
   } finally {
     setup.renderer.destroy()
   }

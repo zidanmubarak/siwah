@@ -1,6 +1,6 @@
 import { TextAttributes } from "@opentui/core"
 import { For, Show } from "solid-js"
-import { overlayBackground } from "../theme"
+import { overlayBackground, type ThemeColor } from "../theme"
 import { clipCells, windowStart } from "../util"
 import { useDimensions, useTheme } from "./context"
 import { matchSegments } from "./dock"
@@ -40,7 +40,7 @@ export function InlineMenu(props: {
     Math.max(1, usable() - (showCounter() ? Bun.stringWidth(counter()) + 1 : 0))
   const title = () =>
     props.search ? `⌕ ${props.query ? `${props.query}▏` : "Search commands…"}` : props.title
-  const highlight = (value: string, color: string) => (
+  const highlight = (value: string, color: ThemeColor) => (
     <For each={matchSegments(value, props.query ?? "")}>
       {(segment) => (
         <span

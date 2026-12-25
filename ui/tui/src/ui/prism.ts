@@ -1,3 +1,5 @@
+import type { ThemeColor } from "../theme"
+
 export type MarkdownRow = { text: string; code: boolean; lang?: string; fenceId?: number }
 
 const aliases: Record<string, string> = {
@@ -53,37 +55,41 @@ export function classifyMarkdown(content: string): MarkdownRow[] {
   return rows
 }
 
-type PrismTheme = {
-  name: string
-  dark: boolean
-  text: string
-  accent: string
-  success: string
-  dim: string
-  warning: string
-  muted: string
-  accentAlt: string
-  user: string
+export type PrismTheme = {
+  name?: string
+  dark?: boolean
+  text: ThemeColor
+  syntaxKeyword: ThemeColor
+  syntaxString: ThemeColor
+  syntaxNumber: ThemeColor
+  syntaxFunction: ThemeColor
+  syntaxType: ThemeColor
+  syntaxComment: ThemeColor
+  syntaxPunctuation: ThemeColor
+  markdownHeading: ThemeColor
+  markdownCode: ThemeColor
+  markdownLink: ThemeColor
+  markdownQuote: ThemeColor
+  markdownMarker: ThemeColor
 }
 
-/** Rich syntax colors are scoped to Obsidian Dark; other themes retain their own tokens. */
-export function prismColor(theme: PrismTheme, kind: string): string {
-  const prism = theme.name === "obsidian-dark" && theme.dark
+/** Syntax highlighting reads the active theme's explicit syntax tokens. */
+export function prismColor(theme: PrismTheme, kind: string): ThemeColor {
   switch (kind) {
     case "keyword":
-      return prism ? "#C6A0DA" : theme.accent
+      return theme.syntaxKeyword
     case "string":
-      return theme.success
-    case "comment":
-      return theme.dim
+      return theme.syntaxString
     case "number":
-      return prism ? "#F5A97F" : theme.warning
+      return theme.syntaxNumber
     case "function":
-      return prism ? "#8AADF4" : theme.user
+      return theme.syntaxFunction
     case "type":
-      return prism ? "#8BD5CA" : theme.accentAlt
+      return theme.syntaxType
+    case "comment":
+      return theme.syntaxComment
     case "punctuation":
-      return theme.muted
+      return theme.syntaxPunctuation
     default:
       return theme.text
   }
