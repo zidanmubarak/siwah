@@ -41,6 +41,26 @@ def _server_config(arguments: dict[str, Any]) -> dict[str, Any]:
     return config
 
 
+async def _authorize_mcp_network(
+    context: ToolContext,
+    *,
+    tool: str,
+    action: str,
+    server: str | None = None,
+    target: str | None = None,
+) -> tuple[bool, str | None]:
+    scope = server or "*"
+    detail = target or scope
+    return await context.authorize(
+        PermissionRequest(
+            tool=tool,
+            kind="network",
+            preview=f"MCP {action} {detail}",
+            patterns=[scope],
+        )
+    )
+
+
 class McpTool(Tool):
     name = "mcp"
     description = (
@@ -111,6 +131,16 @@ class McpTool(Tool):
             return ToolResult.failure("MCP is not configured")
         action = str(arguments["action"])
         try:
+            if action in {"list", "status"}:
+                server_arg = arguments.get("server")
+                allowed, reason = await _authorize_mcp_network(
+                    context,
+                    tool=self.name,
+                    action=action,
+                    server=str(server_arg or "").strip() or None,
+                )
+                if not allowed:
+                    return ToolResult.failure(reason or f"MCP {action} denied")
             if action == "list":
                 tools, errors = await manager.list_tools_report(arguments.get("server"))
                 lines = []
@@ -197,6 +227,15 @@ class McpTool(Tool):
             if not tool:
                 return ToolResult.failure("tool is required")
             if action == "schema":
+                allowed, reason = await _authorize_mcp_network(
+                    context,
+                    tool=self.name,
+                    action=action,
+                    server=server,
+                    target=f"{server}/{tool}",
+                )
+                if not allowed:
+                    return ToolResult.failure(reason or "MCP schema denied")
                 schema = await manager.schema(server, tool)
                 return ToolResult.success(json.dumps(schema, indent=2))
             if action == "call":
@@ -271,6 +310,14 @@ class McpResourcesTool(Tool):
         try:
             if action == "list":
                 server = str(arguments.get("server") or "").strip() or None
+                allowed, reason = await _authorize_mcp_network(
+                    context,
+                    tool=self.name,
+                    action=action,
+                    server=server,
+                )
+                if not allowed:
+                    return ToolResult.failure(reason or "MCP resources list denied")
                 resources, errors = await manager.list_resources_report(
                     server, refresh=bool(arguments.get("refresh", False))
                 )
@@ -366,6 +413,14 @@ class McpPromptsTool(Tool):
         try:
             if action == "list":
                 server = str(arguments.get("server") or "").strip() or None
+                allowed, reason = await _authorize_mcp_network(
+                    context,
+                    tool=self.name,
+                    action=action,
+                    server=server,
+                )
+                if not allowed:
+                    return ToolResult.failure(reason or "MCP prompts list denied")
                 prompts, errors = await manager.list_prompts_report(
                     server, refresh=bool(arguments.get("refresh", False))
                 )

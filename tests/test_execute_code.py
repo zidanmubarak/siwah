@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 import pytest
 
-from siwah.config import AgentConfig, PermissionsConfig
+from siwah.config import AgentConfig, PermissionsConfig, SandboxConfig
 from siwah.permissions.policy import PermissionPolicy
+from siwah.sandbox import Sandbox
 from siwah.tools.base import ToolContext, ToolRegistry
 from siwah.tools.code import ExecuteCodeTool
 from siwah.tools.fs import ReadFileTool
@@ -62,3 +64,22 @@ async def test_execute_code_timeout(tmp_path):
     )
     assert not result.ok
     assert "timed out" in result.output
+
+
+@pytest.mark.asyncio
+async def test_execute_code_refuses_when_sandbox_enabled(tmp_path, monkeypatch):
+    context = _context(tmp_path)
+    context.policy = PermissionPolicy(context.workspace, PermissionsConfig(mode="ask"))
+    context.sandbox = Sandbox(SandboxConfig(enabled=True), cwd=context.workspace)
+    spawned: list[object] = []
+
+    async def fail_spawn(*args, **kwargs):
+        spawned.append((args, kwargs))
+        raise AssertionError("execute_code must not spawn under sandbox")
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", fail_spawn)
+    result = await ExecuteCodeTool().run(context, code="print('hi')\n")
+    assert not result.ok
+    assert "sandbox" in result.output
+    assert result.error_kind == "policy"
+    assert spawned == []

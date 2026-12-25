@@ -59,6 +59,12 @@ class ExecuteCodeTool(Tool):
     )
 
     async def run(self, context: ToolContext, **arguments: Any) -> ToolResult:
+        if context.sandbox is not None:
+            return ToolResult.failure(
+                "execute_code is unavailable while a command sandbox is active; "
+                "use bash or file tools instead.",
+                error_kind="policy",
+            )
         code = str(arguments.get("code") or "")
         if not code.strip():
             return ToolResult.failure("code must not be empty")

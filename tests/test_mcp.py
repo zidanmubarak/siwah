@@ -678,6 +678,48 @@ async def test_mcp_resource_and_prompt_tools(tmp_path: Path):
     assert "Permission required" in denied.output
 
 
+@pytest.mark.asyncio
+async def test_mcp_discovery_actions_require_network_permission(tmp_path: Path):
+    calls: list[tuple[object, ...]] = []
+
+    class FakeManager:
+        async def list_tools_report(self, server=None):
+            calls.append(("list_tools_report", server))
+            return {"fake": [McpToolInfo("echo", "Echo text", {})]}, {}
+
+        async def schema(self, server, tool):
+            calls.append(("schema", server, tool))
+            return {"type": "object"}
+
+        async def list_resources_report(self, server=None, refresh=False):
+            calls.append(("list_resources_report", server, refresh))
+            return {"fake": [McpResourceInfo(uri="file:///guide.md")]}, {}
+
+        async def list_prompts_report(self, server=None, refresh=False):
+            calls.append(("list_prompts_report", server, refresh))
+            return {"fake": [McpPromptInfo(name="review")]}, {}
+
+    context = ToolContext(
+        workspace=tmp_path,
+        policy=PermissionPolicy(tmp_path, PermissionsConfig(mode="ask")),
+        session_id="ses",
+        agent_config=AgentConfig(),
+        mcp=FakeManager(),
+    )
+    tool = McpTool()
+    results = [
+        await tool.run(context, action="list"),
+        await tool.run(context, action="status"),
+        await tool.run(context, action="schema", server="fake", tool="echo"),
+        await McpResourcesTool().run(context, action="list"),
+        await McpPromptsTool().run(context, action="list"),
+    ]
+    for result in results:
+        assert result.ok is False
+        assert "Permission required" in result.output
+    assert calls == []
+
+
 def test_mcp_cli_add_list_test_show_remove(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     from typer.testing import CliRunner
 
