@@ -1597,3 +1597,54 @@ async def test_ambiguous_provider_error_is_not_retried_with_compaction(
         record.get("type") == "runtime_notice" and record.get("kind") == "reactive_compaction"
         for record in trajectory_records(session.id)
     )
+
+
+@pytest.mark.asyncio
+async def test_loop_records_prompt_observability(config, store: Store, sample_repo: Path):
+    adapter = ScriptedAdapter([outcome(text="Done.")], config.providers["mock"])
+    loop = make_loop(config, store, adapter)
+    session = store.create_session(cwd=str(sample_repo), model="mock/model-a")
+
+    async def emit(_event_type: str, _data: dict) -> None:
+        return None
+
+    result = await loop.run(session, "Say hello", emit=emit)
+    assert result.error is None
+    stored = store.get_session(session.id)
+    assert stored is not None
+    metadata = stored.metadata
+    observability = metadata["prompt_observability"]
+    prompt_hash = observability["prompt_hash"]
+    assert len(prompt_hash) == 64
+    assert all(char in "0123456789abcdef" for char in prompt_hash)
+    assert observability["mode"] == "build"
+    assert isinstance(observability["prompt_key"], str)
+    sections = observability["sections"]
+    assert isinstance(sections, list) and sections
+    names = [section["name"] for section in sections]
+    for expected in ("language", "core.identity", "workspace"):
+        assert expected in names
+    for section in sections:
+        assert set(section) == {"name", "source", "chars", "tokens"}
+        assert section["chars"] >= 0
+        assert section["tokens"] > 0
+    assert set(observability) == {
+        "prompt_key",
+        "prompt_hash",
+        "mode",
+        "sections",
+        "tools",
+        "tool_names",
+        "tool_tokens",
+        "tool_count",
+    }
+    tool_names = observability["tool_names"]
+    assert isinstance(tool_names, list) and "read_file" in tool_names
+    assert observability["tool_count"] == len(tool_names)
+    assert observability["tool_tokens"] > 0
+    assert [entry["name"] for entry in observability["tools"]] == tool_names
+    assert all(set(entry) == {"name", "tokens"} for entry in observability["tools"])
+    assert sum(entry["tokens"] for entry in observability["tools"]) == observability["tool_tokens"]
+    pinned = metadata["pinned_system_prompts"]
+    assert isinstance(pinned, dict) and pinned
+    assert all(isinstance(value, str) and value for value in pinned.values())

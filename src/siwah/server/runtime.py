@@ -35,7 +35,7 @@ from ..core.selected_undo import UndoConflict, UndoSelection, UndoUnavailable
 from ..core.storage import Session, Store
 from ..core.task_budget import TaskBudget
 from ..core.timing import RunTiming, active_timing
-from ..core.types import Message, MessageAttachment, ModelInfo, StreamOutcome
+from ..core.types import Message, MessageAttachment, ModelInfo, StreamOutcome, ToolSpec
 from ..core.working_memory import render_working_memory
 from ..harness.lessons import read_lessons
 from ..harness.memory import (
@@ -70,6 +70,38 @@ BACKGROUND_RETRY_DELAY_S = 0.5
 INTERRUPTED_TOOL_MESSAGE = (
     "Run interrupted before this tool result was recorded. Check the workspace before retrying."
 )
+
+
+def _prompt_section_group(name: str) -> str:
+    if name.startswith("core.") or name in {
+        "language",
+        "workspace",
+        "plan_mode",
+        "edit_format",
+        "template",
+        "model",
+    }:
+        return "system"
+    if name.startswith("instructions.") or name in {"rules", "append_system", "agents_md"}:
+        return "instructions"
+    if name in {"memory", "profile", "lessons", "mcp", "model_overlay"}:
+        return "memory"
+    if name in {"skills", "tool_guidance"}:
+        return "skills"
+    return "system"
+
+
+def _tool_spec_tokens(specs: list[ToolSpec]) -> int:
+    return sum(
+        estimate_tokens(
+            json.dumps(
+                spec.model_dump(mode="json"),
+                ensure_ascii=False,
+                separators=(",", ":"),
+            )
+        )
+        for spec in specs
+    )
 
 
 @dataclass(frozen=True)
@@ -1255,42 +1287,106 @@ class DaemonRuntime:
 
         workspace = Path(session.cwd)
         mode = session.mode or "build"
-        full_prompt = build_system_prompt(workspace, session.model, mode=mode)
-        instructions_text = "\n".join(
-            (
-                agents_context(workspace),
-                append_system_text(workspace),
-                sticky_rules_text(workspace),
-            )
+        metadata = session.metadata if isinstance(session.metadata, dict) else {}
+        raw_obs = metadata.get("prompt_observability")
+        observability = raw_obs if isinstance(raw_obs, dict) else {}
+        raw_sections = observability.get("sections")
+        recorded_sections = [
+            item
+            for item in (raw_sections if isinstance(raw_sections, list) else [])
+            if isinstance(item, dict) and isinstance(item.get("name"), str)
+        ]
+        observed = bool(recorded_sections)
+
+        recorded_tool_names: list[str] = []
+        raw_tool_names = observability.get("tool_names")
+        if isinstance(raw_tool_names, list):
+            recorded_tool_names = [name for name in raw_tool_names if isinstance(name, str)]
+        raw_tools = observability.get("tools")
+        if not recorded_tool_names and isinstance(raw_tools, list):
+            recorded_tool_names = [
+                entry["name"]
+                for entry in raw_tools
+                if isinstance(entry, dict) and isinstance(entry.get("name"), str)
+            ]
+        raw_tool_tokens = observability.get("tool_tokens")
+        recorded_tool_tokens: int | None = None
+        if isinstance(raw_tool_tokens, int) and not isinstance(raw_tool_tokens, bool):
+            recorded_tool_tokens = max(0, raw_tool_tokens)
+        elif isinstance(raw_tools, list):
+            entry_tokens = [
+                entry["tokens"]
+                for entry in raw_tools
+                if isinstance(entry, dict)
+                and isinstance(entry.get("tokens"), int)
+                and not isinstance(entry.get("tokens"), bool)
+            ]
+            if entry_tokens:
+                recorded_tool_tokens = sum(max(0, value) for value in entry_tokens)
+        raw_tool_count = observability.get("tool_count")
+        recorded_tool_count = (
+            max(0, raw_tool_count)
+            if isinstance(raw_tool_count, int) and not isinstance(raw_tool_count, bool)
+            else None
         )
-        memory_text = "\n".join(
-            (
-                memory_context(workspace),
-                profile_context(),
-                lessons_context(workspace),
-                model_overlay_text(session.model),
-                mcp_context(),
-            )
-        )
-        skills_text = "\n".join((skill_index_text(workspace), tool_guidance_text()))
-        system_tokens = max(
-            0,
-            estimate_tokens(full_prompt)
-            - estimate_tokens(instructions_text)
-            - estimate_tokens(memory_text)
-            - estimate_tokens(skills_text),
-        )
-        specs = ToolRegistry(default_tools()).specs()
-        tools_tokens = sum(
-            estimate_tokens(
-                json.dumps(
-                    spec.model_dump(mode="json"),
-                    ensure_ascii=False,
-                    separators=(",", ":"),
+
+        if observed:
+            group_tokens = {"system": 0, "instructions": 0, "memory": 0, "skills": 0}
+            for item in recorded_sections:
+                tokens = item.get("tokens")
+                if not isinstance(tokens, int) or isinstance(tokens, bool):
+                    continue
+                group = _prompt_section_group(str(item["name"]))
+                group_tokens[group] += max(0, tokens)
+            system_tokens = group_tokens["system"]
+            instructions_tokens = group_tokens["instructions"]
+            memory_tokens = group_tokens["memory"]
+            skills_tokens = group_tokens["skills"]
+        else:
+            full_prompt = build_system_prompt(workspace, session.model, mode=mode)
+            instructions_text = "\n".join(
+                (
+                    agents_context(workspace),
+                    append_system_text(workspace),
+                    sticky_rules_text(workspace),
                 )
             )
-            for spec in specs
+            memory_text = "\n".join(
+                (
+                    memory_context(workspace),
+                    profile_context(),
+                    lessons_context(workspace),
+                    model_overlay_text(session.model),
+                    mcp_context(),
+                )
+            )
+            skills_text = "\n".join((skill_index_text(workspace), tool_guidance_text()))
+            instructions_tokens = estimate_tokens(instructions_text)
+            memory_tokens = estimate_tokens(memory_text)
+            skills_tokens = estimate_tokens(skills_text)
+            system_tokens = max(
+                0,
+                estimate_tokens(full_prompt) - instructions_tokens - memory_tokens - skills_tokens,
+            )
+
+        needs_specs = recorded_tool_tokens is None or (
+            not recorded_tool_names and recorded_tool_count is None
         )
+        specs = ToolRegistry(default_tools()).specs() if needs_specs else []
+        if recorded_tool_tokens is not None:
+            tools_tokens = recorded_tool_tokens
+        else:
+            tools_tokens = _tool_spec_tokens(specs)
+        if observed or recorded_tool_names or recorded_tool_count is not None:
+            tool_names = recorded_tool_names or [spec.name for spec in specs]
+            tool_count = recorded_tool_count if recorded_tool_count is not None else len(tool_names)
+            tools_detail = (
+                f"{tool_count} built-in tool schemas: {', '.join(tool_names)}"
+                if tool_names
+                else f"{tool_count} built-in tool schemas"
+            )
+        else:
+            tools_detail = f"{len(specs)} built-in tool schemas"
         messages = self.store.get_context_messages(session.id)
         usage = self.usage(session)
         ContextManager(self.config.context).prune(
@@ -1360,23 +1456,23 @@ class DaemonRuntime:
             },
             {
                 "name": "instructions",
-                "tokens": estimate_tokens(instructions_text),
+                "tokens": instructions_tokens,
                 "detail": "AGENTS.md, append prompt, sticky rules",
             },
             {
                 "name": "memory",
-                "tokens": estimate_tokens(memory_text),
+                "tokens": memory_tokens,
                 "detail": "memory, profile, lessons, model overlay, MCP",
             },
             {
                 "name": "skills",
-                "tokens": estimate_tokens(skills_text),
+                "tokens": skills_tokens,
                 "detail": "skill index and tool guidance",
             },
             {
                 "name": "tools",
                 "tokens": tools_tokens,
-                "detail": f"{len(specs)} built-in tool schemas",
+                "detail": tools_detail,
             },
             {
                 "name": "messages",
