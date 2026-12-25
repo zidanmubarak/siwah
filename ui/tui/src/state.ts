@@ -43,6 +43,7 @@ import { saveTheme } from "./config"
 import { toastDuration } from "./flow"
 import { boundTail, sanitizeTerminalText } from "./terminalText"
 import { resolveTheme, type Theme, type ThemeColor, type ThemeName } from "./theme"
+import { contextPercentLabel } from "./ui/pulse"
 import { MAX_LIVE_PROGRESS_CHARS } from "./ui/toolOutput"
 import {
   formatAllowance,
@@ -518,7 +519,7 @@ export class TuiStore {
       tokens !== null
         ? `${marker}${formatTokens(tokens)}/${formatTokens(window)}`
         : formatTokens(window)
-    const share = percent !== null ? ` ${Math.round(percent)}%` : ""
+    const share = percent !== null ? ` ${contextPercentLabel(percent)}` : ""
     const compact = percent !== null && percent >= 95 ? " · compact" : ""
     return `ctx ${size}${share}${compact}`
   }

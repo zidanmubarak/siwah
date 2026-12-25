@@ -58,6 +58,10 @@ export function TodoPanel(props: { embedded?: boolean } = {}) {
     setFilter("all")
   })
   const showRows = () => expanded() && canExpand()
+  const listRows = () =>
+    Math.max(1, Math.min(store.todos().length, 6, Math.floor(dimensions().height / 5)))
+  const hiddenTasks = () => Math.max(0, store.todos().length - listRows())
+  const showMoreCue = () => !props.embedded && showRows() && hiddenTasks() > 0
   const heading = () =>
     `${props.embedded ? "" : showRows() ? "▾ tasks " : "▸ tasks "}${progress().done}/${progress().total} · ${progress().percent}%`
   const blockedLabel = () =>
@@ -100,7 +104,23 @@ export function TodoPanel(props: { embedded?: boolean } = {}) {
       flexDirection="column"
       paddingX={1}
     >
-      <box flexDirection="row" width="100%" height={1} minWidth={0} gap={1} flexShrink={0}>
+      <box
+        id="todo-dock-header"
+        flexDirection="row"
+        width="100%"
+        height={1}
+        minWidth={0}
+        gap={1}
+        flexShrink={0}
+        onMouseDown={
+          props.embedded
+            ? undefined
+            : (event) => {
+                event.stopPropagation()
+                if (event.button === 0) toggle()
+              }
+        }
+      >
         <text
           id="task-flow-toggle"
           fg={
@@ -111,10 +131,14 @@ export function TodoPanel(props: { embedded?: boolean } = {}) {
           attributes={TextAttributes.BOLD}
           wrapMode="none"
           flexShrink={0}
-          onMouseDown={(event) => {
-            event.stopPropagation()
-            if (event.button === 0) toggle()
-          }}
+          onMouseDown={
+            props.embedded
+              ? undefined
+              : (event) => {
+                  event.stopPropagation()
+                  if (event.button === 0) toggle()
+                }
+          }
         >
           {clipCells(heading(), width())}
         </text>
@@ -191,11 +215,7 @@ export function TodoPanel(props: { embedded?: boolean } = {}) {
             <scrollbox
               id="todo-list"
               width="100%"
-              height={Math.min(
-                store.todos().length,
-                6,
-                Math.max(1, Math.floor(dimensions().height / 5)),
-              )}
+              height={listRows()}
               flexShrink={0}
               scrollY
               scrollX={false}
@@ -205,6 +225,11 @@ export function TodoPanel(props: { embedded?: boolean } = {}) {
             >
               <TaskRows items={store.todos()} />
             </scrollbox>
+            <Show when={showMoreCue()}>
+              <text id="todo-more" fg={theme.muted} wrapMode="none" flexShrink={0}>
+                {clipCells(`+${hiddenTasks()} more · scroll`, width())}
+              </text>
+            </Show>
           </Show>
           <Show when={props.embedded}>
             <text

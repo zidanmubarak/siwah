@@ -7,6 +7,12 @@ export type ContextReading = {
 
 export type PulseLevel = "normal" | "high" | "critical" | "unknown"
 
+/** Single rounding rule shared by context summary, pulse, cost dialog, and footers. */
+export function contextPercentLabel(percent: number | null | undefined): string {
+  if (percent === null || percent === undefined || !Number.isFinite(percent)) return "—"
+  return `${Math.max(0, Math.min(100, Math.round(percent)))}%`
+}
+
 export function contextPulse(reading: ContextReading, segments: number) {
   const valid = (value: number | null): value is number =>
     value !== null && Number.isFinite(value) && value >= 0
@@ -32,9 +38,7 @@ export function contextPulse(reading: ContextReading, segments: number) {
         ? count
         : Math.min(count - 1, Math.max(1, Math.round((percent / 100) * count)))
   const label =
-    percent === null
-      ? "—"
-      : `${reading.estimated ? "~" : ""}${percent >= 100 ? 100 : Math.floor(percent)}%`
+    percent === null ? "—" : `${reading.estimated ? "~" : ""}${contextPercentLabel(percent)}`
   return {
     percent,
     tokens,

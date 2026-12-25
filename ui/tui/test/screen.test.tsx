@@ -1972,3 +1972,64 @@ test("connect account rows are clickable and select the account", async () => {
     setup.renderer.destroy()
   }
 })
+
+test("cost dialog and context summary share the rounded context percentage", async () => {
+  const store = readyStore()
+  store.contextState({ window: 100_000, tokens: 2_900, percent: 2.9 })
+  store.openDialog({ type: "cost" })
+  const setup = await testRender(() => <App store={store} initialize={false} />, {
+    width: 100,
+    height: 32,
+  })
+  try {
+    await setup.renderOnce()
+    expect(store.contextSummary()).toBe("ctx 2.9k/100k 3%")
+    const frame = setup.captureCharFrame()
+    expect(frame).toContain("3%")
+    expect(frame).not.toContain("2%")
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
+test("next layout shows ChatGPT plan and evolution notices when width allows", async () => {
+  const store = readyStore()
+  store.session((current) => (current ? { ...current, model: "chatgpt/gpt-5" } : null))
+  store.auth({
+    providers: [
+      {
+        provider: "chatgpt",
+        api: "openai_responses",
+        scheme: "bearer",
+        browser_method: "chatgpt",
+        env_set: true,
+        file_set: true,
+      },
+    ],
+  })
+  store.messages([
+    {
+      id: "u-next",
+      role: "user",
+      content: "Check footer notices",
+      reasoning: "",
+      streaming: false,
+      createdAt: "2026-01-01T00:00:00Z",
+      toolCalls: [],
+      diffs: [],
+      reasoningOpen: false,
+    },
+  ])
+  const setup = await testRender(() => <App store={store} initialize={false} layout="next" />, {
+    width: 120,
+    height: 32,
+  })
+  try {
+    await setup.renderOnce()
+    const frame = setup.captureCharFrame()
+    expect(frame).toContain("ChatGPT plan")
+    expect(frame).toContain("evo-0 idle")
+  } finally {
+    setup.renderer.destroy()
+  }
+})

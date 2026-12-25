@@ -4,13 +4,55 @@ import { clipCells, formatTokens, gitBranch, projectName } from "../util"
 import { useDimensions, useStore, useTheme } from "./context"
 import { contextPulse } from "./pulse"
 
+/** Cells used by ` · ` between adjacent compact footer fields (gap + dot + gap). */
+export const FOOTER_GAP = 3
+
+export function footerWidth(columns: number, paddingX = 2): number {
+  return Math.max(1, columns - paddingX * 2)
+}
+
+export function footerFieldsWidth(fields: string[]): number {
+  if (fields.length === 0) return 0
+  return (
+    fields.reduce((total, field) => total + Bun.stringWidth(field), 0) +
+    (fields.length - 1) * FOOTER_GAP
+  )
+}
+
+export function connectionLabel(connection: string): string {
+  if (connection === "online") return ""
+  if (connection === "connecting" || connection === "reconnecting") return connection
+  return "offline"
+}
+
+export function effortLabel(effort: string | null | undefined): string {
+  return `effort ${effort ?? "auto"}`
+}
+
+/** Reserve required fields, then add optional fields in order while they still fit. */
+export function fitFooterFields<T extends { text: string }>(
+  width: number,
+  required: string[],
+  optional: T[],
+): { optional: T[]; remaining: number } {
+  let used = footerFieldsWidth(required)
+  const chosen: T[] = []
+  for (const item of optional) {
+    const next = used + (used > 0 ? FOOTER_GAP : 0) + Bun.stringWidth(item.text)
+    if (next > width) continue
+    chosen.push(item)
+    used = next
+  }
+  return { optional: chosen, remaining: Math.max(0, width - used) }
+}
+
 /** Zen Pulse is shared by classic and next when Monolith owns the composer identity. */
 export function PulseFooter(props: { classic?: boolean; layoutWidth?: number } = {}) {
   const store = useStore()
   const theme = useTheme()
   const dimensions = useDimensions()
   const cells = (value: string) => Bun.stringWidth(value)
-  const width = () => Math.max(1, (props.layoutWidth ?? dimensions().width) - 4)
+  const width = () => footerWidth(props.layoutWidth ?? dimensions().width)
   const segments = () => (width() >= 100 ? 16 : width() >= 64 ? 10 : width() >= 24 ? 5 : 3)
   const reading = createMemo(() => contextPulse(store.contextReading(), segments()))
   const tone = () => {
@@ -33,7 +75,7 @@ export function PulseFooter(props: { classic?: boolean; layoutWidth?: number } =
     const used = `${estimated ? "~" : ""}${formatTokens(tokens)}`
     return window === null ? used : `${used}/${formatTokens(window)}`
   }
-  const effort = () => `effort ${store.effort() ?? "auto"}`
+  const effort = () => effortLabel(store.effort())
   const cwd = () => store.session()?.cwd ?? process.env.SIWAH_WORKSPACE ?? process.cwd()
   const branch = createMemo(() => {
     const value = gitBranch(cwd())
@@ -54,14 +96,11 @@ export function PulseFooter(props: { classic?: boolean; layoutWidth?: number } =
   const notices = createMemo(() => {
     const items: Notice[] = []
     const connection = store.connection()
-    if (connection !== "online") {
+    const connectionText = connectionLabel(connection)
+    if (connectionText) {
       items.push({
-        label:
-          connection === "connecting" || connection === "reconnecting" ? connection : "offline",
-        color:
-          connection === "connecting" || connection === "reconnecting"
-            ? theme.warning
-            : theme.error,
+        label: connectionText,
+        color: connection === "offline" ? theme.error : theme.warning,
       })
     }
     if (reading().level === "critical") {
@@ -79,24 +118,22 @@ export function PulseFooter(props: { classic?: boolean; layoutWidth?: number } =
         color: theme.warning,
       })
     }
-    if (props.classic) {
-      if (store.usingChatGPTPlan()) {
-        items.push({
-          label: "ChatGPT plan",
-          color: theme.accent,
-          action: () => store.openDialog({ type: "cost" }),
-        })
-      }
-      const evolution = store.evolution()
-      if (dimensions().width >= 120 && evolution?.tag) {
-        items.push({ label: `${evolution.tag} ${evolution.status ?? "idle"}`, color: theme.dim })
-      }
+    if (store.usingChatGPTPlan()) {
+      items.push({
+        label: "ChatGPT plan",
+        color: theme.accent,
+        action: () => store.openDialog({ type: "cost" }),
+      })
+    }
+    const evolution = store.evolution()
+    if (dimensions().width >= 120 && evolution?.tag) {
+      items.push({ label: `${evolution.tag} ${evolution.status ?? "idle"}`, color: theme.dim })
     }
     // Keep critical notices first; clip only the final item if space is tight.
     let remaining = width()
     const visible: Notice[] = []
     for (const item of items) {
-      const room = remaining - (visible.length > 0 ? 3 : 0)
+      const room = remaining - (visible.length > 0 ? FOOTER_GAP : 0)
       if (room < 4) break
       const label = clipCells(item.label, room)
       visible.push({ ...item, label })

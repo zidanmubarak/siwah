@@ -368,6 +368,36 @@ test("next compact layout keeps a long multiline draft unclipped at 36 columns",
   }
 })
 
+test("next compact footer keeps mode and permission with a long model id", async () => {
+  const store = readyStore()
+  const model = `mock/${"m".repeat(60)}`
+  store.session((current) => (current ? { ...current, model, metadata: { effort: "high" } } : null))
+  store.contextState({ window: 100_000, tokens: 2_000, percent: 2 })
+  store.connection("reconnecting")
+  store.messages([answer({ streaming: false, content: "Working" })])
+  const setup = await testRender(() => <App store={store} initialize={false} layout="next" />, {
+    width: 40,
+    height: 16,
+  })
+  try {
+    await setup.renderOnce()
+    let frame = setup.captureCharFrame()
+    expect(frame).toContain("build")
+    expect(frame).toContain("ask")
+    expect(frame).not.toContain("undefined")
+    await setup.resize(80, 16)
+    await setup.renderOnce()
+    frame = setup.captureCharFrame()
+    expect(frame).toContain("build")
+    expect(frame).toContain("ask")
+    expect(frame).toContain("reconnecting")
+    expect(frame).toContain("ctx 2k/100k 2%")
+    expect(frame).toContain("effort high")
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
 test("tool cards render distinct status glyphs for every state", async () => {
   readyStore()
   const cases = [

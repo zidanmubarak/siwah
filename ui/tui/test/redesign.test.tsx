@@ -800,3 +800,22 @@ for (const type of [
     }
   })
 }
+
+test("classic footer uses the same rounded context percentage as the summary", async () => {
+  const store = readyStore()
+  store.contextState({ window: 100_000, tokens: 2_900, percent: 2.9 })
+  store.messages([message({ streaming: false, content: "Working" })])
+  const setup = await testRender(() => <App store={store} initialize={false} />, {
+    width: 100,
+    height: 32,
+  })
+  try {
+    await setup.renderOnce()
+    expect(store.contextSummary()).toBe("ctx 2.9k/100k 3%")
+    const frame = setup.captureCharFrame()
+    expect(frame).toContain("3%")
+    expect(frame).not.toContain("2%")
+  } finally {
+    setup.renderer.destroy()
+  }
+})

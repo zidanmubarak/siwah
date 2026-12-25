@@ -1,8 +1,16 @@
 import { TextAttributes } from "@opentui/core"
-import { createMemo, Show } from "solid-js"
+import { createMemo, For, Show } from "solid-js"
+import type { ThemeColor } from "../theme"
 import { clipCells, gitBranch, projectName } from "../util"
 import { useDimensions, useStore, useTheme } from "./context"
-import { PulseFooter } from "./PulseFooter"
+import {
+  connectionLabel,
+  effortLabel,
+  FOOTER_GAP,
+  footerFieldsWidth,
+  footerWidth,
+  PulseFooter,
+} from "./PulseFooter"
 
 export function StatusBar(props: { embedded?: boolean; composerIdentity?: boolean } = {}) {
   return (
@@ -12,12 +20,13 @@ export function StatusBar(props: { embedded?: boolean; composerIdentity?: boolea
   )
 }
 
+type Section = { text: string; color: ThemeColor; emphasis?: boolean; action?: () => void }
+
 function LegacyStatusBar(props: { embedded?: boolean; composerIdentity?: boolean } = {}) {
   const store = useStore()
   const theme = useTheme()
   const dimensions = useDimensions()
-  const session = () => store.session()
-  const cwd = () => session()?.cwd ?? process.env.SIWAH_WORKSPACE ?? process.cwd()
+  const cwd = () => store.session()?.cwd ?? process.env.SIWAH_WORKSPACE ?? process.cwd()
   const branch = createMemo(() => {
     const value = gitBranch(cwd())
     return value === "no-git" ? "" : value
@@ -26,46 +35,47 @@ function LegacyStatusBar(props: { embedded?: boolean; composerIdentity?: boolean
     dimensions().width >= 120 && store.evolution()?.tag
       ? `${store.evolution()?.tag} ${store.evolution()?.status ?? "idle"}`
       : ""
-  const fixedWidth = () =>
-    [connection(), effort(), plan(), evolution()]
-      .filter(Boolean)
-      .reduce((sum, value) => sum + Bun.stringWidth(value) + 1, 0)
-  const model = () =>
-    clipCells(
-      store.currentModel(),
-      Math.max(
-        6,
-        Math.min(
-          dimensions().width < 100 ? 22 : 34,
-          dimensions().width - (props.embedded ? 28 : 24) - fixedWidth(),
-        ),
-      ),
-      true,
-    )
-  const effort = () => store.effort() ?? "auto"
-  const plan = () => (store.usingChatGPTPlan() ? "ChatGPT plan" : "")
-  const online = () => store.connection() === "online"
-  const connection = () => {
-    if (store.connection() === "online") return ""
-    if (store.connection() === "connecting") return "connecting"
-    if (store.connection() === "reconnecting") return "reconnecting"
-    return "offline"
-  }
   const right = () =>
     [dimensions().width >= 100 ? cwd() : projectName(cwd()), branch()].filter(Boolean).join("  ")
-  const rightLabel = () =>
-    clipCells(
-      right(),
-      Math.max(
-        0,
-        dimensions().width -
-          (props.embedded ? 10 : 6) -
-          fixedWidth() -
-          (props.composerIdentity ? 0 : Bun.stringWidth(model())),
-      ),
-      true,
-    )
-
+  const layout = createMemo(() => {
+    const width = footerWidth(dimensions().width, props.embedded ? 1 : 2)
+    const connection = connectionLabel(store.connection())
+    const leading: Section[] = []
+    if (connection) leading.push({ text: connection, color: theme.warning })
+    const trailing: Section[] = []
+    if (dimensions().width >= 60) {
+      trailing.push({ text: effortLabel(store.effort()), color: theme.muted, emphasis: true })
+    }
+    if (store.usingChatGPTPlan()) {
+      trailing.push({
+        text: "ChatGPT plan",
+        color: theme.accent,
+        action: () => store.openDialog({ type: "cost" }),
+      })
+    }
+    if (evolution()) trailing.push({ text: evolution(), color: theme.dim })
+    const fixedCount = leading.length + trailing.length
+    const fixedWidth = footerFieldsWidth([...leading, ...trailing].map((field) => field.text))
+    const model = store.currentModel()
+    const modelCap = dimensions().width < 100 ? 22 : 34
+    const rightText = right()
+    const rightMin = rightText.length > 0 ? 1 + Math.min(Bun.stringWidth(rightText), 4) : 0
+    const showModel = dimensions().width >= 60 && model.length > 0
+    const modelRoom = width - fixedWidth - (fixedCount > 0 ? FOOTER_GAP : 0) - rightMin
+    const modelBudget = showModel
+      ? Math.min(Bun.stringWidth(model), modelCap, Math.max(0, modelRoom))
+      : 0
+    const sections: Section[] = [...leading]
+    if (modelBudget >= 1) {
+      sections.push({ text: clipCells(model, modelBudget, true), color: theme.muted })
+    }
+    sections.push(...trailing)
+    const leftWidth =
+      sections.length > 0 ? footerFieldsWidth(sections.map((field) => field.text)) : 0
+    const rightBudget = rightText.length > 0 ? width - leftWidth - (leftWidth > 0 ? 1 : 0) : 0
+    const rightLabel = rightBudget >= 4 ? clipCells(rightText, rightBudget, true) : ""
+    return { sections, rightLabel }
+  })
   return (
     <box
       flexDirection="row"
@@ -74,41 +84,42 @@ function LegacyStatusBar(props: { embedded?: boolean; composerIdentity?: boolean
       flexShrink={0}
       marginTop={props.embedded && dimensions().height < 24 ? 1 : 0}
       paddingX={props.embedded ? 1 : 2}
+      gap={1}
     >
-      <box flexDirection="row" gap={1} minWidth={0}>
-        <Show when={connection()}>
-          <text fg={online() ? theme.dim : theme.warning} wrapMode="none">
-            {connection()}
-          </text>
-        </Show>
-        <Show when={dimensions().width >= 60}>
-          <Show when={!props.composerIdentity}>
-            <text fg={theme.muted} wrapMode="none">
-              {model()}
-            </text>
-          </Show>
-          <text fg={theme.muted} attributes={TextAttributes.BOLD} wrapMode="none">
-            {effort()}
-          </text>
-        </Show>
-        <Show when={plan()}>
-          <text
-            fg={theme.accent}
-            wrapMode="none"
-            onMouseDown={() => store.openDialog({ type: "cost" })}
-          >
-            {plan()}
-          </text>
-        </Show>
-        <Show when={evolution()}>
-          <text fg={theme.dim} wrapMode="none">
-            {evolution()}
-          </text>
-        </Show>
-      </box>
-      <Show when={right().length > 0}>
-        <text fg={theme.dim} wrapMode="none">
-          {rightLabel()}
+      <Show when={layout().sections.length > 0}>
+        <box flexDirection="row" gap={1} minWidth={0}>
+          <For each={layout().sections}>
+            {(field, index) => (
+              <>
+                <Show when={index() > 0}>
+                  <text fg={theme.dim} wrapMode="none" flexShrink={0}>
+                    {"·"}
+                  </text>
+                </Show>
+                <text
+                  fg={field.color}
+                  attributes={field.emphasis ? TextAttributes.BOLD : undefined}
+                  wrapMode="none"
+                  flexShrink={0}
+                  onMouseDown={
+                    field.action
+                      ? (event) => {
+                          event.stopPropagation()
+                          if (event.button === 0) field.action?.()
+                        }
+                      : undefined
+                  }
+                >
+                  {field.text}
+                </text>
+              </>
+            )}
+          </For>
+        </box>
+      </Show>
+      <Show when={layout().rightLabel.length > 0}>
+        <text fg={theme.dim} wrapMode="none" flexShrink={0}>
+          {layout().rightLabel}
         </text>
       </Show>
     </box>

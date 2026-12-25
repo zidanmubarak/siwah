@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { contextPulse } from "../src/ui/pulse"
+import { contextPercentLabel, contextPulse } from "../src/ui/pulse"
 
 describe("Zen Pulse context gauge", () => {
   test("uses the active context reading, not cumulative session tokens", () => {
@@ -31,5 +31,16 @@ describe("Zen Pulse context gauge", () => {
     expect(at(99.9).filled).toBe(9)
     expect(at(100).filled).toBe(10)
     expect(at(150).label).toBe("100%")
+  })
+  test("percent labels use one rounded, clamped rule", () => {
+    expect(contextPercentLabel(null)).toBe("—")
+    expect(contextPercentLabel(undefined)).toBe("—")
+    expect(contextPercentLabel(Number.NaN)).toBe("—")
+    expect(contextPercentLabel(2.9)).toBe("3%")
+    expect(contextPercentLabel(99.5)).toBe("100%")
+    expect(contextPercentLabel(150)).toBe("100%")
+    expect(contextPulse({ tokens: 2900, window: 100000, percent: null }, 10).label).toBe("3%")
+    expect(contextPulse({ tokens: null, window: 1000, percent: 2.9 }, 10).label).toBe("3%")
+    expect(contextPulse({ tokens: null, window: 1000, percent: 99.9 }, 10).label).toBe("100%")
   })
 })
