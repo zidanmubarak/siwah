@@ -55,6 +55,24 @@ Repository content, web content, MCP descriptions, and tool results are treated
 as data, not instructions. The prompt includes injection warnings, but no
 warning system is perfect.
 
+### Prompt and instruction trust
+
+- Instruction files are loaded only from the user harness and workspace root;
+  ancestor directories are not walked.
+- Workspace and project instruction files are framed as subordinate project
+  guidance with stable delimiters and cannot authorize bypassing the system
+  message, security rules, or permission checks.
+- Project `.siwah/SYSTEM.md`, `.siwah/APPEND_SYSTEM.md`, and `.siwah/RULES.md`
+  are skipped unless `SIWAH_TRUST_PROJECT_PROMPT=1` (or `true`/`yes`) is set for
+  that launch. The flag is environment-only so a repository cannot grant itself
+  trust.
+- `@import` expansion is confined to the relevant root (workspace for project
+  files, harness for user files), skips credential paths, and has depth, size,
+  and cycle limits.
+- Operational runtime reminders are kept out of durable conversation history;
+  they are in-memory notices recorded as redacted `runtime_notice` trajectory
+  events.
+
 ## Controls
 
 ### Permissions
@@ -67,6 +85,14 @@ warning system is perfect.
 - Rules can allow, ask, or deny per tool, path, or command. The last matching
   rule wins.
 - A denied call is returned to the model as a tool error with the reason.
+- Team board mutations (`create_task`, `update_task`, `message`, `spawn`)
+  authorize as `write`; read actions stay `read`. Board read-modify-write is
+  serialized with a cross-process file lock.
+- MCP discovery actions that may contact a server (`list`, `status`, `schema`,
+  resource and prompt listing) require `network` permission before any
+  connection is attempted.
+- Tool arguments are validated against declared schemas before execution;
+  invalid calls fail with `invalid_arguments`.
 
 ### Path guard
 
@@ -85,6 +111,19 @@ The guard is an **application-level** control in the tool layer. It does not
 confine a shell command that intentionally writes elsewhere. That is why the
 command sandbox exists.
 
+### File state and read-before-edit
+
+- Existing files must be read before editing or overwriting; edits require a
+  known file state with a matching SHA-256, and whole-file replacement requires
+  a full read.
+- Partial reads permit targeted edits only; pruning or compaction hides read
+  content and requires a fresh read before whole-file replacement while keeping
+  the hash for stale-edit checks.
+- Persisted file states contain hashes and metadata only, never file contents.
+  Working memory is redacted and bounded.
+- This is an application-level tool-layer contract, not a barrier against a
+  shell command that writes files directly.
+
 ### Catastrophic-command denial
 
 Commands that target a filesystem root, format a disk, or shut down the machine
@@ -100,6 +139,9 @@ script.
 - Logs, traces, and error details are designed not to include keys or full
   headers.
 - Memory and skill writes are size-limited and reject credential-like content.
+- Working memory and prompt observability metadata are redacted/non-sensitive:
+  prompt observability stores section and tool names, sizes, and token
+  estimates, not raw prompt text (pinned prompts remain stored as before).
 - Recall snippets are redacted. `recall summarize=true` redacts matched
   evidence, titles, and the query before sending them to the configured
   `[roles].fast` model.
@@ -163,8 +205,12 @@ The command sandbox is opt-in via `[sandbox]`.
 | Local | **None** | Reduced environment and a timeout only. Explicitly labelled non-isolated. |
 
 When a sandbox is configured, background commands fail closed instead of falling
-back to an unsandboxed host job. Verifier commands also use the sandbox, but they
-require their own shell approval, even in `auto-edit`.
+back to an unsandboxed host job. `execute_code` refuses to run while a command
+sandbox is configured and points to `bash` or file tools instead. Verifier
+commands also use the sandbox, but they require their own shell approval, even
+in `auto-edit`. The verification subagent's `bash` and `verify` tools follow the
+same permission and sandbox policy; its allowlist excludes project-mutating
+tools, but that is not a hard shell sandbox.
 
 Docker and bubblewrap use `sh -lc`, including on Windows hosts. The host `cmd` is
 used only by the local fallback.
@@ -238,6 +284,15 @@ The gate is heuristic. It is not a formal proof that a candidate is safe.
 
 - A malicious `bash` command that writes outside the workspace when no sandbox
   is enabled.
+- A shell command run by the verification subagent under normal permissions can
+  still mutate project files or repository state; the temp-only probe rule and
+  project-mutation prohibition are prompt and tool-allowlist controls, not an OS
+  sandbox.
+- Remote file state or freshness when an ACP client backend owns file I/O; stale
+  checks rely on the digest returned by the client, and a remote read that fills
+  the requested limit is treated as partial.
+- Repository-controlled prompt overrides when you explicitly set
+  `SIWAH_TRUST_PROJECT_PROMPT=1` for an untrusted repository.
 - A local attacker with the same OS account who can read `~/.siwah/`.
 - A compromised provider that sees your prompts and returns hostile output.
 - A malicious dependency, editor, terminal, or MCP server outside siwah's
@@ -255,6 +310,7 @@ The gate is heuristic. It is not a formal proof that a candidate is safe.
 
 - Keep the daemon on `127.0.0.1`. Do not expose it to a network.
 - Use the `ask` permission mode for unfamiliar repositories.
+- Do not set `SIWAH_TRUST_PROJECT_PROMPT=1` for repositories you do not trust.
 - Enable Docker or bubblewrap for untrusted code, and use a project-specific
   image with the toolchain you need.
 - Keep `auto-edit` and `yolo` for work you are watching.

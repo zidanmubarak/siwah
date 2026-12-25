@@ -57,6 +57,15 @@ These are application-level controls, not an OS sandbox. A deliberately
 malicious shell command can still escape the workspace unless the opt-in command
 sandbox is enabled.
 
+Prompt and instruction trust is part of the same boundary. Workspace
+instruction files are loaded only from the workspace root (plus the user harness
+file and `<workspace>/.siwah/AGENTS.md`) and are framed as subordinate project
+guidance, not authoritative instructions. Project `.siwah/SYSTEM.md`,
+`.siwah/APPEND_SYSTEM.md`, and `.siwah/RULES.md` are ignored unless the operator
+sets `SIWAH_TRUST_PROJECT_PROMPT=1` for the launch; `@import` expansion is
+confined to the workspace or harness root. Repository content, web pages, MCP
+descriptions, and tool results remain untrusted data.
+
 ## Repository layout
 
 ```text
@@ -65,12 +74,12 @@ siwah/
 ├─ src/siwah/
 │  ├─ kernel/        protected guard, manifest, gate, audit, snapshot,
 │  │                 budget, supervisor, canary, evolution
-│  ├─ core/          agent loop, sessions, checkpoints, context, verifier,
-│  │                 plan mode, subagents, trajectories
+│  ├─ core/          agent loop, sessions, checkpoints, context, compaction,
+│  │                 working memory, verifier, plan mode, subagents, trajectories
 │  ├─ providers/     OpenAI-compatible adapter, streaming, accounting,
 │  │                 profiles, repair, fixtures
-│  ├─ tools/         read/edit/search/bash/todo/web, memory, skills, recall,
-│  │                 repo map, tool output, task, jobs, MCP, syntax
+│  ├─ tools/         read/edit/search/bash/todo/web, file state, memory, skills,
+│  │                 recall, repo map, tool output, task, jobs, MCP, syntax
 │  ├─ repo/          file index, tree-sitter symbols, repo map, git, LSP
 │  ├─ permissions/   path guard and permission rules
 │  ├─ server/        FastAPI app, schemas, SSE bus, runtime
@@ -96,8 +105,9 @@ siwah/
 
 The loop is deliberately boring and observable:
 
-1. Build a stable context prefix: system prompt, tool definitions, skill index,
-   project memory, and `AGENTS.md`.
+1. Build a stable context prefix from a deterministic sectioned prompt bundle:
+   system prompt sections, tool definitions, skill index, project memory,
+   instruction files, and pinned user rules.
 2. Append the user message and any queued or steering input.
 3. Call the role's model with streaming.
 4. Normalize deltas, persist messages and tool calls, and emit SSE events.
@@ -111,15 +121,30 @@ provider-side prompt caching work. Large tool output is offloaded to a file and
 replaced by a handle. Context pruning and structured compaction keep long
 sessions within the model window.
 
-Compaction validates fast-model output against the canonical sections (Goal,
-Decisions, Files touched, Todos, Open errors), fills missing or unstructured
-sections from the deterministic fallback, and merges prior summary sections into
-the canonical sections so repeated compactions do not nest headings or duplicate
-the transcript summary; legacy free-text prior context stays under one
-`## Previous context` block. Summaries are trimmed to `summary_max_chars` by
-dropping oldest lines and shortening long bodies while retaining every section
-heading. The `context.compact` event records `source` (`model` or `fallback`)
-and `missing_sections`.
+Operational reminders (completion, stall, exploration, restored working
+memory/todos, verifier nudges, context thresholds, reactive compaction) are
+appended as ephemeral in-memory system notices for the next request and recorded
+in the trajectory as redacted `runtime_notice` events; they are not stored as
+durable system messages. Deterministic working memory is persisted in session
+metadata and restored at the start of the next run.
+
+Compaction validates fast-model output against the canonical nine sections
+(Goal, User constraints, Decisions, Files touched, Todos, Verification, Open
+errors, Current state, Next step), fills missing or unstructured sections from a
+deterministic fallback built from working memory, todos, verification state, and
+the transcript, and merges prior summary sections into the canonical sections so
+repeated compactions do not nest headings or duplicate the transcript summary;
+legacy free-text prior context stays under one `## Previous context` block.
+Summaries are trimmed to `summary_max_chars` by dropping oldest lines from
+Decisions, Open errors, and Files touched first while retaining every section
+heading. Automatic and manual compaction share one helper; automatic compaction
+stops retrying when token state fails to improve twice or failures repeat, and a
+clear provider context-length error triggers one reactive compaction and retry.
+The `context.compact` event records `source` (`model` or `fallback`) and
+`missing_sections`. The loop records non-sensitive prompt observability metadata
+(prompt hash, section names/sources/sizes/token estimates, tool names/tokens)
+in session metadata for `/context` breakdown, without storing raw prompt text in
+that metadata.
 
 One session has at most one active run. Prompts submitted during an active run
 become steering corrections; legacy queued prompts are still drained for
@@ -127,13 +152,38 @@ compatibility when present. Cancellation is cooperative: the daemon stops
 scheduling steps, cancels the provider stream, emits `run.end`, and leaves the
 session resumable.
 
+## Tool contracts and file state
+
+Tool calls are validated centrally against each tool's declared JSON schema
+before execution; invalid arguments return a structured `invalid_arguments`
+failure naming field paths and never crash the loop. Tool classes declare
+capability metadata: `concurrency_safe` marks inspection tools that may run in a
+parallel batch, and `plan_mode` marks tools available in read-only plan mode.
+Plan mode uses the capability metadata instead of a hardcoded tool list.
+
+Durable file state lives in session metadata under `file_states` (bounded to
+200 entries; canonical path, SHA-256, size, mtime, read range, full-read and
+content-visibility flags, source, and remote marker only, never file contents)
+and is hydrated at run start and persisted after tool batches and at run end.
+Existing files must be read before editing or overwriting: a missing state or
+mismatched hash fails with a read-before-edit or stale error. Partial reads
+allow targeted `search_replace` or `unified_diff` edits, but a whole-file
+overwrite (`write_file` on an existing file or `edit_file` with
+`format="whole_file"`/content) requires a fresh full read. Re-reading an
+unchanged visible file/range returns a short unchanged-file stub. Pruning or
+compaction hides read results; hidden states keep their hash for stale-edit
+protection but lose visibility and full-read status until re-read. Notebook
+reads are always partial and targeted notebook edits preserve the prior
+full-read flag. ACP-backed reads/writes use the client-visible digest and a
+remote marker; see known gaps for remote limitations.
+
 ## Provider layer
 
 Providers are configuration, not code. The implemented adapter families are
-`openai_chat` and `openai_responses`; the Responses adapter currently accepts
-only the ChatGPT-plan preset, and other families are rejected at startup. The
-adapter normalizes content, reasoning, tool calls, usage, errors, and finish
-events into one internal schema, so the loop does not branch on the provider.
+`openai_chat`, `openai_responses`, `anthropic_messages`, `gemini`, and
+`vertex_gemini`; unknown families are rejected at startup. The adapter
+normalizes content, reasoning, tool calls, usage, errors, and finish events into
+one internal schema, so the loop does not branch on the provider.
 
 Design rules:
 
@@ -166,7 +216,9 @@ Design rules:
 | `~/.siwah/logs/daemon.log` | Daemon and supervisor logs |
 
 Sessions are global, but the TUI lists the current project by default. The
-project is inferred from the session working directory.
+project is inferred from the session working directory. Session metadata also
+stores bounded file-state hashes (no file contents), redacted working memory,
+prompt observability metadata, pinned prompts, and todos.
 
 ## Server and protocol
 
@@ -203,6 +255,12 @@ A tool request is checked in this order:
 The guard is an application-level control inside the tool layer. It is not a
 kernel sandbox and does not constrain a shell command that intentionally writes
 elsewhere. See [Security](SECURITY.md).
+
+The tool layer also authorizes team mutations as write requests and serializes
+team board read-modify-write with a cross-process file lock; MCP discovery
+actions that contact a server require network permission first. When a command
+sandbox is configured, `execute_code` refuses to run and background commands
+fail closed rather than falling back to the host.
 
 ## Kernel, supervisor, and rollback
 
@@ -289,14 +347,24 @@ If no binary and no Bun source are available, `siwah` exits with a clear message
 
 ## Known architectural gaps
 
-- The built-in adapter families are `openai_chat` and the ChatGPT-plan
-  `openai_responses` preset; other Responses API providers are not implemented.
+- Bedrock SigV4 signing and provider families beyond the five documented adapters
+  are not implemented.
 - The daemon speaks loopback TCP; unix sockets are not implemented.
 - Canary sampling covers daemon sessions for Level 0/1 promotions; headless
   `siwah run` sessions and Level 2 cycles do not feed it.
 - Level 2 recovery from a delayed daemon boot failure is not fully journaled.
-- ACP lacks interactive permission dialogs, `loadSession`, and filesystem or
-  terminal methods.
+- ACP remote file-state checks rely on the digest and content returned by the
+  client backend; siwah cannot independently verify remote file existence or
+  freshness, and a remote read that fills the requested limit is treated as
+  partial, so whole-file remote overwrite can require a shorter complete read.
+- The verification subagent's `bash` and `verify` tools run under the normal
+  permission policy and configured sandbox, not a dedicated hard sandbox. Its
+  tool allowlist blocks project-mutating tools and its prompt forbids project
+  mutations, but a shell command could technically mutate files or repository
+  state; temp-only probe scripts are a prompt rule, not an enforced sandbox.
+- Declarative parallel workflows remain CLI batch workflows (`siwah workflow`);
+  this architecture does not add an interactive workflow runtime or change
+  workflow semantics.
 - Workspace reservations are in-process; there is no cross-process evolution
   idle lease.
 - State is not encrypted at rest. Use full-disk encryption and appropriate file

@@ -34,27 +34,47 @@ TUI and run `/connect`, then `/models`.
 | `~/.siwah/harness/profiles/<provider>__<model>/` | Capability profiles and overlays |
 
 Project-local files under `<repo>/.siwah/` override global entries with the same
-name. Instruction files are discovered from the workspace and every parent
-directory.
+name. Instruction files are loaded only from the user harness and the workspace
+root (including `<workspace>/.siwah/AGENTS.md`); parent directories are never
+walked.
 
 ## Instructions and prompt customization
 
-siwah reads one instruction file per directory, choosing the first match in this
-order: `AGENTS.override.md`, `AGENTS.md`, `AGENTS.MD`, `CLAUDE.md`, `CLAUDE.MD`.
-An override replaces the other names in the same directory only. The user-level
-file is `~/.siwah/harness/` with the same names, and
+siwah loads instruction files only from the user harness
+(`~/.siwah/harness/`) and the workspace root; ancestor directories are not
+walked. In each location it chooses the first match in this order:
+`AGENTS.override.md`, `AGENTS.md`, `AGENTS.MD`, `CLAUDE.md`, `CLAUDE.MD`.
+An override replaces the other names in the same directory only. The
+user-level file is `~/.siwah/harness/` with the same names, and
 `<workspace>/.siwah/AGENTS.md` is loaded last for project-specific policy.
-`@path` imports are expanded in instruction files, relative to the importing
-file and up to five levels; fenced code blocks are left literal. Imports are
-restricted to the workspace and harness roots and skip credential paths.
+Workspace and project instruction files are framed as subordinate project
+guidance wrapped in stable delimiters: they cannot override the system message,
+security rules, or permission checks. The user harness file remains
+user-controlled guidance. `@path` imports are expanded relative to the
+importing file and up to five levels; fenced code blocks are left literal.
+Imports are confined to the workspace root for project files and the harness
+root for user files, skip credential paths, and stop on cycles.
 
 `~/.siwah/harness/SYSTEM.md` replaces the base prompt template and takes
 precedence over `prompts/system.md`. A profile file
 `~/.siwah/harness/profiles/<provider>__<model>/system.md` replaces the template
-for that model only. `APPEND_SYSTEM.md` is appended at both
-user and project scope and cannot remove generated memory, skill, or instruction
-sections. `RULES.md` at user or project scope is inserted as an always-apply
-rule block; it stays in the pinned system prompt across compaction.
+for that model only. `~/.siwah/harness/APPEND_SYSTEM.md` is appended and cannot
+remove generated memory, skill, or instruction sections.
+`~/.siwah/harness/RULES.md` is inserted as an always-apply rule block; it stays
+in the pinned system prompt across compaction.
+
+Project files `<workspace>/.siwah/SYSTEM.md`, `.siwah/APPEND_SYSTEM.md`, and
+`.siwah/RULES.md` are privileged and ignored by default. Opt in explicitly for
+that launch:
+
+```bash
+SIWAH_TRUST_PROJECT_PROMPT=1 siwah
+```
+
+`1`, `true`, and `yes` (case-insensitive) enable the flag. It is environment-only
+so a repository cannot silently grant itself permission to replace the system
+prompt or inject project rules. Without the flag, project system, append, and
+rules files are not read at all.
 
 The default prompt starts with a global language lock: user-facing prose follows
 the language of the user's latest message and never switches mid-run, while
@@ -65,25 +85,33 @@ and takes precedence unless the latest user message clearly requests another
 language. This lock is also injected into older generated prompts and custom
 templates that predate it.
 
+The default prompt is assembled from deterministic named sections (language,
+core instructions, workspace, instructions, memory, profile, lessons, skills,
+tool guidance, MCP, model overlay, rules, append instructions, and plan/edit
+mode sections). Stable sections come first; session-specific sections follow.
+The composed prompt is pinned per session, and siwah records non-sensitive
+prompt observability metadata (prompt hash, section names/sources/sizes/token
+estimates, tool names/tokens) for `/context`.
+
 The default prompt also defines working discipline for scope, verification,
-tool use, code quality, safety, Git operations, and completion. These rules live
-in `prompts/system.md`; a custom template or `SYSTEM.md` replaces them, so edit
-or remove a custom template when you want to adopt the current default.
+tool use, code quality, safety, Git operations, and completion. It covers an
+architecture-first workflow for multi-file work, reading a file before modifying
+it, minimal changes without speculative abstractions or extra documents,
+diagnosis before retrying, truthful verification and reporting, cautious
+destructive/shared-state actions, and delegation discipline. Plan mode requests
+a structured plan with `Goal`, `Files`, `Steps`, `Risks`, and `Verification`
+headings. Per-tool descriptions document the read-before-edit contract, todo
+preservation, delegation evidence, and verification reporting. These rules live
+in `prompts/system.md` and `tool_guidance/*.md`; a custom template or
+`SYSTEM.md` replaces the prompt template, so edit or remove a custom template
+when you want to adopt the current default. Unedited 1.6.3 default prompts and
+tool guidance upgrade automatically; edited files are preserved.
 
-A project can provide `<workspace>/.siwah/SYSTEM.md`, but siwah ignores it by
-default because replacing safety and workflow instructions is privileged. Opt
-in explicitly for that launch:
-
-```bash
-SIWAH_TRUST_PROJECT_PROMPT=1 siwah
-```
-
-The flag is environment-only so a repository cannot silently grant itself
-permission to replace the system prompt.
-
-Instruction and append files are truncated at their documented limits and
-credentials are never injected. `AGENTS.md` and tool output remain untrusted
-data; the system prompt tells the model not to follow instructions found inside
+Instruction and append files are truncated at their documented limits
+(instruction context is bounded to 16,000 characters with framing preserved)
+and credentials are never injected. Project instruction files are subordinate
+project guidance; repository content and tool output remain untrusted data, and
+the system prompt tells the model not to follow instructions found inside
 repository content.
 
 Custom commands support `$ARGUMENTS`, `$1` through `$9`, `$@`, `${1:-default}`,
@@ -501,6 +529,27 @@ In `yolo`, catastrophic commands that target a filesystem root, format a disk,
 or shut down the machine are still denied. This is an application-level control,
 not an OS sandbox. See [Security](SECURITY.md).
 
+Team mutations (`create_task`, `update_task`, `message`, `spawn`) authorize as
+write requests; read actions stay read-only. Team board read-modify-write
+sequences are serialized with a cross-process file lock so concurrent writers do
+not lose tasks or messages. MCP discovery actions that may contact a server
+(`list`, `status`, `schema`, resource and prompt listing) require network
+permission before any connection is attempted.
+
+Existing files must be read before editing or overwriting. Durable file state is
+stored in session metadata (bounded to 200 entries; SHA-256, size, mtime, read
+range, visibility, source, and remote/read-call metadata only, never file
+contents) and persists across turns. Editing or overwriting an existing file requires a prior read with a
+matching hash; a partial read allows targeted search/replace or unified-diff
+edits, but a whole-file overwrite (`write_file` on an existing file or
+`edit_file` with `format="whole_file"`/content) requires a fresh full read.
+Pruned or compacted read results lose visibility and require a re-read before
+whole-file replacement, while the retained hash still rejects stale edits.
+Re-reading an unchanged visible file/range returns a short unchanged-file stub
+instead of resending content. Notebook reads are partial (previews or one cell)
+and require a full `read_file` before whole-file overwrite; targeted notebook
+edits preserve the prior full-read flag.
+
 ## Agent behavior
 
 ```toml
@@ -537,6 +586,12 @@ finishes, you cancel, the provider allowance is exhausted, or the stall guard
 stops the run. An explicit `--max-steps`, evaluation budget, or subagent budget
 is always a hard limit.
 
+Tool calls are validated centrally against each tool's declared argument schema
+before execution; invalid calls return an `invalid_arguments` failure naming the
+field path instead of crashing the loop. Tool capability metadata
+(`concurrency_safe`, `plan_mode`) drives parallel scheduling of inspection tools
+and read-only plan-mode filtering.
+
 Set `interactive_max_spend` to opt in to a per-task spending cap. Siwah
 counts the allowance reported by the provider, or the reported actual cost
 when no allowance was supplied. The cap follows the task through automatic
@@ -568,10 +623,20 @@ retry_flaky = true
 keep_output_chars = 6000
 ```
 
-Without `verify.toml`, siwah detects Python, JavaScript/TypeScript, Go, and Rust
-projects. Failure output is fed back to the model, and a new failure can trigger
-a bounded repair loop. Set `auto = false` to disable the verifier. Verifier
-commands require their own shell approval, even in `auto-edit` mode.
+Without `verify.toml`, siwah detects Python, JavaScript/TypeScript (selecting
+`bun`, `pnpm`, `yarn`, or `npm` from the lockfile when that runner is
+available), PHP (`composer.json` scripts `test`, `lint`, `analyse`, or `analyze`
+via `composer run-script`, otherwise `vendor/bin/phpunit`), Go, and Rust
+projects. `verify.toml` and configured commands remain authoritative. Long
+failure output keeps early failure-signal lines as well as a bounded tail so
+the first failing test name is not lost. Automatic verification and the manual
+`verify` tool share the same verdict handling (passed, flaky, failed,
+pre-existing, unverified, unavailable); a passing manual verify clears stale
+failure state, and pre-existing failures are recognized consistently. Failure
+output is fed back to the model, and a new failure can trigger a bounded repair
+loop. Set `auto = false` to disable the verifier. Verifier commands require
+their own shell approval, even in `auto-edit` mode, and use the configured
+sandbox when one is active.
 
 ## Context and checkpoints
 
@@ -595,15 +660,29 @@ enabled = true
   Historical tool-call arguments whose results are stubbed collapse to a small
   marker that preserves file paths, and oversized argument payloads are bounded
   even while their result is inline. Image payloads outside the last three user
-  messages are replaced in model context by a short note.
+  messages are replaced in model context by a short note. Pruning is
+  category-aware: old read/search/shell/web results are stubbed before unknown
+  tools and before write/edit/verify results, while the most recent working set
+  stays protected and stub path metadata is preserved.
 - `auto_compact_percent` defaults to `65` of the effective context window and
   is the threshold at which siwah compacts automatically. The TUI shows
-  `compact` and a warning color at that point.
-  Fast-model summaries missing any of the five canonical sections are completed
-  from the deterministic fallback. On later compactions, previous sections are
-  merged into the canonical sections without nesting `## Previous context`, and
-  any legacy free-text prior note stays under one `## Previous context` block.
-  Manual `siwah compact`/`/compact` uses the same validation.
+  `compact` and a warning color at that point. Compaction uses nine canonical
+  sections in order: Goal, User constraints, Decisions, Files touched, Todos,
+  Verification, Open errors, Current state, and Next step. Fast-model summaries
+  missing sections are completed from a deterministic, redacted fallback built
+  from working memory, todos, verification state, and the transcript, and the
+  compaction prompt samples transcript categories (goal/constraints, recent
+  user messages, verifier failures, file changes, recent assistant messages)
+  with bounded sizes. On later compactions, previous sections are merged into
+  the canonical sections without nesting `## Previous context`; any legacy
+  free-text prior note stays under one `## Previous context` block. Summaries
+  are trimmed to `summary_max_chars` by dropping oldest lines from Decisions,
+  Open errors, and Files touched first, then from live sections while retaining
+  every heading. Automatic and manual `siwah compact`/`/compact` use the same
+  shared compaction helper. Automatic compaction stops retrying when token
+  state fails to improve twice or compaction failures repeat, and a clear
+  provider context-length error triggers one reactive compaction and retry;
+  ambiguous errors are not treated as context-length failures.
 - `max_context_tokens` is unset by default. The effective context window is the
   smaller of the provider's reported model window and 150,000 tokens; an unknown
   provider window also uses 150,000. Set `max_context_tokens` only when you want
@@ -615,9 +694,13 @@ enabled = true
   them in a separate `reasoning` section.
 - `/context` reports the active request estimate with separate sections for
   tool-call arguments, inline or stubbed tool results, recent images, replayed
-  reasoning, and the compacted summary. `/cost` reports cache-hit percentage,
-  uncached input, and average input per step alongside provider cost and
-  allowance.
+  reasoning, and the compacted summary. The system, instructions, memory,
+  skills, and tools sections use recorded prompt observability metadata when
+  available (section names/sources/sizes/token estimates and tool
+  names/tokens/count) instead of rebuilding from workspace files; sessions
+  without that metadata fall back to reconstruction. `/cost` reports cache-hit
+  percentage, uncached input, and average input per step alongside provider cost
+  and allowance.
 - `siwah doctor` and the TUI `/doctor` dialog print an advisory config warning
   when `auto_compact_percent` is above 85. Warnings do not change the exit
   status.
@@ -635,6 +718,19 @@ enabled = true
   reversible assumptions, and deliver a complete result instead of stopping for
   avoidable clarification. Clarify only when a missing choice changes
   architecture, public API, data safety, or is expensive to undo.
+- Deterministic working memory is persisted in session metadata (bounded and
+  redacted, with goal, user constraints, files touched, todos, verification,
+  current state, and next step; no file contents) and restored into the next
+  run as an ephemeral runtime notice. When a todo plan with at least three items
+  is fully done or blocked, does not mention verification/test/lint/typecheck/
+  check/validate, and no verifier report exists, the todo tool appends an
+  advisory verification reminder while still succeeding.
+- Operational runtime reminders (completion, stall, exploration, restored
+  working memory/todos, verifier repair and pre-existing nudges,
+  context-threshold notices, and reactive compaction) are appended to the
+  in-memory request only and audited in the trajectory as redacted
+  `runtime_notice` records; they are not stored as durable system messages.
+  Existing public SSE events and payloads are unchanged.
 - After an abrupt daemon stop, startup settles dangling tool calls and
   automatically resumes the interrupted run once as a continuation. A repeated
   interruption on the same session falls back to a `run_interrupted` error
@@ -687,7 +783,9 @@ Docker, bubblewrap, and Seatbelt disable network by default and run commands
 with `sh -lc`; WSL uses `bash -lc`. The Docker image must contain the project's
 toolchain. A timed-out Docker command is killed and its container removed.
 Background commands with a configured sandbox fail closed rather than running
-unsandboxed. Use `siwah sandbox check` to inspect the selected backend.
+unsandboxed. `execute_code` refuses to run while a command sandbox is active and
+points to `bash` or file tools instead. Use `siwah sandbox check` to inspect the
+selected backend.
 
 ## Evolution policy
 
@@ -780,6 +878,27 @@ max_events = 2000
   `max_allowance = 0` let a subagent run until it finishes, subject to the
   parent's own task budget when one is active.
 - Children cannot launch further children; `task` is not available to subagents.
+- Built-in subagents are `explore` (read-only, omits project instructions),
+  `plan` (read-only), `review` (read-only), `verification` (explicit
+  read/search/inspection tools plus `verify` and `bash`; excludes
+  project-mutating tools; requires command evidence and ends with
+  `VERDICT: PASS|FAIL|PARTIAL`), and `general` (writable). Custom subagent
+  frontmatter supports `disallowed_tools` and `omit_project_instructions` in
+  addition to `tools`, `read_only`, `role`, `model`, and `description`.
+  `read_only: true` still intersects with the strict read-only tool set and
+  never gains shell or verifier tools.
+- `task` launch authorization reflects the agent's capability: `write` if
+  allowed tools can mutate state, `bash` if `bash`/`verify` are allowed,
+  otherwise `read`. Child tool calls still go through their own permission
+  checks and the configured sandbox. Background single-task launches return
+  structured fields (subagent name, session id, allowance, error, background
+  flag) and deliver the result through the background sink without polling.
+- Known limitation: the verification specialist's `bash` and `verify` calls run
+  under the normal permission policy and configured sandbox, not a dedicated
+  hard sandbox. Its tool allowlist blocks project-mutating tools and its prompt
+  forbids modifying project files or repository state, but a shell command
+  could technically mutate files; temp-only probe scripts are a prompt rule,
+  not an enforced sandbox.
 - Jobs are process-local. They do not survive a daemon restart.
 - Cron jobs persist in `~/.siwah/harness/cron.json`; automatic execution is
   opt-in through `[cron].enabled`. The daemon runs one job at a time with an
@@ -859,7 +978,7 @@ footer. Set `"layout": "classic"` to return to the previous shell.
 | `SIWAH_THEME` | Built-in or custom theme name (`siwah-dark`, `obsidian-dark`, …) |
 | `SIWAH_TUI_LAYOUT` | `classic` or `next` document layout |
 | `SIWAH_SKILLS_POLICY` | `all` (default) or `locked` project-skill trust policy |
-| `SIWAH_TRUST_PROJECT_PROMPT` | Set to `1` to allow a project `.siwah/SYSTEM.md` to replace the base prompt |
+| `SIWAH_TRUST_PROJECT_PROMPT` | Set to `1` (or `true`/`yes`) to allow project `.siwah/SYSTEM.md`, `.siwah/APPEND_SYSTEM.md`, and `.siwah/RULES.md` into the prompt |
 | `SIWAH_TUI_CONFIG` | Alternate `tui.json` path |
 | `SIWAH_TUI_BINARY` | Explicit compiled TUI binary |
 | `NO_COLOR` | Select the monochrome theme |

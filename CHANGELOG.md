@@ -3,6 +3,29 @@
 All notable public changes are recorded here. The format follows Keep a
 Changelog, and the project uses semantic versioning.
 
+## [Unreleased]
+
+### Added
+
+- Add a deterministic sectioned prompt bundle with named sections, refreshed default instructions covering architecture-first multi-file workflow, read-before-modify, minimal changes, diagnosis before retrying, truthful verification and reporting, risky-action caution, and delegation discipline, structured plan headings (`Goal`, `Files`, `Steps`, `Risks`, `Verification`), and updated per-tool descriptions. Unedited 1.6.3 default prompts and tool guidance upgrade automatically; custom edits are preserved.
+- Add built-in subagents `explore`, `plan`, `review`, `verification`, and `general`; custom subagents support `disallowed_tools` and `omit_project_instructions`; `read_only: true` keeps strict read-only tools; `task` launch authorization reflects capability (`read`, `bash`, or `write`); background single-task handoff keeps structured status fields.
+- Persist deterministic, redacted working memory in session metadata and restore it as an ephemeral notice; expand compaction to nine canonical sections (Goal, User constraints, Decisions, Files touched, Todos, Verification, Open errors, Current state, Next step) with category-sampled prompts and category-aware pruning; share compaction logic between automatic and manual compaction with progress/failure guards and one-shot reactive compaction on clear context-length errors.
+- Record non-sensitive prompt observability metadata (prompt hash, section names/sources/sizes/token estimates, tool names/tokens/count) and use it for `/context` breakdowns with legacy fallback.
+- Add central tool argument validation returning `invalid_arguments` with field paths; add tool capability metadata (`concurrency_safe`, `plan_mode`) for parallel scheduling and plan-mode filtering; persist bounded file states (hashes and metadata only) across turns; enforce read-before-edit and full-read requirements for whole-file replacement, return unchanged-read stubs, invalidate hidden reads after pruning or compaction, and track notebook read/edit state.
+- Add an advisory verification reminder when a todo plan with at least three items is fully done or blocked without mentioning verification and no verifier report exists.
+
+### Changed
+
+- Load instruction files only from the user harness and workspace root, frame project instructions as subordinate guidance, and require `SIWAH_TRUST_PROJECT_PROMPT=1` for project `.siwah/SYSTEM.md`, `.siwah/APPEND_SYSTEM.md`, and `.siwah/RULES.md`; confine `@import` expansion to the relevant root and ignore ancestor instruction files.
+- Keep operational runtime reminders ephemeral in memory and audit them as redacted `runtime_notice` trajectory events instead of storing durable system messages; public events and payloads are unchanged.
+- Authorize team board mutations as `write` and serialize board read-modify-write with a cross-process file lock; require network permission before MCP discovery actions contact a server; make `execute_code` refuse to run while a command sandbox is active.
+- Expand verifier auto-detection with lockfile-aware JavaScript runners (`bun`, `pnpm`, `yarn`, `npm`) and PHP (`composer` scripts or `vendor/bin/phpunit`), preserve early failure lines in bounded output, and unify automatic and manual verdict handling so a passing manual verify clears stale failure state and pre-existing failures are recognized consistently.
+
+### Fixed
+
+- Require reading an existing file before editing or overwriting it; reject stale, unread, or partial-read whole-file replacements with clear errors, and prevent pruned or compacted reads from returning misleading unchanged stubs.
+- Prevent team board concurrent writes from losing updates, MCP discovery from contacting servers without network authorization, and `execute_code` from spawning when a command sandbox is configured.
+
 ## [1.6.3] — 2026-12-25
 
 ### Fixed
