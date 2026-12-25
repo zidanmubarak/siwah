@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -233,3 +234,203 @@ async def test_verifier_blocks_regression_even_if_model_calls_it_unrelated(
     updated = store.get_session(session.id)
     assert updated is not None
     assert updated.status == "error"
+
+
+@pytest.mark.asyncio
+async def test_manual_verify_clears_auto_failure_state(tmp_path: Path):
+    from siwah.core.verify import VerifyReport
+    from siwah.tools.verify import VerifyTool
+
+    class FakeVerifier:
+        async def run(self) -> VerifyReport:
+            return VerifyReport(status="passed", summary="checks passed")
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    context = ToolContext(
+        workspace=repo,
+        policy=PermissionPolicy(repo, PermissionsConfig(mode="yolo")),
+        session_id="manual-verify",
+        agent_config=AgentConfig(),
+        verifier=FakeVerifier(),  # type: ignore[arg-type]
+    )
+    context.verify_failed = True
+    context.verify_pre_existing = False  # pyright: ignore[reportAttributeAccessIssue]
+    context.verify_repair_attempts = 2
+    context.verify_baseline = VerifyReport(status="passed", summary="baseline passed")
+
+    result = await VerifyTool().run(context)
+
+    assert result.ok
+    assert result.error is None
+    assert not context.verify_failed
+    assert context.verify_pre_existing is False  # pyright: ignore[reportAttributeAccessIssue]
+    assert context.verify_repair_attempts == 0
+    assert context.verify_report is not None
+    assert context.verify_report.status == "passed"
+    assert result.data == {"status": "passed", "verdict": "passed", "commands": []}
+
+
+@pytest.mark.asyncio
+async def test_manual_verify_recognizes_pre_existing_failure(tmp_path: Path):
+    from siwah.core.verify import VerifyCommandResult, VerifyReport
+    from siwah.tools.verify import VerifyTool
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    failure = VerifyCommandResult(
+        name="test",
+        command="pytest -q",
+        ok=False,
+        exit_code=1,
+        output="FAILED tests/test_x.py::test_alpha",
+        failure_fingerprint="same-fingerprint",
+    )
+    baseline = VerifyReport(status="failed", commands=[failure], summary="Verifier: failed")
+    current = VerifyReport(status="failed", commands=[failure], summary="Verifier: failed")
+
+    class FakeVerifier:
+        async def run(self) -> VerifyReport:
+            return current
+
+    context = ToolContext(
+        workspace=repo,
+        policy=PermissionPolicy(repo, PermissionsConfig(mode="yolo")),
+        session_id="manual-verify",
+        agent_config=AgentConfig(),
+        verifier=FakeVerifier(),  # type: ignore[arg-type]
+    )
+    context.verify_baseline = baseline
+    context.verify_failed = True
+    context.verify_pre_existing = False  # pyright: ignore[reportAttributeAccessIssue]
+    context.verify_repair_attempts = 1
+
+    result = await VerifyTool().run(context)
+
+    assert result.ok is True
+    assert result.error is None
+    assert context.verify_pre_existing is True  # pyright: ignore[reportAttributeAccessIssue]
+    assert context.verify_failed is False
+    assert context.verify_repair_attempts == 0
+    assert context.verify_report is not None
+    assert context.verify_report.status == "failed"
+    assert result.data is not None
+    assert result.data["verdict"] == "pre_existing"
+
+
+@pytest.mark.parametrize(
+    ("lockfiles", "runner"),
+    [
+        ((), "npm"),
+        (("bun.lock",), "bun"),
+        (("bun.lockb",), "bun"),
+        (("pnpm-lock.yaml",), "pnpm"),
+        (("yarn.lock",), "yarn"),
+        (("bun.lock", "pnpm-lock.yaml"), "bun"),
+        (("pnpm-lock.yaml", "yarn.lock"), "pnpm"),
+    ],
+)
+def test_detect_js_runner_follows_lockfile(
+    tmp_path: Path, monkeypatch, lockfiles: tuple[str, ...], runner: str
+):
+    from siwah.core.verify import _detect_commands
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "package.json").write_text(
+        json.dumps({"scripts": {"test": "vitest run", "lint": "eslint ."}}), encoding="utf-8"
+    )
+    for name in lockfiles:
+        (repo / name).write_text("", encoding="utf-8")
+    monkeypatch.setattr(
+        "siwah.core.verify.shutil.which",
+        lambda name: f"/tools/{name}" if name == runner else None,
+    )
+
+    commands = {command.name: command.command for command in _detect_commands(repo)}
+
+    assert commands["test"] == f"{runner} run test"
+    assert commands["lint"] == f"{runner} run lint"
+
+
+def test_detect_php_composer_or_phpunit(tmp_path: Path, monkeypatch):
+    from siwah.core.verify import _detect_commands
+
+    composer_repo = tmp_path / "composer"
+    composer_repo.mkdir()
+    (composer_repo / "composer.json").write_text(
+        json.dumps(
+            {
+                "scripts": {
+                    "test": "phpunit",
+                    "lint": "phpcs",
+                    "analyse": "phpstan analyse",
+                    "analyze": "phpstan analyse",
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "siwah.core.verify.shutil.which",
+        lambda name: f"/tools/{name}" if name in {"composer", "php"} else None,
+    )
+
+    commands = {command.name: command.command for command in _detect_commands(composer_repo)}
+
+    assert commands["test"] == "composer run-script test"
+    assert commands["lint"] == "composer run-script lint"
+    assert commands["analyse"] == "composer run-script analyse"
+    assert commands["analyze"] == "composer run-script analyze"
+
+    phpunit_repo = tmp_path / "phpunit"
+    phpunit_repo.mkdir()
+    (phpunit_repo / "composer.json").write_text(
+        json.dumps({"scripts": {"post-install": "echo done"}}), encoding="utf-8"
+    )
+    phpunit = phpunit_repo / "vendor" / "bin" / "phpunit"
+    phpunit.parent.mkdir(parents=True)
+    phpunit.write_text("#!/usr/bin/env php\n", encoding="utf-8")
+    monkeypatch.setattr(
+        "siwah.core.verify.shutil.which",
+        lambda name: "/tools/php" if name == "php" else None,
+    )
+
+    commands = {command.name: command.command for command in _detect_commands(phpunit_repo)}
+
+    assert commands["test"] == "php vendor/bin/phpunit"
+
+
+@pytest.mark.asyncio
+async def test_failure_excerpt_keeps_early_failure_name(tmp_path: Path):
+    from siwah.core.verify import Verifier, extract_failure_excerpt
+
+    output = "FAILED tests/test_x.py::test_alpha\n" + "noise " * 4000
+    excerpt = extract_failure_excerpt(output, 500)
+    assert "test_alpha" in excerpt
+    assert len(excerpt) < len(output)
+
+    repo = tmp_path / "excerpt"
+    repo.mkdir()
+    python = Path(sys.executable).as_posix()
+    (repo / "noisy.py").write_text(
+        "print('FAILED tests/test_x.py::test_alpha')\n"
+        "print('noise ' * 4000)\n"
+        "raise SystemExit(1)\n",
+        encoding="utf-8",
+    )
+    (repo / "verify.toml").write_text(
+        f"[commands]\ntest = '\"{python}\" noisy.py'\n", encoding="utf-8"
+    )
+    context = ToolContext(
+        workspace=repo,
+        policy=PermissionPolicy(repo, PermissionsConfig(mode="yolo")),
+        session_id="verifier-excerpt",
+        agent_config=AgentConfig(),
+    )
+    verifier = Verifier(
+        repo, VerifyConfig(auto=True, retry_flaky=False), authorize=context.authorize
+    )
+    report = await verifier.run()
+    assert report.status == "failed"
+    assert "test_alpha" in report.summary

@@ -94,6 +94,51 @@ class VerifyReport(BaseModel):
         )
 
 
+_PRE_EXISTING_NOTE = (
+    "\nThe same failures were present before the edits. Report them; do not claim checks passed."
+)
+_UNVERIFIED_NOTE = "\nSome checks could not finish. Report them as unverified."
+
+
+@dataclass(frozen=True)
+class VerificationOutcome:
+    verdict: str  # passed | flaky | failed | pre_existing | unverified | unavailable
+    failed: bool
+    pre_existing: bool
+    summary: str
+
+
+def evaluate_verification(
+    report: VerifyReport, baseline: VerifyReport | None
+) -> VerificationOutcome:
+    if report.status in {"passed", "flaky", "unavailable"}:
+        return VerificationOutcome(
+            verdict=report.status,
+            failed=False,
+            pre_existing=False,
+            summary=report.summary,
+        )
+    failures = report.new_failures(baseline)
+    blocked = [command for command in report.commands if command.incomplete]
+    regressions = [command for command in failures if command not in blocked]
+    summary = report.summary
+    if regressions:
+        if blocked:
+            summary += _UNVERIFIED_NOTE
+        return VerificationOutcome(
+            verdict="failed", failed=True, pre_existing=False, summary=summary
+        )
+    if blocked:
+        summary += _UNVERIFIED_NOTE
+        return VerificationOutcome(
+            verdict="unverified", failed=True, pre_existing=False, summary=summary
+        )
+    summary += _PRE_EXISTING_NOTE
+    return VerificationOutcome(
+        verdict="pre_existing", failed=False, pre_existing=True, summary=summary
+    )
+
+
 @dataclass(frozen=True)
 class VerifyCommand:
     name: str
@@ -200,7 +245,10 @@ class Verifier:
             status = "flaky"
         else:
             status = "passed"
-        return VerifyReport(status=status, commands=results, summary=_summary(results, status))
+        return VerifyReport(status=status, commands=results, summary=self._summary(results, status))
+
+    def _summary(self, results: list[VerifyCommandResult], status: Status) -> str:
+        return _summary(results, status)
 
     async def _run_command(self, command: VerifyCommand) -> VerifyCommandResult:
         started = time.perf_counter()
@@ -237,7 +285,9 @@ class Verifier:
                         )
                     )
                 ),
-                output=redact_secrets(_trim_output(result.output, self.config.keep_output_chars)),
+                output=redact_secrets(
+                    extract_failure_excerpt(result.output, self.config.keep_output_chars)
+                ),
                 failure_fingerprint=hashlib.sha256(result.output.encode()).hexdigest(),
             )
         try:
@@ -269,7 +319,7 @@ class Verifier:
         finally:
             shutil.rmtree(pycache, ignore_errors=True)
         output = stdout.decode("utf-8", errors="replace")
-        output = redact_secrets(_trim_output(output, self.config.keep_output_chars))
+        output = redact_secrets(extract_failure_excerpt(output, self.config.keep_output_chars))
         return VerifyCommandResult(
             name=command.name,
             command=command.command,
@@ -318,9 +368,22 @@ def _detect_commands(workspace: Path) -> list[VerifyCommand]:
             scripts = {}
         if isinstance(scripts, dict):
             runner = _js_runner(workspace)
-            for name in ("test", "lint", "typecheck", "type-check"):
-                if name in scripts:
-                    commands.append(VerifyCommand(name, f"{runner} run {name}"))
+            if runner is not None:
+                for name in ("test", "lint", "typecheck", "type-check"):
+                    if name in scripts:
+                        commands.append(VerifyCommand(name, f"{runner} run {name}"))
+    composer_commands = _detect_composer_commands(workspace)
+    commands.extend(composer_commands)
+    has_composer_test = any(
+        command.name == "test" and command.command.startswith("composer ")
+        for command in composer_commands
+    )
+    if (
+        not has_composer_test
+        and (workspace / "vendor" / "bin" / "phpunit").is_file()
+        and shutil.which("php")
+    ):
+        commands.append(VerifyCommand("test", "php vendor/bin/phpunit"))
     if (workspace / "go.mod").is_file() and shutil.which("go"):
         commands.extend(
             [
@@ -341,12 +404,33 @@ def _has_python(workspace: Path) -> bool:
     return any(workspace.glob("*.py"))
 
 
-def _js_runner(workspace: Path) -> str:
-    if shutil.which("bun") and (
-        (workspace / "bun.lock").exists() or (workspace / "bun.lockb").exists()
-    ):
-        return "bun"
-    return "npm"
+def _js_runner(workspace: Path) -> str | None:
+    candidates = (
+        (("bun.lock", "bun.lockb"), "bun"),
+        (("pnpm-lock.yaml",), "pnpm"),
+        (("yarn.lock",), "yarn"),
+    )
+    for lockfiles, runner in candidates:
+        if any((workspace / name).exists() for name in lockfiles):
+            return runner if shutil.which(runner) else None
+    return "npm" if shutil.which("npm") else None
+
+
+def _detect_composer_commands(workspace: Path) -> list[VerifyCommand]:
+    path = workspace / "composer.json"
+    if not path.is_file() or not shutil.which("composer"):
+        return []
+    try:
+        scripts = json.loads(path.read_text(encoding="utf-8")).get("scripts", {})
+    except (OSError, json.JSONDecodeError):
+        scripts = {}
+    if not isinstance(scripts, dict):
+        return []
+    return [
+        VerifyCommand(name, f"composer run-script {name}")
+        for name in ("test", "lint", "analyse", "analyze")
+        if name in scripts
+    ]
 
 
 def _dedupe(commands: list[VerifyCommand]) -> list[VerifyCommand]:
@@ -366,10 +450,25 @@ def _verify_environment() -> dict[str, str]:
     return env
 
 
-def _trim_output(value: str, limit: int) -> str:
-    if len(value) <= limit:
-        return value.strip()
-    return "... output truncated; showing the tail ...\n" + value[-limit:].strip()
+_FAILURE_SIGNALS = ("FAILED", "ERROR", "Traceback", "AssertionError", "Error:")
+_MAX_FAILURE_LINES = 40
+_TRUNCATION_MARKER = "... output truncated; showing the tail ..."
+
+
+def extract_failure_excerpt(output: str, limit: int) -> str:
+    """Keep early failure-signal lines and a bounded tail for long output."""
+    if len(output) <= limit:
+        return output.strip()
+    failure_lines = [
+        line.rstrip()
+        for line in output.splitlines()
+        if any(signal in line for signal in _FAILURE_SIGNALS)
+    ][:_MAX_FAILURE_LINES]
+    tail = output[-limit:].strip() if limit > 0 else ""
+    head = "\n".join(failure_lines).strip()
+    if head:
+        return f"{head}\n{_TRUNCATION_MARKER}\n{tail}".strip()
+    return f"{_TRUNCATION_MARKER}\n{tail}".strip()
 
 
 def _summary(results: list[VerifyCommandResult], status: Status) -> str:
@@ -388,8 +487,16 @@ def _summary(results: list[VerifyCommandResult], status: Status) -> str:
             continue
         lines.append(f"\n[{result.name}] $ {result.command}")
         if result.output:
-            lines.append(result.output)
+            lines.append(extract_failure_excerpt(result.output, 12_000))
     return "\n".join(lines)[:12_000]
 
 
-__all__ = ["Verifier", "VerifyCommand", "VerifyCommandResult", "VerifyReport"]
+__all__ = [
+    "VerificationOutcome",
+    "Verifier",
+    "VerifyCommand",
+    "VerifyCommandResult",
+    "VerifyReport",
+    "evaluate_verification",
+    "extract_failure_excerpt",
+]

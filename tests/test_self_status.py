@@ -71,7 +71,7 @@ def test_verify_tool_runs_the_session_verifier(
     )
     result = asyncio.run(VerifyTool().run(context))
     assert result.ok
-    assert result.data == {"status": "passed", "commands": []}
+    assert result.data == {"status": "passed", "verdict": "passed", "commands": []}
     assert context.verify_report is not None
     assert context.verify_report.summary == "checks passed"
 

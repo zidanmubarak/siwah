@@ -49,7 +49,7 @@ from ..core.types import (
     ToolCall,
     Usage,
 )
-from ..core.verify import Verifier, VerifyReport
+from ..core.verify import Verifier, VerifyReport, evaluate_verification
 from ..harness.memory import redact_secrets
 from ..hooks import HookManager
 from ..jobs import Job, JobManager
@@ -2090,28 +2090,20 @@ class AgentLoop:
         await emit("verifier", {"status": "running"})
         report: VerifyReport = await timed("verifier", context.verifier.run())
         failures = report.new_failures(context.verify_baseline)
-        blocked = [command for command in report.commands if command.incomplete]
-        regressions = [command for command in failures if command not in blocked]
-        verdict: str = report.status
-        if report.status == "failed":
-            verdict = "regression" if regressions else "unverified" if blocked else "pre_existing"
-        summary = report.summary
-        if verdict == "pre_existing":
-            summary += "\nThe same failures were present before the edits. Report them; do not claim checks passed."
-        elif blocked:
-            summary += "\nSome checks could not finish. Report them as unverified."
+        outcome = evaluate_verification(report, context.verify_baseline)
+        summary = outcome.summary
         context.verify_report = report.model_copy(update={"summary": summary})
-        context.verify_failed = verdict in {"regression", "unverified"}
-        context.verify_pre_existing = verdict == "pre_existing"
+        context.verify_failed = outcome.failed
+        context.verify_pre_existing = outcome.pre_existing
         self.store.append_trajectory(
             context.session_id,
-            {"type": "verification", "verdict": verdict, "summary": summary[:2000]},
+            {"type": "verification", "verdict": outcome.verdict, "summary": summary[:2000]},
         )
         await emit(
             "verifier",
             {
                 "status": report.status,
-                "verdict": verdict,
+                "verdict": outcome.verdict,
                 "summary": summary[:6000],
                 "new_failures": [item.name for item in failures],
             },
