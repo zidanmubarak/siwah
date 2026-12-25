@@ -230,7 +230,17 @@ class ReadNotebookTool(Tool):
                 output = "\n".join(entries)
         except (OSError, ValueError) as exc:
             return ToolResult.failure(f"Cannot read notebook {path}: {exc}")
-        context.read_hashes[str(path)] = hashlib.sha256(raw).hexdigest()
+        state = context.file_states.record_read(
+            str(path),
+            raw,
+            offset=1,
+            limit=None,
+            total_lines=len(cells),
+            tool_call_id=context.tool_call_id,
+            source="read_notebook",
+            remote=False,
+        )
+        context.read_hashes[str(path)] = state.sha256
         return ToolResult.success(output)
 
 
@@ -273,9 +283,13 @@ class EditNotebookTool(Tool):
                 return ToolResult.failure("Notebook edit denied by file policy")
         try:
             raw, text, cells = await asyncio.to_thread(_read_notebook, path)
+            state = context.file_states.get(str(path))
+            if state is None:
+                return ToolResult.failure(
+                    f"Read the notebook before editing {path}: call read_notebook first."
+                )
             actual = hashlib.sha256(raw).hexdigest()
-            expected = context.read_hashes.get(str(path))
-            if expected and expected != actual:
+            if state.sha256 != actual:
                 return ToolResult.failure(_stale_message(path))
             index, cell = _select_cell(cells, arguments.get("cell_index"), arguments.get("cell_id"))
             label = _cell_label(index, cell)
@@ -308,7 +322,13 @@ class EditNotebookTool(Tool):
         error = _commit_file(context, self.name, arguments["path"], path, updated, raw)
         if error:
             return ToolResult.failure(error)
-        context.read_hashes[str(path)] = hashlib.sha256(content).hexdigest()
+        updated_state = context.file_states.record_write(
+            str(path),
+            content,
+            source="edit_notebook",
+            tool_call_id=context.tool_call_id,
+        )
+        context.read_hashes[str(path)] = updated_state.sha256
         suffix = " and cleared its saved outputs" if clear_outputs else ""
         return ToolResult.success(
             f"Edited {path}, {label}{suffix}",

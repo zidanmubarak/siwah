@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 from pathlib import Path
@@ -70,6 +71,7 @@ async def test_lists_cell_previews_and_reads_exact_source_without_saved_outputs(
 @pytest.mark.asyncio
 async def test_edit_changes_only_selected_source_and_stale_output_fields(notebook: Path):
     ctx = context(notebook)
+    assert (await ReadNotebookTool().run(ctx, path=notebook.name)).ok
     result = await EditNotebookTool().run(
         ctx, path=notebook.name, cell_id="train", source="%time x = 2\nprint(x)\n"
     )
@@ -100,8 +102,10 @@ async def test_keep_selected_code_outputs_and_preserve_literal_line_endings(note
     text = SAMPLE.replace("\n", "\r\n")
     original = b"\xef\xbb\xbf" + text.encode()
     notebook.write_bytes(original)
+    ctx = context(notebook)
+    assert (await ReadNotebookTool().run(ctx, path=notebook.name)).ok
     result = await EditNotebookTool().run(
-        context(notebook), path=notebook.name, cell_index=2, source="", clear_outputs=False
+        ctx, path=notebook.name, cell_index=2, source="", clear_outputs=False
     )
     assert result.ok
     assert notebook.read_bytes() == original.replace(
@@ -116,9 +120,9 @@ async def test_legacy_source_string_notebook_supports_newline_only_edit(notebook
         '"metadata":{},"nbformat":4,"nbformat_minor":0}',
         encoding="utf-8",
     )
-    result = await EditNotebookTool().run(
-        context(notebook), path=notebook.name, cell_index=1, source="x\n"
-    )
+    ctx = context(notebook)
+    assert (await ReadNotebookTool().run(ctx, path=notebook.name)).ok
+    result = await EditNotebookTool().run(ctx, path=notebook.name, cell_index=1, source="x\n")
     assert result.ok and result.data
     assert "-x\n\\ No newline at end of cell\n+x\n" in result.data["diff"]
     assert json.loads(notebook.read_bytes())["cells"][0]["source"] == "x\n"
@@ -136,9 +140,9 @@ async def test_legacy_source_string_notebook_supports_newline_only_edit(notebook
 )
 async def test_invalid_or_locked_cell_selection_never_writes(notebook: Path, selector, error):
     before = notebook.read_bytes()
-    result = await EditNotebookTool().run(
-        context(notebook), path=notebook.name, source="replacement", **selector
-    )
+    ctx = context(notebook)
+    assert (await ReadNotebookTool().run(ctx, path=notebook.name)).ok
+    result = await EditNotebookTool().run(ctx, path=notebook.name, source="replacement", **selector)
     assert not result.ok and error in result.output
     assert notebook.read_bytes() == before
 
@@ -196,6 +200,7 @@ async def test_notebook_edit_rejects_external_changes_even_while_waiting_for_app
 @pytest.mark.asyncio
 async def test_malformed_notebook_never_writes_and_do_not_normalize_noop(notebook: Path):
     ctx = context(notebook)
+    assert (await ReadNotebookTool().run(ctx, path=notebook.name)).ok
     noop = await EditNotebookTool().run(ctx, path=notebook.name, cell_index=1, source="# Before")
     assert noop.ok and noop.data is None
     assert notebook.read_bytes() == SAMPLE.encode()
@@ -205,9 +210,54 @@ async def test_malformed_notebook_never_writes_and_do_not_normalize_noop(noteboo
         SAMPLE.replace('"source": "# Before"', '"source": 42'),
     ):
         notebook.write_bytes(content.encode())
+        await ReadNotebookTool().run(ctx, path=notebook.name)
         result = await EditNotebookTool().run(ctx, path=notebook.name, cell_index=1, source="new")
         assert not result.ok
         assert notebook.read_bytes() == content.encode()
+
+
+@pytest.mark.asyncio
+async def test_notebook_edit_requires_prior_read_and_records_file_state(notebook: Path):
+    ctx = context(notebook)
+    before = notebook.read_bytes()
+    path_key = str(notebook.resolve())
+
+    unread = await EditNotebookTool().run(ctx, path=notebook.name, cell_index=1, source="# Changed")
+    assert not unread.ok
+    assert "read_notebook" in unread.output
+    assert notebook.read_bytes() == before
+    assert ctx.file_states.get(path_key) is None
+
+    ctx.tool_call_id = "call_read_nb"
+    read = await ReadNotebookTool().run(ctx, path=notebook.name, cell_id="intro")
+    assert read.ok
+    state = ctx.file_states.get(path_key)
+    assert state is not None
+    assert state.path == path_key
+    assert state.sha256 == hashlib.sha256(before).hexdigest()
+    assert state.full_read is True
+    assert state.source == "read_notebook"
+    assert state.read_tool_call_id == "call_read_nb"
+    assert ctx.read_hashes[path_key] == state.sha256
+
+    ctx.tool_call_id = "call_edit_nb"
+    edited = await EditNotebookTool().run(
+        ctx, path=notebook.name, cell_id="intro", source="# After"
+    )
+    assert edited.ok
+    updated = ctx.file_states.get(path_key)
+    assert updated is not None
+    assert updated.sha256 == hashlib.sha256(notebook.read_bytes()).hexdigest()
+    assert updated.source == "edit_notebook"
+    assert updated.read_tool_call_id == "call_edit_nb"
+    assert ctx.read_hashes[path_key] == updated.sha256
+
+    ctx.tool_call_id = "call_edit_nb_2"
+    again = await EditNotebookTool().run(
+        ctx, path=notebook.name, cell_id="intro", source="# After 2"
+    )
+    assert again.ok
+    assert notebook.read_bytes() != before
 
 
 @pytest.mark.asyncio

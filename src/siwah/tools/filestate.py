@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from ..core.types import Message
 
 UNCHANGED_READ_STUB = "File unchanged since last read; the earlier read result is still current."
 
@@ -204,6 +207,15 @@ class FileStateCache:
                 marked = True
         return marked
 
+    def merge(self, other: FileStateCache) -> None:
+        for state in other.entries.values():
+            copy = FileState.from_metadata(state.to_metadata())
+            existing = self.entries.get(copy.path)
+            if existing is not None and existing.updated_at > copy.updated_at:
+                continue
+            self.entries[copy.path] = copy
+        self.prune()
+
     def prune(self, max_entries: int = MAX_ENTRIES) -> None:
         limit = max(max_entries, 0)
         excess = len(self.entries) - limit
@@ -223,4 +235,36 @@ class FileStateCache:
         return state
 
 
-__all__ = ["UNCHANGED_READ_STUB", "FileState", "FileStateCache"]
+def sync_file_read_visibility(messages: Sequence[Message], cache: FileStateCache) -> None:
+    """Keep cached read visibility aligned with active, non-stub tool results.
+
+    A state is visible only while its originating read/write tool message is
+    still an inline, non-stub message in the active context. Hidden states keep
+    their content hash for stale-write protection but lose ``full_read`` so a
+    whole-file overwrite requires a fresh full read.
+    """
+
+    from ..core.context import is_stub
+
+    visible_ids: set[str] = set()
+    for message in messages:
+        if getattr(message, "role", None) != "tool":
+            continue
+        call_id = getattr(message, "tool_call_id", None)
+        if not isinstance(call_id, str) or not call_id:
+            continue
+        if not is_stub(getattr(message, "content", None)):
+            visible_ids.add(call_id)
+    for state in cache.entries.values():
+        visible = bool(state.read_tool_call_id) and state.read_tool_call_id in visible_ids
+        state.content_visible = visible
+        if not visible:
+            state.full_read = False
+
+
+__all__ = [
+    "UNCHANGED_READ_STUB",
+    "FileState",
+    "FileStateCache",
+    "sync_file_read_visibility",
+]

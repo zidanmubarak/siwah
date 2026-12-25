@@ -72,6 +72,7 @@ from ..tools.base import (
     ToolRegistry,
     ToolResult,
 )
+from ..tools.filestate import FileStateCache, sync_file_read_visibility
 from .background import BackgroundResult, BackgroundSink
 
 EventSink = Callable[[str, dict[str, Any]], Awaitable[None]]
@@ -636,6 +637,7 @@ class AgentLoop:
         current = self.store.get_session(session.id)
         metadata = dict(current.metadata) if current else {}
         metadata.pop("last_run_error", None)
+        context.file_states = FileStateCache.load(metadata.get("file_states"))
         self.store.update_session(session.id, status="running", metadata=metadata)
         await emit("status", {"state": "running"})
         if restored_todos:
@@ -696,6 +698,7 @@ class AgentLoop:
                 messages.append(Message(role="system", content=session_hook.context))
         if restored_todos:
             messages.append(Message(role="system", content=_restored_todos_text(restored_todos)))
+        sync_file_read_visibility(messages, context.file_states)
 
         async def apply_steering(notes: list[tuple[str, str]]) -> None:
             nonlocal memory_cue
@@ -801,6 +804,7 @@ class AgentLoop:
                 step_id = f"step_{steps}"
                 context_window = self._context_limit(model_ref, model_override)
                 pruned = context_manager.prune(messages, context_window=context_window)
+                sync_file_read_visibility(messages, context.file_states)
                 state = context_manager.state(
                     messages,
                     system_prompt=messages[0].content or "",
@@ -822,6 +826,7 @@ class AgentLoop:
                         task_budget=task_budget,
                     )
                     compactions += 1
+                    sync_file_read_visibility(messages, context.file_states)
                     state = context_manager.state(
                         messages,
                         system_prompt=messages[0].content or "",
@@ -955,6 +960,7 @@ class AgentLoop:
                     )
                     self.store.update_session(session.id, status="error")
                     await self._sync_todos(session, context, emit)
+                    await self._persist_file_states(session, context)
                     await emit("run.end", {"reason": "error", "error": str(exc)})
                     return RunResult(
                         session_id=session.id,
@@ -1140,6 +1146,7 @@ class AgentLoop:
                                 or "The verifier is still failing; the run did not claim success",
                                 steps=steps,
                             )
+                            await self._persist_file_states(session, context)
                             self.store.update_session(session.id, status="error")
                             await emit(
                                 "error",
@@ -1317,6 +1324,7 @@ class AgentLoop:
                     )
                 )
                 await self._persist_todos(session, context)
+                await self._persist_file_states(session, context)
 
                 if steering_waiting is not None and steering_waiting():
                     unproductive_steps = 0
@@ -1366,6 +1374,7 @@ class AgentLoop:
                 )
 
             await self._sync_todos(session, context, emit)
+            await self._persist_file_states(session, context)
             await self._session_hooks(context, "SessionEnd", "max_steps")
             await self._session_hooks(context, "Stop", "max_steps")
             self.store.update_session(session.id, status="idle")
@@ -1396,6 +1405,7 @@ class AgentLoop:
             )
             self.store.update_session(session.id, status="idle")
             await self._sync_todos(session, context, emit)
+            await self._persist_file_states(session, context)
             self.store.append_trajectory(session.id, {"type": "cancelled"})
             await emit("run.end", {"reason": "aborted"})
             await self._session_hooks(context, "SessionEnd", "aborted")
@@ -1463,6 +1473,7 @@ class AgentLoop:
         self._remember_error(session.id, "internal_error", str(error), steps=steps)
         self.store.update_session(session.id, status="error")
         await self._sync_todos(session, context, emit)
+        await self._persist_file_states(session, context)
         await emit("error", {"code": "internal_error", "message": str(error), "retryable": False})
         await emit("run.end", {"reason": "error", "error": str(error)})
         return RunResult(
@@ -1562,6 +1573,7 @@ class AgentLoop:
                 },
             )
         await self._sync_todos(session, context, emit)
+        await self._persist_file_states(session, context)
         await self._session_hooks(context, "SessionEnd", code)
         await self._session_hooks(context, "Stop", code)
         self._remember_error(session.id, code, reason, steps=steps)
@@ -1634,6 +1646,7 @@ class AgentLoop:
         # Do not silently promote an item still marked in_progress. Unfinished
         # work must remain visible in the todo list for the next turn.
         await self._sync_todos(session, context, emit)
+        await self._persist_file_states(session, context)
         await emit("status", {"state": "idle"})
         await emit("run.end", {"reason": "completed"})
         return RunResult(
@@ -1828,7 +1841,14 @@ class AgentLoop:
                     if detail := stop_reason():
                         return await skip_remaining(detail)
                     chunk = batch[offset : offset + _MAX_PARALLEL_READS]
-                    read_contexts = [replace(context, read_hashes={}) for _ in chunk]
+                    read_contexts = [
+                        replace(
+                            context,
+                            read_hashes={},
+                            file_states=FileStateCache.load(context.file_states),
+                        )
+                        for _ in chunk
+                    ]
                     async with asyncio.TaskGroup() as workers:
                         tasks = [
                             workers.create_task(
@@ -1847,6 +1867,7 @@ class AgentLoop:
                     for call, task, read_context in zip(chunk, tasks, read_contexts, strict=True):
                         result, ms = task.result()
                         context.read_hashes.update(read_context.read_hashes)
+                        context.file_states.merge(read_context.file_states)
                         await self._record_tool_call(
                             session, call, result, ms, messages, emit, assistant_message_id, context
                         )
@@ -2245,6 +2266,12 @@ class AgentLoop:
         metadata["todos"] = self._todos_payload(context.todos)
         self.store.update_session(session.id, metadata=metadata)
 
+    async def _persist_file_states(self, session: Session, context: ToolContext) -> None:
+        current = self.store.get_session(session.id)
+        metadata = dict(current.metadata) if current else {}
+        metadata["file_states"] = context.file_states.to_metadata()
+        self.store.update_session(session.id, metadata=metadata)
+
     async def _handle_stall(
         self,
         session: Session,
@@ -2260,6 +2287,7 @@ class AgentLoop:
         if not enabled or unproductive_steps < stall_limit:
             return None
         await self._sync_todos(session, context, emit)
+        await self._persist_file_states(session, context)
         await self._session_hooks(context, "SessionEnd", "stalled")
         await self._session_hooks(context, "Stop", "stalled")
         self.store.update_session(session.id, status="idle")

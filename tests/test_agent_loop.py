@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import subprocess
 import sys
 import threading
@@ -15,6 +17,7 @@ from siwah.core.storage import Store
 from siwah.harness.memory import read_memory
 from siwah.permissions.policy import Approval, PermissionRequest
 from siwah.tools.base import Tool, ToolContext, ToolResult
+from siwah.tools.filestate import UNCHANGED_READ_STUB
 
 from .conftest import ScriptedAdapter, make_loop, outcome, tool_call
 
@@ -934,6 +937,7 @@ async def test_final_answer_does_not_trigger_extra_self_check(
         [
             outcome(
                 tool_calls=[
+                    tool_call("read_file", {"path": "math_utils.py"}, "read_math"),
                     tool_call(
                         "edit_file",
                         {
@@ -941,7 +945,8 @@ async def test_final_answer_does_not_trigger_extra_self_check(
                             "old_string": "return a - b",
                             "new_string": "return a + b",
                         },
-                    )
+                        "edit_math",
+                    ),
                 ]
             ),
             outcome(text="Fixed the bug."),
@@ -966,6 +971,7 @@ async def test_final_answer_does_not_trigger_extra_self_check(
     assert result.error is None
     assert result.steps == 2
     assert result.text == "Fixed the bug."
+    assert (sample_repo / "math_utils.py").read_text() == "def add(a, b):\n    return a + b\n"
     assert not any(
         event_type == "completion.check" and data.get("reason") == "self_check"
         for event_type, data in events
@@ -1045,3 +1051,151 @@ async def test_empty_final_answer_is_nudged(config, store: Store, sample_repo: P
         event_type == "completion.check" and data.get("reason") == "empty"
         for event_type, data in events
     )
+
+
+@pytest.mark.asyncio
+async def test_parallel_reads_merge_file_state_into_session_metadata(
+    config, store: Store, sample_repo: Path
+):
+    adapter = ScriptedAdapter(
+        [
+            outcome(
+                tool_calls=[
+                    tool_call("read_file", {"path": "README.md"}, "read_readme"),
+                    tool_call("read_file", {"path": "math_utils.py"}, "read_math"),
+                ]
+            ),
+            outcome(
+                tool_calls=[
+                    tool_call(
+                        "edit_file",
+                        {
+                            "path": "math_utils.py",
+                            "old_string": "return a - b",
+                            "new_string": "return a + b",
+                        },
+                        "edit_math",
+                    )
+                ]
+            ),
+            outcome(text="Done."),
+        ],
+        config.providers["mock"],
+    )
+    loop = make_loop(config, store, adapter)
+    session = store.create_session(cwd=str(sample_repo), model="mock/model-a")
+
+    async def emit(_event_type: str, _data: dict) -> None:
+        return None
+
+    result = await loop.run(
+        session,
+        "Read both files and fix math_utils.py",
+        emit=emit,
+        permission_resolver=approve_all(),
+    )
+    assert result.error is None
+    assert (sample_repo / "math_utils.py").read_text() == "def add(a, b):\n    return a + b\n"
+    calls = store.get_tool_calls(session.id)
+    assert [(call["name"], call["status"]) for call in calls] == [
+        ("read_file", "ok"),
+        ("read_file", "ok"),
+        ("edit_file", "ok"),
+    ]
+    stored = store.get_session(session.id)
+    assert stored is not None
+    entries = stored.metadata["file_states"]["entries"]
+    for name in ("README.md", "math_utils.py"):
+        path = str((sample_repo / name).resolve())
+        assert path in entries
+        expected = hashlib.sha256((sample_repo / name).read_bytes()).hexdigest()
+        assert entries[path]["sha256"] == expected
+        assert entries[path]["full_read"] is True
+    assert "def add" not in json.dumps(entries)
+
+
+@pytest.mark.asyncio
+async def test_compaction_invalidates_hidden_read_state_and_reread_restores(
+    config, store: Store, sample_repo: Path
+):
+    cfg = config.model_copy(
+        update={
+            "context": config.context.model_copy(
+                update={
+                    "max_context_tokens": 50,
+                    "auto_compact_percent": 1.0,
+                    "keep_recent_tool_results": 1,
+                }
+            )
+        }
+    )
+    adapter = ScriptedAdapter(
+        [
+            outcome(tool_calls=[tool_call("read_file", {"path": "math_utils.py"}, "read_1")]),
+            outcome(tool_calls=[tool_call("read_file", {"path": "README.md"}, "read_2")]),
+            outcome(
+                tool_calls=[
+                    tool_call(
+                        "write_file",
+                        {
+                            "path": "math_utils.py",
+                            "content": "def add(a, b):\n    return a + b\n",
+                        },
+                        "write_1",
+                    )
+                ]
+            ),
+            outcome(tool_calls=[tool_call("read_file", {"path": "math_utils.py"}, "read_3")]),
+            outcome(text="Done."),
+        ],
+        cfg.providers["mock"],
+    )
+    loop = make_loop(cfg, store, adapter)
+    session = store.create_session(cwd=str(sample_repo), model="mock/model-a")
+
+    async def emit(_event_type: str, _data: dict) -> None:
+        return None
+
+    result = await loop.run(
+        session,
+        "Edit math_utils.py after compaction",
+        emit=emit,
+        permission_resolver=approve_all(),
+    )
+    assert result.error is None
+    assert any(
+        message.role == "system" and (message.content or "").startswith("[compacted context]")
+        for request in adapter.requests
+        for message in request.messages
+    )
+    calls = store.get_tool_calls(session.id)
+    assert [(call["name"], call["status"]) for call in calls] == [
+        ("read_file", "ok"),
+        ("read_file", "ok"),
+        ("write_file", "error"),
+        ("read_file", "ok"),
+    ]
+    write_call = calls[2]
+    assert "Read the full file first" in write_call["result"]["output"]
+    reread_output = calls[3]["result"]["output"]
+    assert reread_output != UNCHANGED_READ_STUB
+    assert "return a - b" in reread_output
+    assert (sample_repo / "math_utils.py").read_text() == "def add(a, b):\n    return a - b\n"
+
+    stored = store.get_session(session.id)
+    assert stored is not None
+    entries = stored.metadata["file_states"]["entries"]
+    math_path = str((sample_repo / "math_utils.py").resolve())
+    readme_path = str((sample_repo / "README.md").resolve())
+    assert (
+        entries[math_path]["sha256"]
+        == hashlib.sha256((sample_repo / "math_utils.py").read_bytes()).hexdigest()
+    )
+    assert entries[math_path]["full_read"] is True
+    assert entries[math_path]["content_visible"] is True
+    assert (
+        entries[readme_path]["sha256"]
+        == hashlib.sha256((sample_repo / "README.md").read_bytes()).hexdigest()
+    )
+    assert entries[readme_path]["full_read"] is False
+    assert entries[readme_path]["content_visible"] is False
