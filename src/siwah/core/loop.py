@@ -1601,15 +1601,32 @@ class AgentLoop:
     ) -> str:
         current = self.store.get_session(session.id)
         metadata = dict(current.metadata) if current else {}
+        omit_project_instructions = bool(metadata.get("omit_project_instructions", False))
         saved = metadata.get("pinned_system_prompts")
         prompts = dict(saved) if isinstance(saved, dict) else {}
-        key = json.dumps([model_ref, session.mode, edit_format, trust_project_prompt])
+        key = json.dumps(
+            [
+                model_ref,
+                session.mode,
+                edit_format,
+                trust_project_prompt,
+                omit_project_instructions,
+            ]
+        )
         if isinstance(prompts.get(key), str):
             return prompts[key]
         # Render both modes together so a later plan/build switch does not
         # accidentally activate a promoted prompt in an existing session.
         for mode in {"build", "plan", session.mode}:
-            mode_key = json.dumps([model_ref, mode, edit_format, trust_project_prompt])
+            mode_key = json.dumps(
+                [
+                    model_ref,
+                    mode,
+                    edit_format,
+                    trust_project_prompt,
+                    omit_project_instructions,
+                ]
+            )
             if mode_key not in prompts:
                 prompts[mode_key] = redact_secrets(
                     system_prompt(
@@ -1618,6 +1635,7 @@ class AgentLoop:
                         mode=mode,
                         edit_format=edit_format,
                         trust_project_prompt=trust_project_prompt,
+                        omit_project_instructions=omit_project_instructions,
                     )
                 )
         metadata["pinned_system_prompts"] = prompts

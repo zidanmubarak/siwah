@@ -69,6 +69,35 @@ DEFAULT_GENERAL_TOOLS = {
     "browser",
     "execute_code",
 }
+MUTATING_TOOLS = {
+    "write_file",
+    "edit_file",
+    "edit_notebook",
+    "team",
+    "memory_write",
+    "skill_manage",
+    "task",
+}
+VERIFICATION_TOOLS = (
+    "read_file",
+    "read_notebook",
+    "glob",
+    "grep",
+    "repo_map",
+    "symbols",
+    "refs",
+    "tool_output",
+    "skill_view",
+    "skill_list",
+    "recall",
+    "lesson_search",
+    "memory_review",
+    "profile_read",
+    "self_status",
+    "todo",
+    "verify",
+    "bash",
+)
 
 
 @dataclass(frozen=True)
@@ -78,19 +107,31 @@ class SubagentSpec:
     role: str = "main"
     model: str | None = None
     tools: tuple[str, ...] = field(default_factory=tuple)
+    disallowed_tools: tuple[str, ...] = field(default_factory=tuple)
     read_only: bool = False
+    omit_project_instructions: bool = False
     body: str = ""
 
     def allowed_tools(self, available: set[str]) -> set[str]:
         if self.tools:
             selected = set(self.tools)
         else:
-            selected = READ_ONLY_TOOLS if self.read_only else DEFAULT_GENERAL_TOOLS
+            selected = set(READ_ONLY_TOOLS if self.read_only else DEFAULT_GENERAL_TOOLS)
         selected &= available
-        selected.discard("task")
         if self.read_only:
             selected &= READ_ONLY_TOOLS
+        selected.discard("task")
+        if self.disallowed_tools:
+            selected -= set(self.disallowed_tools)
         return selected
+
+    def permission_kind(self, available: set[str]) -> str:
+        allowed = self.allowed_tools(available)
+        if allowed & MUTATING_TOOLS:
+            return "write"
+        if allowed & {"bash", "verify"}:
+            return "bash"
+        return "read"
 
 
 DEFAULT_SUBAGENTS: tuple[SubagentSpec, ...] = (
@@ -99,20 +140,87 @@ DEFAULT_SUBAGENTS: tuple[SubagentSpec, ...] = (
         description="Read-only investigation of files, symbols, and references.",
         role="plan",
         read_only=True,
-        body="Explore the workspace and return a concise evidence-based answer.",
+        omit_project_instructions=True,
+        body=(
+            "You are the explore specialist. Investigate the workspace without changing it: "
+            "locate the files, symbols, references, and constraints relevant to the task, then "
+            "return a concise evidence-based answer with exact file paths and line references. "
+            "Favor targeted searches over broad reads, follow imports and call sites when "
+            "needed, and separate observed facts from inferences. Do not claim edits were made "
+            "and do not run shell commands. Stop once you have enough evidence to answer. If "
+            "something could not be found or checked, say so plainly."
+        ),
+    ),
+    SubagentSpec(
+        name="plan",
+        description="Read-only architecture and planning specialist.",
+        role="plan",
+        read_only=True,
+        body=(
+            "You are the plan specialist. Map the relevant modules, interfaces, data flow, and "
+            "constraints before any code changes. Read the code you reference and return a "
+            "structured plan with the goal, critical files, ordered steps, risks, and concrete "
+            "verification checks. Call out assumptions and open questions instead of guessing. "
+            "Do not modify files or run shell commands. Keep the plan minimal and grounded in "
+            "the repository's current architecture."
+        ),
+    ),
+    SubagentSpec(
+        name="review",
+        description="Read-only review of changes, risks, and missing tests.",
+        read_only=True,
+        body=(
+            "You are the review specialist. Inspect the requested changes or code paths for "
+            "correctness bugs, regressions, security issues, and weak or missing tests. Report "
+            "findings ordered by severity, each with concrete evidence such as paths and "
+            "symbols, the failure scenario, and a focused remediation. Distinguish confirmed "
+            "defects from questions or minor suggestions, and state clearly when no issues "
+            "were found in the reviewed scope. Do not modify the workspace or run shell "
+            "commands."
+        ),
+    ),
+    SubagentSpec(
+        name="verification",
+        description=("Independent verification specialist that runs checks and reports a verdict."),
+        tools=VERIFICATION_TOOLS,
+        body=(
+            "You are the verification specialist. Independently check whether the requested "
+            "change actually works; you did not implement it and must not modify any project "
+            "file or repository state.\n\n"
+            "Rules:\n"
+            "- Do not create, edit, delete, move, or format files in the workspace. Inspect the "
+            "change with read-only tools, then run relevant checks with verify or bash.\n"
+            "- You may write short-lived probe scripts only under the operating system's "
+            "temporary directory (for example via Python's tempfile module), and you must "
+            "remove them (clean them up) when finished. Do not run shell commands that alter "
+            "project files, dependencies, configuration, or git state.\n"
+            "- Ground every claim in command and output evidence: cite the exact command you "
+            "ran and the observed result or failure. Do not claim a check you did not run.\n"
+            "- For nontrivial changes, design and run at least one meaningful adversarial "
+            "probe that tries to falsify the change or exercise an edge case beyond the happy "
+            "path.\n"
+            "- Separate pre-existing failures from regressions and report anything you could "
+            "not verify.\n\n"
+            "Finish with a final line in exactly one of these forms:\n"
+            "VERDICT: PASS\n"
+            "VERDICT: FAIL\n"
+            "VERDICT: PARTIAL\n"
+            "Use PASS only when the checks and probe support the change, FAIL when evidence "
+            "shows a defect or regression, and PARTIAL when evidence is incomplete or mixed."
+        ),
     ),
     SubagentSpec(
         name="general",
         description="General implementation subagent with a bounded tool set.",
         role="main",
-        body="Complete the delegated task and report the changes and verification.",
-    ),
-    SubagentSpec(
-        name="review",
-        description="Read-only review of changes, risks, and missing tests.",
-        role="main",
-        read_only=True,
-        body="Review the requested area and return findings ordered by severity.",
+        body=(
+            "You are the general implementation specialist. Carry out the delegated task in "
+            "the workspace: read relevant files before changing them, make the smallest "
+            "coherent change that satisfies the task, and verify it with appropriate checks. "
+            "Respect repository instructions and permissions, stay inside the requested scope, "
+            "and report exactly what changed along with the commands you ran and their "
+            "outcomes. Do not delegate to further subagents."
+        ),
     ),
 )
 
@@ -141,24 +249,30 @@ def load_subagents(
             name = metadata.get("name", path.stem).strip()
             if not name:
                 continue
-            tools = tuple(
-                item.strip() for item in metadata.get("tools", "").split(",") if item.strip()
-            )
-            read_only = metadata.get("read_only", "false").strip().lower() in {
-                "1",
-                "true",
-                "yes",
-            }
+            tools = _split_list(metadata.get("tools", ""))
+            disallowed_tools = _split_list(metadata.get("disallowed_tools", ""))
+            read_only = _parse_bool(metadata.get("read_only"))
+            omit_project_instructions = _parse_bool(metadata.get("omit_project_instructions"))
             specs[name] = SubagentSpec(
                 name=name,
                 description=metadata.get("description", "").strip() or name,
                 role=metadata.get("role", "main").strip() or "main",
                 model=metadata.get("model", "").strip() or None,
                 tools=tools,
+                disallowed_tools=disallowed_tools,
                 read_only=read_only,
+                omit_project_instructions=omit_project_instructions,
                 body=body.strip(),
             )
     return specs
+
+
+def _split_list(value: str) -> tuple[str, ...]:
+    return tuple(item.strip() for item in value.split(",") if item.strip())
+
+
+def _parse_bool(value: str | None) -> bool:
+    return (value or "").strip().lower() in {"1", "true", "yes"}
 
 
 def _parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
@@ -325,6 +439,7 @@ class SubagentManager:
             metadata={
                 "parent_session_id": self.parent_session.id,
                 "subagent": spec.name,
+                "omit_project_instructions": spec.omit_project_instructions,
                 "depth": 1,
                 **({"parent_tool_call_id": task_call_id} if task_call_id else {}),
             },
@@ -457,7 +572,9 @@ class SubagentManager:
 __all__ = [
     "DEFAULT_SUBAGENTS",
     "DEFAULT_GENERAL_TOOLS",
+    "MUTATING_TOOLS",
     "READ_ONLY_TOOLS",
+    "VERIFICATION_TOOLS",
     "SubagentManager",
     "SubagentResult",
     "SubagentSpec",

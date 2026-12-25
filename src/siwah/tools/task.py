@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from ..permissions.policy import PermissionRequest
 from .base import (
@@ -18,23 +18,25 @@ from .base import (
 class TaskTool(Tool):
     name = "task"
     description = (
-        "Launch isolated subagents. Use explore for read-only investigation, "
-        "review for read-only review, or general for implementation. Custom names "
-        "are loaded from global and project .siwah/subagents; a file created in "
-        "this run is usable immediately. Read-only tasks can be batched with "
-        "`tasks` and run in parallel. Set background=true for one task to return "
-        "immediately; its result is delivered as a background message. Give each "
-        "subagent a self-contained prompt with scope, context, and expected "
-        "evidence; do not duplicate delegated work or fabricate results. The parent "
-        "owns final verification and checks the returned evidence before claiming "
-        "completion. Subagents cannot launch further subagents. The user config "
-        "controls the step budget; "
-        "do not pass max_steps. Delegate a complete task and let it finish."
+        "Launch isolated subagents. Use explore for read-only investigation, plan for "
+        "read-only architecture planning, review for read-only review, verification for "
+        "independent checks and an evidence-backed verdict, or general for implementation. "
+        "Custom names are loaded from global and project .siwah/subagents; a file created "
+        "in this run is usable immediately. Read-only tasks can be batched with `tasks` "
+        "and run in parallel. Set background=true for one task to return immediately; its "
+        "result is delivered as a background message. Give each subagent a self-contained "
+        "prompt with scope, context, and expected evidence; do not duplicate delegated "
+        "work or fabricate results. The parent owns final verification and checks the "
+        "returned evidence before claiming completion. Subagents cannot launch further "
+        "subagents. The user config controls the step budget; do not pass max_steps. "
+        "Delegate a complete task and let it finish."
     )
     kind = "read"
     parameters = object_schema(
         {
-            "subagent_type": string_property("explore, review, general, or a custom name."),
+            "subagent_type": string_property(
+                "explore, plan, review, verification, general, or a custom name."
+            ),
             "prompt": string_property("Task instructions for the subagent."),
             "description": string_property("Short label shown in the UI."),
             "background": boolean_property(
@@ -136,12 +138,13 @@ class TaskTool(Tool):
         spec = specs.get(name) if isinstance(specs, dict) else None
         if isinstance(specs, dict) and spec is None:
             return ToolResult.failure(f"Unknown subagent: {name}")
-        read_only = spec.read_only if spec is not None else name in {"explore", "review"}
+        read_only = spec.read_only if spec is not None else name in {"explore", "plan", "review"}
+        permission_kind = _launch_permission_kind(manager, spec)
         allowed, reason = await context.authorize(
             PermissionRequest(
                 tool=self.name,
-                kind="read" if read_only else "write",
-                preview=f"Launch {'read-only' if read_only else 'writable'} subagent {name}: "
+                kind=permission_kind,
+                preview=f"Launch {permission_kind} subagent {name}: "
                 + (description or prompt)[:500],
             )
         )
@@ -178,6 +181,24 @@ class TaskTool(Tool):
                 "writable": not read_only,
             },
         )
+
+
+def _launch_permission_kind(manager: Any, spec: Any) -> Literal["read", "write", "bash"]:
+    permission_kind = getattr(spec, "permission_kind", None)
+    if not callable(permission_kind):
+        return "read"
+    tools = getattr(manager, "tools", None)
+    available = (
+        {tool.name for tool in tools if isinstance(getattr(tool, "name", None), str)}
+        if isinstance(tools, (list, tuple, set, frozenset))
+        else set()
+    )
+    kind = permission_kind(available)
+    if kind == "write":
+        return "write"
+    if kind == "bash":
+        return "bash"
+    return "read"
 
 
 def _task_max_steps(value: Any) -> int | None:
