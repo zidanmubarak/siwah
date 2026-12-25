@@ -240,6 +240,9 @@ class ReadNotebookTool(Tool):
             source="read_notebook",
             remote=False,
         )
+        # Notebook reads show cell previews or one selected cell, never the
+        # whole file; a full read_file is required before whole-file overwrite.
+        state.full_read = False
         context.read_hashes[str(path)] = state.sha256
         return ToolResult.success(output)
 
@@ -281,6 +284,7 @@ class EditNotebookTool(Tool):
             request = PermissionRequest(tool=name, kind=kind, path=str(path), preview="")
             if context.policy.check(request) == "deny":
                 return ToolResult.failure("Notebook edit denied by file policy")
+        prior_full_read = False
         try:
             raw, text, cells = await asyncio.to_thread(_read_notebook, path)
             state = context.file_states.get(str(path))
@@ -291,6 +295,7 @@ class EditNotebookTool(Tool):
             actual = hashlib.sha256(raw).hexdigest()
             if state.sha256 != actual:
                 return ToolResult.failure(_stale_message(path))
+            prior_full_read = state.full_read and state.content_visible
             index, cell = _select_cell(cells, arguments.get("cell_index"), arguments.get("cell_id"))
             label = _cell_label(index, cell)
             previous = _cell_source(cell)
@@ -328,6 +333,9 @@ class EditNotebookTool(Tool):
             source="edit_notebook",
             tool_call_id=context.tool_call_id,
         )
+        # A cell edit is targeted: it must not upgrade a partial or hidden
+        # read into whole-file overwrite eligibility.
+        updated_state.full_read = prior_full_read
         context.read_hashes[str(path)] = updated_state.sha256
         suffix = " and cleared its saved outputs" if clear_outputs else ""
         return ToolResult.success(

@@ -9,9 +9,13 @@ import pytest
 
 from siwah.config import CheckpointConfig, Config, PermissionRule, PermissionsConfig
 from siwah.core.checkpoints import CheckpointManager
+from siwah.core.context import tool_stub
 from siwah.core.storage import Store
+from siwah.core.types import Message
 from siwah.permissions.policy import Approval, PermissionPolicy, PermissionRequest
 from siwah.tools.base import ToolContext, ToolRegistry
+from siwah.tools.filestate import sync_file_read_visibility
+from siwah.tools.fs import ReadFileTool, WriteFileTool
 from siwah.tools.notebook import EditNotebookTool, ReadNotebookTool
 
 from .conftest import ScriptedAdapter, make_loop, outcome, tool_call
@@ -235,7 +239,7 @@ async def test_notebook_edit_requires_prior_read_and_records_file_state(notebook
     assert state is not None
     assert state.path == path_key
     assert state.sha256 == hashlib.sha256(before).hexdigest()
-    assert state.full_read is True
+    assert state.full_read is False
     assert state.source == "read_notebook"
     assert state.read_tool_call_id == "call_read_nb"
     assert ctx.read_hashes[path_key] == state.sha256
@@ -250,6 +254,7 @@ async def test_notebook_edit_requires_prior_read_and_records_file_state(notebook
     assert updated.sha256 == hashlib.sha256(notebook.read_bytes()).hexdigest()
     assert updated.source == "edit_notebook"
     assert updated.read_tool_call_id == "call_edit_nb"
+    assert updated.full_read is False
     assert ctx.read_hashes[path_key] == updated.sha256
 
     ctx.tool_call_id = "call_edit_nb_2"
@@ -258,6 +263,121 @@ async def test_notebook_edit_requires_prior_read_and_records_file_state(notebook
     )
     assert again.ok
     assert notebook.read_bytes() != before
+
+
+@pytest.mark.asyncio
+async def test_notebook_reads_are_partial_and_block_whole_file_overwrite(notebook: Path):
+    ctx = context(notebook)
+    path_key = str(notebook.resolve())
+    before = notebook.read_bytes()
+
+    listing = await ReadNotebookTool().run(ctx, path=notebook.name)
+    assert listing.ok
+    state = ctx.file_states.get(path_key)
+    assert state is not None
+    assert state.full_read is False
+    blocked = await WriteFileTool().run(
+        ctx, path=notebook.name, content='{"cells": [], "metadata": {}, "nbformat": 4}'
+    )
+    assert not blocked.ok
+    assert "Read the full file first" in (blocked.error or "")
+    assert notebook.read_bytes() == before
+
+    selected = await ReadNotebookTool().run(ctx, path=notebook.name, cell_id="train")
+    assert selected.ok
+    state = ctx.file_states.get(path_key)
+    assert state is not None and state.full_read is False
+
+    ctx.tool_call_id = "edit_partial"
+    edited = await EditNotebookTool().run(
+        ctx, path=notebook.name, cell_id="intro", source="# Partial"
+    )
+    assert edited.ok
+    updated = ctx.file_states.get(path_key)
+    assert updated is not None
+    assert updated.full_read is False
+    after_edit = notebook.read_bytes()
+    blocked_again = await WriteFileTool().run(
+        ctx, path=notebook.name, content='{"cells": [], "metadata": {}, "nbformat": 4}'
+    )
+    assert not blocked_again.ok
+    assert "Read the full file first" in (blocked_again.error or "")
+    assert notebook.read_bytes() == after_edit
+
+    ctx.tool_call_id = "full_read"
+    full = await ReadFileTool().run(ctx, path=notebook.name)
+    assert full.ok
+    state = ctx.file_states.get(path_key)
+    assert state is not None and state.full_read is True
+
+    ctx.tool_call_id = "edit_after_full"
+    edited_full = await EditNotebookTool().run(
+        ctx, path=notebook.name, cell_id="intro", source="# After full read"
+    )
+    assert edited_full.ok
+    preserved = ctx.file_states.get(path_key)
+    assert preserved is not None
+    assert preserved.full_read is True
+    overwritten = await WriteFileTool().run(
+        ctx,
+        path=notebook.name,
+        content='{"cells": [], "metadata": {}, "nbformat": 4, "nbformat_minor": 5}',
+    )
+    assert overwritten.ok
+    assert notebook.read_text(encoding="utf-8") == (
+        '{"cells": [], "metadata": {}, "nbformat": 4, "nbformat_minor": 5}'
+    )
+
+
+@pytest.mark.asyncio
+async def test_hidden_notebook_read_stays_partial_after_targeted_edit(notebook: Path):
+    ctx = context(notebook)
+    path_key = str(notebook.resolve())
+    ctx.tool_call_id = "read_hidden"
+    assert (await ReadNotebookTool().run(ctx, path=notebook.name, cell_id="intro")).ok
+    state = ctx.file_states.get(path_key)
+    assert state is not None
+    original_sha = state.sha256
+    assert state.full_read is False
+
+    sync_file_read_visibility(
+        [Message(role="tool", content=tool_stub("read_hidden"), tool_call_id="read_hidden")],
+        ctx.file_states,
+    )
+    hidden = ctx.file_states.get(path_key)
+    assert hidden is not None
+    assert hidden.content_visible is False
+    assert hidden.full_read is False
+    assert hidden.sha256 == original_sha
+
+    ctx.tool_call_id = "edit_hidden"
+    edited = await EditNotebookTool().run(
+        ctx, path=notebook.name, cell_id="intro", source="# Hidden edit"
+    )
+    assert edited.ok
+    updated = ctx.file_states.get(path_key)
+    assert updated is not None
+    assert updated.full_read is False
+    assert updated.sha256 == hashlib.sha256(notebook.read_bytes()).hexdigest()
+    after_edit = notebook.read_bytes()
+
+    blocked = await WriteFileTool().run(
+        ctx, path=notebook.name, content='{"cells": [], "metadata": {}, "nbformat": 4}'
+    )
+    assert not blocked.ok
+    assert "Read the full file first" in (blocked.error or "")
+    assert notebook.read_bytes() == after_edit
+
+    ctx.tool_call_id = "full_read"
+    assert (await ReadFileTool().run(ctx, path=notebook.name)).ok
+    state = ctx.file_states.get(path_key)
+    assert state is not None and state.full_read is True
+    overwritten = await WriteFileTool().run(
+        ctx,
+        path=notebook.name,
+        content='{"cells": [], "metadata": {}, "nbformat": 4, "nbformat_minor": 5}',
+    )
+    assert overwritten.ok
 
 
 @pytest.mark.asyncio
