@@ -7,7 +7,7 @@ import {
   normalizeLanguage,
   prismColor,
 } from "../src/ui/prism"
-import { highlightLine } from "../src/ui/syntax"
+import { highlightLine, highlightLines } from "../src/ui/syntax"
 
 const theme = {
   ...baseTheme("siwah-dark"),
@@ -36,6 +36,18 @@ test("aliases and lightweight highlighting preserve all source characters", () =
   expect(tokens.find((token) => token.text === "render")?.kind).toBe("function")
   expect(highlightLine("😀", "ts")).toEqual([{ text: "😀", kind: "text" }])
   expect(highlightLine("return 1", "text")).toEqual([{ text: "return 1", kind: "text" }])
+})
+
+test("block highlighting preserves source characters and isolates state", () => {
+  const lines = ['doc = """line one', "line two", 'line three"""', "return 0xff"]
+  const segments = highlightLines(lines, "py")
+  expect(segments.map((row) => row.map((segment) => segment.text).join(""))).toEqual(lines)
+  expect(segments[1]?.every((segment) => segment.kind === "string")).toBe(true)
+  expect(segments[3]?.find((segment) => segment.text === "return")?.kind).toBe("keyword")
+  expect(segments[3]?.find((segment) => segment.text === "0xff")?.kind).toBe("number")
+  expect(highlightLine("line two", "py").find((segment) => segment.text === "line")?.kind).toBe(
+    "text",
+  )
 })
 
 test("prism colors read syntax tokens for every theme without a name special case", () => {

@@ -4,7 +4,7 @@ import { createMemo, Index, Show } from "solid-js"
 import { clipCells, copyText } from "../util"
 import { useStore, useTheme } from "./context"
 import { normalizeLanguage, prismColor } from "./prism"
-import { highlightLine } from "./syntax"
+import { highlightLines, type SyntaxSegment } from "./syntax"
 
 /** Only an explicit left click copies; it never bubbles into a tool/diff toggle. */
 export function CopyControl(props: { source: () => string; label?: string }) {
@@ -57,13 +57,15 @@ export function CopyControl(props: { source: () => string; label?: string }) {
 /** Keep the text renderable stable during streaming; gutter is a separate cell. */
 function CodeLine(props: {
   line: string
-  language: string
+  segments: SyntaxSegment[]
   number: number
   gutter: number
   added?: boolean
 }) {
   const theme = useTheme()
-  const segments = createMemo(() => highlightLine(props.line || " ", props.language))
+  const segments = createMemo(() =>
+    props.line.length > 0 ? props.segments : [{ text: " ", kind: "text" as const }],
+  )
   return (
     <box
       flexDirection="row"
@@ -103,6 +105,7 @@ export function CodeBlock(props: {
 }) {
   const theme = useTheme()
   const language = () => normalizeLanguage(props.language)
+  const highlighted = createMemo(() => highlightLines(props.lines, language()))
   const displayLabel = () => {
     if (props.label !== undefined) return props.label
     const normalized = language()
@@ -135,7 +138,7 @@ export function CodeBlock(props: {
         {(line, index) => (
           <CodeLine
             line={line()}
-            language={language()}
+            segments={highlighted()[index] ?? []}
             number={index + 1}
             gutter={gutter()}
             added={props.added}
