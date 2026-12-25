@@ -346,6 +346,28 @@ for (const status of ["error", "cancelled"] as const) {
   })
 }
 
+test("next compact layout keeps a long multiline draft unclipped at 36 columns", async () => {
+  const store = readyStore()
+  store.messages([answer({ streaming: false, content: "Working" })])
+  const setup = await testRender(() => <App store={store} initialize={false} layout="next" />, {
+    width: 36,
+    height: 24,
+  })
+  try {
+    await setup.renderOnce()
+    const draft = ["alpha".repeat(5), "bravo".repeat(5), "charl".repeat(5)].join("\n")
+    setup.mockInput.typeText(draft)
+    await setup.renderOnce()
+    await setup.renderOnce()
+    const frame = setup.captureCharFrame()
+    expect(frame).toContain("alphaalpha")
+    expect(frame).toContain("charlcharlcharlcharl")
+    expect(store.promptHeight()).toBe(6)
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
 test("tool cards render distinct status glyphs for every state", async () => {
   readyStore()
   const cases = [

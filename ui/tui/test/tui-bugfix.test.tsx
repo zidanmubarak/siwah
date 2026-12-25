@@ -43,6 +43,8 @@ const answer = (overrides: Partial<UiMessage> = {}): UiMessage => ({
   ...overrides,
 })
 
+const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 20))
+
 function internal(store: TuiStore) {
   return store as unknown as {
     handleEvent: (event: Record<string, unknown>) => void
@@ -435,6 +437,118 @@ test("delegated work and background jobs show live status on their own tool card
     push(13, "job.completed", { ...job, status: "failed", lines_read: 4, returncode: 7 })
     await setup.renderOnce()
     expect(setup.captureCharFrame()).toContain("Background job failed · 4 output lines · exit 7")
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
+test("Escape dismisses the inline picker without clearing the draft", async () => {
+  const store = readyStore()
+  store.files(["lib/alpha.ts", "src/beta.ts"])
+  const setup = await testRender(() => <App store={store} initialize={false} />, {
+    width: 100,
+    height: 30,
+  })
+  try {
+    await setup.renderOnce()
+    setup.mockInput.typeText("@li")
+    await setup.renderOnce()
+    expect(setup.renderer.root.findDescendantById("inline-menu")).toBeDefined()
+    setup.mockInput.pressEscape()
+    await settle()
+    await setup.renderOnce()
+    expect(store.promptText()).toBe("@li")
+    expect(setup.renderer.root.findDescendantById("inline-menu")).toBeUndefined()
+    expect(store.dialog()).toBeNull()
+    setup.mockInput.typeText("b")
+    await setup.renderOnce()
+    expect(store.promptText()).toBe("@lib")
+    expect(setup.renderer.root.findDescendantById("inline-menu")).toBeDefined()
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
+test("typing between Escape presses prevents a rewind dialog", async () => {
+  const store = readyStore()
+  const setup = await testRender(() => <App store={store} initialize={false} />, {
+    width: 100,
+    height: 30,
+  })
+  try {
+    await setup.renderOnce()
+    setup.mockInput.pressEscape()
+    await settle()
+    setup.mockInput.typeText("x")
+    await setup.renderOnce()
+    expect(store.promptText()).toBe("x")
+    setup.mockInput.pressEscape()
+    await settle()
+    await setup.renderOnce()
+    expect(store.promptText()).toBe("")
+    expect(store.dialog()).toBeNull()
+    setup.mockInput.pressEscape()
+    await settle()
+    await setup.renderOnce()
+    expect(store.dialog()).toBeNull()
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
+test("two consecutive Escape presses open rewind with a session", async () => {
+  const store = readyStore()
+  const setup = await testRender(() => <App store={store} initialize={false} />, {
+    width: 100,
+    height: 30,
+  })
+  try {
+    await setup.renderOnce()
+    setup.mockInput.pressEscape()
+    await settle()
+    setup.mockInput.pressEscape()
+    await settle()
+    await setup.renderOnce()
+    expect(store.dialog()?.type).toBe("rewind")
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
+test("double Escape does not open rewind without a session", async () => {
+  const store = readyStore()
+  store.session(null)
+  const setup = await testRender(() => <App store={store} initialize={false} />, {
+    width: 100,
+    height: 30,
+  })
+  try {
+    await setup.renderOnce()
+    setup.mockInput.pressEscape()
+    await settle()
+    setup.mockInput.pressEscape()
+    await settle()
+    await setup.renderOnce()
+    expect(store.dialog()).toBeNull()
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
+test("the tiny-terminal warning stays on one row at 40 columns", async () => {
+  const store = readyStore()
+  store.messages([answer({ content: "Working" })])
+  const setup = await testRender(() => <App store={store} initialize={false} />, {
+    width: 40,
+    height: 24,
+  })
+  try {
+    await setup.renderOnce()
+    const rows = setup.captureCharFrame().split("\n")
+    const warning = rows.findIndex((line) => line.includes("Terminal narrower"))
+    expect(warning).toBeGreaterThanOrEqual(0)
+    expect(rows[warning]).toContain("…")
+    expect(rows[warning + 1] ?? "").not.toContain("some controls are clipped")
   } finally {
     setup.renderer.destroy()
   }

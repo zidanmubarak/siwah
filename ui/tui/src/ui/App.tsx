@@ -7,7 +7,7 @@ import { loadTuiConfig, type TuiLayout } from "../config"
 import { initPrompt, learnPrompt, reviewPrompt } from "../prompts"
 import type { PromptImage, TuiStore } from "../state"
 import type { Theme } from "../theme"
-import { copyText, isQuickNote } from "../util"
+import { clipCells, copyText, isQuickNote } from "../util"
 import { ActivityBar } from "./ActivityBar"
 import {
   DimensionsContext,
@@ -79,6 +79,7 @@ function Shell(props: { layout: TuiLayout }) {
   const next = () => props.layout === "next"
   const promptText = () => store.promptText()
   const [inlineSelected, setInlineSelected] = createSignal(0)
+  const [inlineDismissed, setInlineDismissed] = createSignal<string | null>(null)
   const [promptFocused, setPromptFocused] = createSignal(false)
   let welcomeShown = false
   const renderWelcome = () => {
@@ -103,7 +104,15 @@ function Shell(props: { layout: TuiLayout }) {
     if (!text.startsWith("/") || text.includes("\n") || /\s/.test(text.slice(1))) return null
     return text
   })
-  const inlineKind = () => (mention() ? "files" : slash() ? "commands" : null)
+  const inlineKind = () => {
+    const kind = mention() ? "files" : slash() ? "commands" : null
+    if (!kind || inlineDismissed() === promptText()) return null
+    return kind
+  }
+  createEffect(() => {
+    promptText()
+    setInlineDismissed(null)
+  })
   const inlineItems = createMemo(() => {
     if (mention()) {
       return filterFiles(mention()?.query ?? "", store.files()).map((file) => ({
@@ -519,6 +528,7 @@ function Shell(props: { layout: TuiLayout }) {
   const hasTextSelection = () => (renderer.getSelection()?.getSelectedText() ?? "").length > 0
 
   useKeyboard((key) => {
+    if (key.name.toLowerCase() !== "escape") lastEscape = 0
     // The modal is above the inline permission card. Never resolve a hidden
     // request from text intended for a dialog (for example an API key).
     if (store.dialog()) return
@@ -635,7 +645,8 @@ function Shell(props: { layout: TuiLayout }) {
         if (item) chooseInline(item.value)
       } else if (bindingMatches(key, keybinds.cancel)) {
         key.stopPropagation()
-        clearPrompt()
+        setInlineDismissed(promptText())
+        lastEscape = 0
       }
       return
     }
@@ -655,9 +666,20 @@ function Shell(props: { layout: TuiLayout }) {
         renderer.clearSelection()
       } else if (promptText().length > 0) {
         clearPrompt()
+        lastEscape = 0
       } else {
         const now = Date.now()
-        if (now - lastEscape < 500) store.openDialog({ type: "rewind" })
+        if (
+          now - lastEscape < 500 &&
+          store.session() &&
+          !inlineKind() &&
+          promptText() === "" &&
+          !store.dialog() &&
+          !store.permission() &&
+          !store.question()
+        ) {
+          store.openDialog({ type: "rewind" })
+        }
         lastEscape = now
       }
     }
@@ -686,6 +708,11 @@ function Shell(props: { layout: TuiLayout }) {
   const monolith = () =>
     zen() || (messages().length > 0 && dimensions().width >= 40 && dimensions().height >= 20)
   const minimalComposer = () => zen() || next()
+  const composerLayoutWidth = () => {
+    if (zen()) return zenWidth() - 6 - welcomeSize().padding * 2
+    if (monolith()) return dimensions().width - 8
+    return next() ? dimensions().width - 10 : dimensions().width - 6
+  }
 
   // Session polling belongs to the shell, not to a reactive effect generation.
   const backgroundPoller = createSerialPoller(() => store.reloadSessions({ quiet: true }))
@@ -711,7 +738,7 @@ function Shell(props: { layout: TuiLayout }) {
       minimal={minimalComposer()}
       monolith={monolith()}
       modeKey={keybinds.mode}
-      layoutWidth={zen() ? zenWidth() - 8 : monolith() ? dimensions().width - 8 : undefined}
+      layoutWidth={composerLayoutWidth()}
       mode={store.currentMode()}
       stats={store.contextSummary()}
       statsColor={store.contextTone()}
@@ -729,6 +756,7 @@ function Shell(props: { layout: TuiLayout }) {
       onChange={(value) => {
         store.promptText(value)
         setInlineSelected(0)
+        setInlineDismissed(null)
       }}
       onSubmit={submit}
       onReady={(handle) => {
@@ -758,8 +786,11 @@ function Shell(props: { layout: TuiLayout }) {
   return (
     <box flexDirection="column" width="100%" height="100%" backgroundColor={theme.background}>
       <Show when={small() && !zen()}>
-        <text fg={theme.warning} paddingX={2}>
-          Terminal narrower than 60 columns; some controls are clipped.
+        <text fg={theme.warning} paddingX={2} wrapMode="none" height={1} flexShrink={0}>
+          {clipCells(
+            "Terminal narrower than 60 columns; some controls are clipped.",
+            Math.max(1, dimensions().width - 4),
+          )}
         </text>
       </Show>
       <box height={0} flexGrow={zen() ? 1 : 0} flexShrink={0} />
@@ -852,7 +883,9 @@ function Shell(props: { layout: TuiLayout }) {
         </box>
       </box>
 
-      <Show when={!store.question() && !store.permission() && !store.dialog()}>
+      <Show
+        when={!store.question() && !store.permission() && !store.dialog() && inlineKind() !== null}
+      >
         <InlineHost
           selected={inlineSelected()}
           bottom={overlayBottom()}

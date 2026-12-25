@@ -11,7 +11,7 @@ import {
   TextAttributes,
 } from "@opentui/core"
 import { useKeyboard, usePaste } from "@opentui/solid"
-import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from "solid-js"
 import type { MessageAttachment } from "../api/client"
 import type { PromptImage } from "../state"
 import type { ThemeColor } from "../theme"
@@ -124,15 +124,12 @@ export function PromptBox(props: {
   }
 
   const removeImage = (image: PromptImage) => {
-    if (!ownsInput()) return
+    if (!available()) return
     revision += 1
     setImages((current) => current.filter((item) => item.id !== image.id))
     if (!image.token) return
     const current = area?.plainText ?? value()
-    const next = current
-      .replace(image.token, "")
-      .replace(/\s{2,}/g, " ")
-      .trimStart()
+    const next = removeImageToken(current, image.token)
     area?.setText(next)
     setValue(next)
     props.onChange(next)
@@ -283,19 +280,48 @@ export function PromptBox(props: {
     }
   }
 
+  const rowWidth = () => {
+    const outer = props.layoutWidth ?? dimensions().width
+    return Math.max(1, outer - (props.embedded ? 2 : 7))
+  }
+  const textWidth = () => Math.max(1, rowWidth() - (props.monolith ? 2 : 0))
+  const imageNameWidth = () => {
+    const count = Math.max(1, images().length)
+    const available = rowWidth() - 11
+    const preferred = Math.floor((rowWidth() - (count - 1) - 11 * count) / count)
+    return Math.max(1, Math.min(Math.max(3, preferred), available))
+  }
+  const imageName = (image: PromptImage) =>
+    clipCells(image.name ?? image.mime, imageNameWidth(), true)
+  const imageChipWidth = (image: PromptImage) => 11 + Bun.stringWidth(imageName(image))
+  const chipRows = createMemo(() => {
+    const rows: PromptImage[][] = []
+    let row: PromptImage[] = []
+    let used = 0
+    for (const image of images()) {
+      const width = imageChipWidth(image)
+      const next = row.length === 0 ? width : used + 1 + width
+      if (row.length > 0 && next > rowWidth()) {
+        rows.push(row)
+        row = [image]
+        used = width
+      } else {
+        row.push(image)
+        used = next
+      }
+    }
+    if (row.length > 0) rows.push(row)
+    return rows
+  })
   const height = () => {
-    const usable = Math.max(
-      20,
-      (props.layoutWidth === undefined ? dimensions().width - 8 : props.layoutWidth - 2) -
-        (props.monolith ? 2 : 0),
-    )
+    const usable = textWidth()
     const wrapped = value()
       .split("\n")
       .reduce((total, line) => total + Math.max(1, Math.ceil(Bun.stringWidth(line) / usable)), 0)
     const limit = Math.max(1, Math.min(8, Math.floor(dimensions().height / 4)))
     return Math.min(limit, wrapped)
   }
-  createEffect(() => props.onHeightChange?.(height() + (images().length > 0 ? 1 : 0)))
+  createEffect(() => props.onHeightChange?.(height() + chipRows().length))
   // Match the direct-shell submit branch, including the attachment restriction.
   const shellInput = () => images().length === 0 && value().trimStart().startsWith("!")
   const modeTone = () => (props.mode === "plan" ? theme.warning : theme.accent)
@@ -383,38 +409,42 @@ export function PromptBox(props: {
           </Show>
         </Show>
         <box
-          flexDirection="row"
-          gap={1}
-          height={images().length > 0 ? 1 : 0}
-          minHeight={images().length > 0 ? 1 : 0}
+          flexDirection="column"
+          width="100%"
+          height={chipRows().length}
+          minHeight={chipRows().length}
           flexShrink={0}
         >
-          <For each={images()}>
-            {(image) => (
-              <box flexDirection="row" gap={1} paddingX={1} backgroundColor={theme.panelAlt}>
-                <text
-                  fg={props.monolith ? theme.accent : theme.onAccent}
-                  bg={props.monolith ? theme.selection : theme.accentAlt}
-                  attributes={TextAttributes.BOLD}
-                  wrapMode="none"
-                >
-                  {" file "}
-                </text>
-                <text fg={theme.muted} wrapMode="none">
-                  {clipCells(
-                    image.name ?? image.mime,
-                    Math.max(
-                      3,
-                      Math.floor(
-                        ((props.layoutWidth ?? dimensions().width) - 8) / images().length,
-                      ) - 12,
-                    ),
-                    true,
+          <For each={chipRows()}>
+            {(row) => (
+              <box flexDirection="row" gap={1} height={1} width="100%" flexShrink={0}>
+                <For each={row}>
+                  {(image) => (
+                    <box
+                      flexDirection="row"
+                      gap={1}
+                      paddingX={1}
+                      height={1}
+                      flexShrink={0}
+                      backgroundColor={theme.panelAlt}
+                    >
+                      <text
+                        fg={props.monolith ? theme.accent : theme.onAccent}
+                        bg={props.monolith ? theme.selection : theme.accentAlt}
+                        attributes={TextAttributes.BOLD}
+                        wrapMode="none"
+                      >
+                        {" file "}
+                      </text>
+                      <text fg={theme.muted} wrapMode="none">
+                        {imageName(image)}
+                      </text>
+                      <text fg={theme.muted} wrapMode="none" onMouseDown={() => removeImage(image)}>
+                        {"×"}
+                      </text>
+                    </box>
                   )}
-                </text>
-                <text fg={theme.muted} wrapMode="none" onMouseDown={() => removeImage(image)}>
-                  {"×"}
-                </text>
+                </For>
               </box>
             )}
           </For>
@@ -545,6 +575,16 @@ export function PromptBox(props: {
       </box>
     </box>
   )
+}
+
+function removeImageToken(text: string, token: string): string {
+  const index = text.indexOf(token)
+  if (index < 0) return text
+  let start = index
+  let end = index + token.length
+  if (text[end] === " ") end += 1
+  else if (text[start - 1] === " ") start -= 1
+  return text.slice(0, start) + text.slice(end)
 }
 
 const imageExtensions: Record<string, string> = {

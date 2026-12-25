@@ -208,6 +208,49 @@ test("mixed instructions and image paths remain intact and do not leak into moda
   }
 })
 
+test("removing an image preserves surrounding draft whitespace", async () => {
+  const store = readyStore()
+  const file = imageFile()
+  let handle: PromptHandle | undefined
+  let value = ""
+  const setup = await testRender(
+    () => (
+      <PromptBox
+        mode="build"
+        stats="ctx"
+        onReady={(next) => {
+          handle = next
+        }}
+        onChange={(next) => {
+          value = next
+          store.promptText(next)
+        }}
+        onSubmit={() => false}
+      />
+    ),
+    { width: 100, height: 15 },
+  )
+  try {
+    await setup.renderOnce()
+    await setup.mockInput.pasteBracketedText(file.path)
+    await setup.renderOnce()
+    const draft = "line 1\n\n    indented  two spaces\n[Image 1] tail"
+    handle?.setText(draft)
+    await setup.renderOnce()
+    const remove = descendants(setup.renderer.root).find(
+      (node) => node instanceof TextRenderable && node.plainText === "×",
+    )
+    if (!remove) throw new Error("Image remove control is missing")
+    await setup.mockMouse.click(remove.x, remove.y)
+    await setup.renderOnce()
+    expect(value).toBe("line 1\n\n    indented  two spaces\ntail")
+    expect(handle?.value()).toBe("line 1\n\n    indented  two spaces\ntail")
+  } finally {
+    setup.renderer.destroy()
+    rmSync(file.dir, { recursive: true })
+  }
+})
+
 test("prompt admission preserves rejected attachments and newer edits", async () => {
   readyStore()
   let handle: PromptHandle | undefined
