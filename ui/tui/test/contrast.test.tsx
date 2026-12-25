@@ -5,6 +5,7 @@ import { TuiStore, type UiMessage } from "../src/state"
 import { type BuiltinThemeName, baseTheme, resolveTheme, type ThemeColor } from "../src/theme"
 import { setActiveStore, setActiveTheme } from "../src/ui/context"
 import { MessageView } from "../src/ui/MessageView"
+import { PromptBox } from "../src/ui/PromptBox"
 
 const builtins: BuiltinThemeName[] = [
   "siwah-dark",
@@ -186,6 +187,38 @@ test("built-in concrete palettes satisfy computed WCAG AA contrasts", () => {
     expect(
       ratio(concrete(theme.onWarning, "onWarning"), concrete(theme.warning, "warning")),
     ).toBeGreaterThanOrEqual(4.5)
+  }
+})
+
+test("mono badge foregrounds remain readable against the dark terminal default", async () => {
+  const store = new TuiStore()
+  const theme = resolveTheme("mono", false)
+  store.theme(theme)
+  store.permissionMode("yolo")
+  setActiveStore(store)
+  setActiveTheme(theme)
+  const badgeForeground = concrete(theme.onWarning, "onWarning")
+  expect(ratio(badgeForeground, "#000000")).toBeGreaterThanOrEqual(4.5)
+  const setup = await testRender(
+    () => (
+      <PromptBox
+        mode="build"
+        stats="ctx 1%"
+        onChange={() => {}}
+        onSubmit={() => false}
+        onReady={() => {}}
+      />
+    ),
+    { width: 80, height: 10 },
+  )
+  try {
+    await setup.renderOnce()
+    const spans = setup.captureSpans().lines.flatMap((line) => line.spans)
+    const badge = spans.find((span) => span.text.includes("AUTO"))
+    expect(badge).toBeDefined()
+    expect(badge?.fg.equals(RGBA.fromHex(badgeForeground))).toBe(true)
+  } finally {
+    setup.renderer.destroy()
   }
 })
 

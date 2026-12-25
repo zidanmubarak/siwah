@@ -189,14 +189,45 @@ test("degraded palettes keep readable contrast across surfaces", () => {
   }
 })
 
+test("256-color siwah-light degradation keeps neutral and tinted surfaces in their hue family", () => {
+  const degraded = degradeTheme(baseTheme("siwah-light"), "256")
+  const spread = (value: string | undefined): number => {
+    if (typeof value !== "string") throw new Error("expected concrete degraded color")
+    const [red, green, blue] = rgb(value)
+    return Math.max(red, green, blue) - Math.min(red, green, blue)
+  }
+  expect(spread(degraded.background)).toBeLessThanOrEqual(10)
+  expect(degraded.background).not.toBe("#d7ffff")
+  const selection = degraded.selection
+  if (typeof selection !== "string") throw new Error("expected concrete selection color")
+  const [selectionRed, selectionGreen, selectionBlue] = rgb(selection)
+  expect(selectionBlue).toBeGreaterThan(selectionRed)
+  expect(selectionBlue).toBeGreaterThan(selectionGreen)
+  expect(selection).not.toBe("#ffd7ff")
+  const removed = degraded.diffRemovedBg
+  if (typeof removed !== "string") throw new Error("expected concrete removed color")
+  const [removedRed, removedGreen, removedBlue] = rgb(removed)
+  expect(removedRed).toBeGreaterThan(removedGreen)
+  expect(removedRed).toBeGreaterThan(removedBlue)
+  expect(removed).not.toBe("#e4e4e4")
+  const added = degraded.diffAddedBg
+  if (typeof added !== "string") throw new Error("expected concrete added color")
+  const [addedRed, addedGreen, addedBlue] = rgb(added)
+  expect(addedGreen).toBeGreaterThan(addedRed)
+  expect(addedGreen).toBeGreaterThan(addedBlue)
+})
+
 test("mono and terminal-native use terminal defaults rather than white-on-transparent", () => {
   const mono = resolveTheme("mono", false)
   expect(mono.text).toBeUndefined()
   expect(mono.background).toBeUndefined()
   expect(mono.panel).toBeUndefined()
   expect(mono.panelAlt).toBeUndefined()
-  expect(mono.onAccent).toBeDefined()
-  expect(mono.onWarning).toBeDefined()
+  expect(mono.dark).toBe(true)
+  expect(mono.onAccent).toBe("#ffffff")
+  expect(mono.onWarning).toBe("#ffffff")
+  expect(luminance(mono.onAccent as string)).toBeGreaterThan(0.9)
+  expect(ratio(mono.onWarning as string, "#000000")).toBeGreaterThanOrEqual(4.5)
   const native = baseTheme("terminal-native")
   expect(native.text).toBeUndefined()
   expect(native.background).toBeUndefined()
@@ -212,6 +243,8 @@ test("mono and terminal-native use terminal defaults rather than white-on-transp
     expect(degradedMono.panelAlt).toBeUndefined()
     expect(degradedMono.diffAddedBg).toBeUndefined()
     expect(degradedMono.selection).toBeUndefined()
+    expect(degradedMono.onAccent).toBe("#ffffff")
+    expect(degradedMono.onWarning).toBe("#ffffff")
     const degradedNative = degradeTheme(native, depth)
     expect(degradedNative.text).toBeUndefined()
     expect(degradedNative.background).toBeUndefined()

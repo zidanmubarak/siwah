@@ -429,8 +429,8 @@ const themes: Record<BuiltinThemeName, Theme> = {
     diffHunkBg: undefined,
     diffHunkText: undefined,
     diffMetaText: undefined,
-    onAccent: "#000000",
-    onWarning: "#000000",
+    onAccent: "#ffffff",
+    onWarning: "#ffffff",
   },
 }
 
@@ -532,9 +532,42 @@ function rgbDistance(source: RGB, target: RGB): number {
   return (source[0] - target[0]) ** 2 + (source[1] - target[1]) ** 2 + (source[2] - target[2]) ** 2
 }
 
-function surfaceScore(source: RGB, sourceLuminance: number, entry: PaletteEntry): number {
-  const delta = (sourceLuminance - entry.luminance) * 255 * 2
-  return rgbDistance(source, entry.rgb) + delta * delta
+function chromaOf(source: RGB): number {
+  return Math.max(source[0], source[1], source[2]) - Math.min(source[0], source[1], source[2])
+}
+
+function hueOf(source: RGB): number | null {
+  const red = source[0]
+  const green = source[1]
+  const blue = source[2]
+  const maximum = Math.max(red, green, blue)
+  const chroma = maximum - Math.min(red, green, blue)
+  if (chroma === 0) return null
+  let hue: number
+  if (maximum === red) hue = ((green - blue) / chroma) % 6
+  else if (maximum === green) hue = (blue - red) / chroma + 2
+  else hue = (red - green) / chroma + 4
+  return (hue * 60 + 360) % 360
+}
+
+function hueDistance(first: number, second: number): number {
+  const delta = Math.abs(first - second) % 360
+  return delta > 180 ? 360 - delta : delta
+}
+
+function surfaceScore(
+  depth: PaletteDepth,
+  source: RGB,
+  sourceLuminance: number,
+  entry: PaletteEntry,
+): number {
+  const distance = rgbDistance(source, entry.rgb)
+  // The 16-color palette needs luminance matching to keep limited colors readable.
+  if (depth === "16") {
+    const delta = (sourceLuminance - entry.luminance) * 255 * 2
+    return distance + delta * delta
+  }
+  return distance
 }
 
 function pickSurfaceColor(
@@ -542,13 +575,38 @@ function pickSurfaceColor(
   source: RGB,
   sourceLuminance: number,
   excluded: ReadonlySet<string>,
+  preserveHue: boolean,
 ): string {
+  const sourceHue = hueOf(source)
+  if (
+    preserveHue &&
+    depth === "256" &&
+    Math.max(source[0], source[1], source[2]) >= 128 &&
+    chromaOf(source) >= 10 &&
+    sourceHue !== null
+  ) {
+    let hueFamily: string | undefined
+    let hueFamilyDistance = Number.POSITIVE_INFINITY
+    for (const entry of palettes[depth]) {
+      if (excluded.has(entry.color)) continue
+      if (Math.max(entry.rgb[0], entry.rgb[1], entry.rgb[2]) < 128) continue
+      if (chromaOf(entry.rgb) < 12) continue
+      const candidateHue = hueOf(entry.rgb)
+      if (candidateHue === null || hueDistance(sourceHue, candidateHue) > 30) continue
+      const distance = rgbDistance(source, entry.rgb)
+      if (distance < hueFamilyDistance) {
+        hueFamilyDistance = distance
+        hueFamily = entry.color
+      }
+    }
+    if (hueFamily !== undefined) return hueFamily
+  }
   let bestAllowed: string | undefined
   let bestAllowedScore = Number.POSITIVE_INFINITY
   let bestFallback = palettes[depth][0]?.color ?? "#000000"
   let bestFallbackScore = Number.POSITIVE_INFINITY
   for (const entry of palettes[depth]) {
-    const score = surfaceScore(source, sourceLuminance, entry)
+    const score = surfaceScore(depth, source, sourceLuminance, entry)
     if (score < bestFallbackScore) {
       bestFallbackScore = score
       bestFallback = entry.color
@@ -677,7 +735,11 @@ export function degradeTheme(theme: Theme, depth: "truecolor" | "256" | "16"): T
   const result: Theme = { ...theme }
   const degraded: Partial<Record<ThemeColorKey, string>> = {}
 
-  const quantizeSurface = (key: SurfaceKey, others: SurfaceKey[] = []): void => {
+  const quantizeSurface = (
+    key: SurfaceKey,
+    others: SurfaceKey[] = [],
+    preserveHue = false,
+  ): void => {
     const raw = theme[key]
     if (typeof raw !== "string") return
     const source = rgb(raw)
@@ -694,7 +756,7 @@ export function degradeTheme(theme: Theme, depth: "truecolor" | "256" | "16"): T
         excluded.add(otherDegraded)
       }
     }
-    const value = pickSurfaceColor(depth, source, luminanceOf(source), excluded)
+    const value = pickSurfaceColor(depth, source, luminanceOf(source), excluded, preserveHue)
     result[key] = value
     degraded[key] = value
   }
@@ -702,9 +764,9 @@ export function degradeTheme(theme: Theme, depth: "truecolor" | "256" | "16"): T
   quantizeSurface("panel")
   quantizeSurface("background")
   quantizeSurface("panelAlt", ["panel"])
-  quantizeSurface("diffAddedBg", ["panel", "panelAlt"])
-  quantizeSurface("diffRemovedBg", ["panel", "panelAlt", "diffAddedBg"])
-  quantizeSurface("selection", ["panel", "panelAlt", "diffAddedBg", "diffRemovedBg"])
+  quantizeSurface("diffAddedBg", ["panel", "panelAlt"], true)
+  quantizeSurface("diffRemovedBg", ["panel", "panelAlt", "diffAddedBg"], true)
+  quantizeSurface("selection", ["panel", "panelAlt", "diffAddedBg", "diffRemovedBg"], true)
   quantizeSurface("diffHunkBg", ["panel"])
 
   const surfaceLuminances: number[] = []
