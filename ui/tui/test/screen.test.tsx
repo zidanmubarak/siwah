@@ -462,36 +462,44 @@ test("permission dialog snapshot", async () => {
   }
 })
 
-test("wrapped long permission previews keep the full-view cue inside the panel", async () => {
-  const store = readyStore()
-  store.messages([])
-  store.permission({
-    requestId: "perm_wrapped",
-    tool: "bash",
-    kind: "bash",
-    preview: `$ ${"very-long-command-argument ".repeat(40)}`,
-    choices: ["once", "deny"],
-  })
-  const setup = await testRender(() => <App store={store} initialize={false} />, {
-    width: 60,
-    height: 24,
-  })
-  try {
-    await setup.renderOnce()
-    const frame = setup.captureCharFrame()
-    expect(frame).toContain("view full")
-    expect(frame).toContain("view full with v")
-    const panel = setup.renderer.root.findDescendantById("permission-panel")
-    const preview = setup.renderer.root.findDescendantById("permission-preview")
-    expect(panel).toBeDefined()
-    expect(preview).toBeDefined()
-    if (panel && preview) {
-      expect(preview.y + preview.height).toBeLessThanOrEqual(panel.y + panel.height)
+for (const [name, previewText] of [
+  ["half-width words", `$ ${"very-long-command-argument ".repeat(5)}`],
+  ["repeated long words", `$ ${"very-long-command-argument ".repeat(40)}`],
+] as const) {
+  test(`wrapped long permission previews keep disclosure inside preview bounds at height 30 (${name})`, async () => {
+    const store = readyStore()
+    store.messages([])
+    store.permission({
+      requestId: "perm_wrapped",
+      tool: "bash",
+      kind: "bash",
+      preview: previewText,
+      choices: ["once", "deny"],
+    })
+    const setup = await testRender(() => <App store={store} initialize={false} />, {
+      width: 60,
+      height: 30,
+    })
+    try {
+      await setup.renderOnce()
+      const frame = setup.captureCharFrame()
+      expect(frame).toContain("view full")
+      const rows = frame.replace(/\n$/, "").split("\n")
+      const preview = setup.renderer.root.findDescendantById("permission-preview")
+      expect(preview).toBeDefined()
+      if (!preview) return
+      expect(preview.height).toBeLessThanOrEqual(4)
+      const cueRow = rows.findIndex((line) => line.includes("view full with v"))
+      expect(cueRow).toBeGreaterThanOrEqual(preview.y)
+      expect(cueRow).toBeLessThan(preview.y + preview.height)
+      const choicesRow = rows.findIndex((line) => line.includes("allow once"))
+      expect(choicesRow).toBeGreaterThan(cueRow)
+      expect(rows[choicesRow]).toContain("deny + reason")
+    } finally {
+      setup.renderer.destroy()
     }
-  } finally {
-    setup.renderer.destroy()
-  }
-})
+  })
+}
 
 test("resize, paste and fast typing do not throw", async () => {
   const store = readyStore()

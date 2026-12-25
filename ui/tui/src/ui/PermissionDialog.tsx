@@ -5,12 +5,35 @@ import type { PermissionChoice } from "../api/client"
 import { bindingMatches, formatBinding } from "../commands"
 import type { PermissionState } from "../state"
 import { sanitizeTerminalText } from "../terminalText"
-import { clipCells, clipLines } from "../util"
+import { clipCells } from "../util"
 import { useDimensions, useStore, useTheme } from "./context"
-import { gateChoiceLabel, gateGeometry } from "./gate"
+import { gateChoiceLabel, gateGeometry, wrappedRows } from "./gate"
 
 function previewColumns(geometryWidth: number): number {
   return Math.max(1, geometryWidth - 2)
+}
+
+function clipLineToRows(line: string, maxRows: number, width: number): string {
+  if (maxRows <= 0) return ""
+  if (wrappedRows(line, width) <= maxRows) return line
+  const tokens = line.split(/\s+/).filter(Boolean)
+  const kept: string[] = []
+  for (const token of tokens) {
+    const candidate = [...kept, token].join(" ")
+    if (wrappedRows(candidate, width) <= maxRows) kept.push(token)
+    else break
+  }
+  while (kept.length > 0) {
+    const candidate = `${kept.join(" ")}…`
+    if (wrappedRows(candidate, width) <= maxRows) return candidate
+    kept.pop()
+  }
+  const chars = Array.from(line).slice(0, Math.max(1, maxRows * width + 1))
+  for (let end = chars.length; end > 0; end -= 1) {
+    const candidate = `${chars.slice(0, end).join("")}…`
+    if (wrappedRows(candidate, width) <= maxRows) return candidate
+  }
+  return "…"
 }
 
 function clipPreview(value: string, maxRows: number, columns: number): string {
@@ -18,34 +41,35 @@ function clipPreview(value: string, maxRows: number, columns: number): string {
   if (maxRows <= 0) return ""
   const lines = value.split("\n")
   const rowWidth = Math.max(1, columns)
-  const rowsOf = (line: string) => Math.max(1, Math.ceil(Bun.stringWidth(line) / rowWidth))
-  const totalRows = lines.reduce((sum, line) => sum + rowsOf(line), 0)
-  if (totalRows <= maxRows) return value
+  if (wrappedRows(value, rowWidth) <= maxRows) return value
+  const disclosure = (text: string) => clipCells(text, rowWidth)
   if (maxRows === 1) {
-    if (lines.length > 1) return clipCells(`… ${lines.length - 1} more lines`, rowWidth)
-    return clipCells(lines[0] ?? "", rowWidth)
+    if (lines.length > 1) return disclosure(`… ${lines.length - 1} more lines`)
+    return clipLineToRows(lines[0] ?? "", 1, rowWidth)
   }
-  if (lines.every((line) => rowsOf(line) === 1)) return clipLines(value, maxRows - 1)
   const allowedRows = maxRows - 1
   const shown: string[] = []
   let usedRows = 0
   for (const line of lines) {
-    const rows = rowsOf(line)
+    const rows = wrappedRows(line, rowWidth)
     if (usedRows + rows <= allowedRows) {
       shown.push(line)
       usedRows += rows
       continue
     }
     const remaining = allowedRows - usedRows
-    if (shown.length === 0 && remaining > 0) {
-      shown.push(clipCells(line, Math.max(1, remaining * rowWidth - 1)))
-      usedRows += remaining
+    if (remaining > 0) {
+      const clippedLine = clipLineToRows(line, remaining, rowWidth)
+      if (clippedLine) {
+        shown.push(clippedLine)
+        usedRows += wrappedRows(clippedLine, rowWidth)
+      }
     }
     break
   }
   const hiddenLines = lines.length - shown.length
-  if (hiddenLines > 0) return `${shown.join("\n")}\n… ${hiddenLines} more lines`
-  return `${shown.join("\n")}\n… view full with v`
+  if (hiddenLines > 0) return `${shown.join("\n")}\n${disclosure(`… ${hiddenLines} more lines`)}`
+  return `${shown.join("\n")}\n${disclosure("… view full with v")}`
 }
 
 function attributionLabel(request: PermissionState): string {

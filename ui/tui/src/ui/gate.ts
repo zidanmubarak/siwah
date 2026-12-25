@@ -16,6 +16,37 @@ export function gateGeometry(columns: number, rows: number) {
   }
 }
 
+/** Approximate word-wrapped row count for terminal text at a given cell width. */
+export function wrappedRows(value: string, width: number): number {
+  const rowWidth = Math.max(1, width)
+  let rows = 0
+  for (const line of value.split("\n")) {
+    let lineRows = 1
+    let used = 0
+    for (const token of line.split(/\s+/).filter(Boolean)) {
+      const size = Bun.stringWidth(token)
+      if (used === 0) {
+        if (size <= rowWidth) used = size
+        else {
+          lineRows += Math.floor((size - 1) / rowWidth)
+          used = ((size - 1) % rowWidth) + 1
+        }
+      } else if (used + 1 + size <= rowWidth) {
+        used += 1 + size
+      } else {
+        lineRows += 1
+        if (size <= rowWidth) used = size
+        else {
+          lineRows += Math.floor((size - 1) / rowWidth)
+          used = ((size - 1) % rowWidth) + 1
+        }
+      }
+    }
+    rows += lineRows
+  }
+  return rows
+}
+
 export function gateChoiceLabel(key: string, label: string, width: number): string {
   const short = key === "s" ? "session" : key === "a" ? "always" : key === "d" ? "deny" : label
   return width < 24 ? `[${key}] ${short}` : ` [${key}] ${label} `

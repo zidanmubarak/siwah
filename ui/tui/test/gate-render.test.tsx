@@ -124,6 +124,9 @@ test("permission preview disclosure stays inside the bounded panel", async () =>
     expect(preview).toBeDefined()
     if (panel && preview) {
       expect(preview.y + preview.height).toBeLessThanOrEqual(panel.y + panel.height)
+      expect(preview.height).toBeLessThanOrEqual(4)
+      expect(disclosure).toBeGreaterThanOrEqual(preview.y)
+      expect(disclosure).toBeLessThan(preview.y + preview.height)
     }
   } finally {
     ui.renderer.destroy()

@@ -6,7 +6,7 @@ import type { QuestionState } from "../state"
 import { sanitizeTerminalText } from "../terminalText"
 import { clipCells } from "../util"
 import { useDimensions, useStore, useTheme } from "./context"
-import { gateGeometry } from "./gate"
+import { gateGeometry, wrappedRows } from "./gate"
 
 export function QuestionPanel(props: { cancelKey: string }) {
   const store = useStore()
@@ -15,36 +15,6 @@ export function QuestionPanel(props: { cancelKey: string }) {
       {(request) => <QuestionContent request={request} cancelKey={props.cancelKey} />}
     </Show>
   )
-}
-
-function wrappedRows(value: string, width: number): number {
-  const rowWidth = Math.max(1, width)
-  let rows = 0
-  for (const line of value.split("\n")) {
-    let lineRows = 1
-    let used = 0
-    for (const token of line.split(/\s+/).filter(Boolean)) {
-      const size = Bun.stringWidth(token)
-      if (used === 0) {
-        if (size <= rowWidth) used = size
-        else {
-          lineRows += Math.floor((size - 1) / rowWidth)
-          used = ((size - 1) % rowWidth) + 1
-        }
-      } else if (used + 1 + size <= rowWidth) {
-        used += 1 + size
-      } else {
-        lineRows += 1
-        if (size <= rowWidth) used = size
-        else {
-          lineRows += Math.floor((size - 1) / rowWidth)
-          used = ((size - 1) % rowWidth) + 1
-        }
-      }
-    }
-    rows += lineRows
-  }
-  return rows
 }
 
 function attributionLabel(request: QuestionState): string {
