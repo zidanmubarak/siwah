@@ -12,11 +12,13 @@ from typing import Any, cast
 
 import pytest
 
-from siwah.config import PermissionsConfig
+from siwah.config import ContextConfig, PermissionsConfig, RolesConfig
 from siwah.core.storage import Store
+from siwah.core.types import StreamOutcome, Usage
 from siwah.harness.memory import read_memory
 from siwah.paths import trajectories_dir
 from siwah.permissions.policy import Approval, PermissionRequest
+from siwah.providers.base import ProviderError
 from siwah.tools.base import Tool, ToolContext, ToolResult
 from siwah.tools.filestate import UNCHANGED_READ_STUB
 
@@ -1333,3 +1335,265 @@ async def test_compaction_invalidates_hidden_read_state_and_reread_restores(
     )
     assert entries[readme_path]["full_read"] is False
     assert entries[readme_path]["content_visible"] is False
+
+
+@pytest.mark.asyncio
+async def test_compaction_stops_retrying_when_no_progress(config, store: Store, sample_repo: Path):
+    class HugeSummaryAdapter(ScriptedAdapter):
+        async def stream_chat(self, request, *, session_id, emit):
+            system = request.messages[0].content or "" if request.messages else ""
+            if "compact a coding-agent transcript" in system:
+                self.requests.append(request)
+                return StreamOutcome(
+                    provider="mock",
+                    model="model-a",
+                    text="## Goal\n" + "x" * 20_000,
+                    usage=Usage(input_tokens=10, output_tokens=5),
+                    finish_reason="stop",
+                )
+            return await super().stream_chat(request, session_id=session_id, emit=emit)
+
+    cfg = config.model_copy(
+        update={
+            "roles": RolesConfig(main="mock/model-a", fast="mock/model-a"),
+            "context": ContextConfig(
+                keep_recent_tool_results=10,
+                auto_compact_percent=10,
+                max_context_tokens=10,
+            ),
+            "agent": config.agent.model_copy(update={"max_steps": 8}),
+        }
+    )
+    adapter = HugeSummaryAdapter(
+        [
+            *[
+                outcome(tool_calls=[tool_call("read_file", {"path": "README.md"}, f"read_{i}")])
+                for i in range(7)
+            ],
+            outcome(text="Done."),
+        ],
+        cfg.providers["mock"],
+    )
+    loop = make_loop(cfg, store, adapter)
+    session = store.create_session(cwd=str(sample_repo), model="mock/model-a")
+    events: list[str] = []
+
+    async def emit(event_type: str, _data: dict) -> None:
+        events.append(event_type)
+
+    result = await loop.run(session, "Keep compacting", emit=emit)
+    assert result.error is None
+    assert 1 <= events.count("context.compact") <= 3
+
+
+@pytest.mark.asyncio
+async def test_compaction_stops_after_repeated_failures(
+    config, store: Store, sample_repo: Path, monkeypatch
+):
+    cfg = config.model_copy(
+        update={
+            "context": ContextConfig(
+                keep_recent_tool_results=2,
+                auto_compact_percent=10,
+                max_context_tokens=10,
+            ),
+            "agent": config.agent.model_copy(update={"max_steps": 6}),
+        }
+    )
+    adapter = ScriptedAdapter(
+        [
+            *[
+                outcome(tool_calls=[tool_call("read_file", {"path": "README.md"}, f"read_{i}")])
+                for i in range(5)
+            ],
+            outcome(text="Done."),
+        ],
+        cfg.providers["mock"],
+    )
+    loop = make_loop(cfg, store, adapter)
+    attempts = 0
+
+    async def failing_compact(*_args, **_kwargs):
+        nonlocal attempts
+        attempts += 1
+        raise RuntimeError("compaction failed")
+
+    monkeypatch.setattr(loop, "_compact", failing_compact)
+    session = store.create_session(cwd=str(sample_repo), model="mock/model-a")
+    events: list[str] = []
+
+    async def emit(event_type: str, _data: dict) -> None:
+        events.append(event_type)
+
+    result = await loop.run(session, "Keep compacting", emit=emit)
+    assert result.error is None
+    assert attempts == 2
+    assert "context.compact" not in events
+
+
+@pytest.mark.asyncio
+async def test_reactive_compaction_retries_once_on_context_length_error(
+    config, store: Store, sample_repo: Path
+):
+    class ContextLengthAdapter(ScriptedAdapter):
+        def __init__(self, outcomes, provider_config):
+            super().__init__(outcomes, provider_config)
+            self.main_calls = 0
+
+        async def stream_chat(self, request, *, session_id, emit):
+            system = request.messages[0].content or "" if request.messages else ""
+            if "compact a coding-agent transcript" in system:
+                self.requests.append(request)
+                return StreamOutcome(
+                    provider="mock",
+                    model="model-a",
+                    text="## Goal\nCompacted goal\n\n## Decisions\n- keep it short",
+                    usage=Usage(input_tokens=10, output_tokens=5),
+                    finish_reason="stop",
+                )
+            self.main_calls += 1
+            if self.main_calls == 1:
+                raise ProviderError(
+                    "This model's maximum context length is 4096 tokens.",
+                    code="context_length_exceeded",
+                    status=400,
+                )
+            return await super().stream_chat(request, session_id=session_id, emit=emit)
+
+    cfg = config.model_copy(
+        update={
+            "roles": RolesConfig(main="mock/model-a", fast="mock/model-a"),
+            "agent": config.agent.model_copy(update={"max_steps": 4}),
+        }
+    )
+    adapter = ContextLengthAdapter([outcome(text="Done.")], cfg.providers["mock"])
+    loop = make_loop(cfg, store, adapter)
+    session = store.create_session(cwd=str(sample_repo), model="mock/model-a")
+    events: list[tuple[str, dict]] = []
+
+    async def emit(event_type: str, data: dict) -> None:
+        if event_type == "context.compact":
+            events.append((event_type, data))
+
+    result = await loop.run(session, "Retry after context length error", emit=emit)
+    assert result.error is None
+    assert result.text == "Done."
+    assert adapter.main_calls == 2
+    assert len(events) == 1
+    assert events[0][1]["source"] == "model"
+    updated = store.get_session(session.id)
+    assert updated is not None
+    assert "Compacted goal" in str(updated.metadata.get("context_summary") or "")
+    notices = [
+        record
+        for record in trajectory_records(session.id)
+        if record.get("type") == "runtime_notice" and record.get("kind") == "reactive_compaction"
+    ]
+    assert len(notices) == 1
+    assert "context was too long" in notices[0]["content"].lower()
+    retry_request = adapter.requests[-1]
+    assert any(
+        message.role == "system" and "context was too long" in (message.content or "").lower()
+        for message in retry_request.messages
+    )
+    assert all(
+        "context was too long" not in (message.content or "").lower()
+        for message in store.get_messages(session.id)
+    )
+
+
+@pytest.mark.asyncio
+async def test_reactive_compaction_retries_only_once(config, store: Store, sample_repo: Path):
+    class AlwaysContextLengthAdapter(ScriptedAdapter):
+        def __init__(self, outcomes, provider_config):
+            super().__init__(outcomes, provider_config)
+            self.main_calls = 0
+
+        async def stream_chat(self, request, *, session_id, emit):
+            system = request.messages[0].content or "" if request.messages else ""
+            if "compact a coding-agent transcript" in system:
+                self.requests.append(request)
+                return StreamOutcome(
+                    provider="mock",
+                    model="model-a",
+                    text="## Goal\nCompacted goal",
+                    usage=Usage(input_tokens=10, output_tokens=5),
+                    finish_reason="stop",
+                )
+            self.main_calls += 1
+            raise ProviderError(
+                "This model's maximum context length is 4096 tokens.",
+                code="context_length_exceeded",
+                status=400,
+            )
+
+    cfg = config.model_copy(
+        update={
+            "roles": RolesConfig(main="mock/model-a", fast="mock/model-a"),
+            "agent": config.agent.model_copy(update={"max_steps": 4}),
+        }
+    )
+    adapter = AlwaysContextLengthAdapter([], cfg.providers["mock"])
+    loop = make_loop(cfg, store, adapter)
+    session = store.create_session(cwd=str(sample_repo), model="mock/model-a")
+    events: list[str] = []
+
+    async def emit(event_type: str, _data: dict) -> None:
+        events.append(event_type)
+
+    result = await loop.run(session, "Still too long", emit=emit)
+    assert result.error is not None
+    assert adapter.main_calls == 2
+    assert events.count("context.compact") == 1
+
+
+@pytest.mark.asyncio
+async def test_ambiguous_provider_error_is_not_retried_with_compaction(
+    config, store: Store, sample_repo: Path
+):
+    class AmbiguousAdapter(ScriptedAdapter):
+        def __init__(self, outcomes, provider_config):
+            super().__init__(outcomes, provider_config)
+            self.main_calls = 0
+
+        async def stream_chat(self, request, *, session_id, emit):
+            system = request.messages[0].content or "" if request.messages else ""
+            if "compact a coding-agent transcript" in system:
+                self.requests.append(request)
+                return StreamOutcome(
+                    provider="mock",
+                    model="model-a",
+                    text="## Goal\nShould not run",
+                    usage=Usage(input_tokens=10, output_tokens=5),
+                    finish_reason="stop",
+                )
+            self.main_calls += 1
+            raise ProviderError(
+                "Invalid tool schema in request",
+                code="provider_bad_request",
+                status=400,
+            )
+
+    cfg = config.model_copy(
+        update={
+            "roles": RolesConfig(main="mock/model-a", fast="mock/model-a"),
+            "agent": config.agent.model_copy(update={"max_steps": 4}),
+        }
+    )
+    adapter = AmbiguousAdapter([], cfg.providers["mock"])
+    loop = make_loop(cfg, store, adapter)
+    session = store.create_session(cwd=str(sample_repo), model="mock/model-a")
+    events: list[str] = []
+
+    async def emit(event_type: str, _data: dict) -> None:
+        events.append(event_type)
+
+    result = await loop.run(session, "Do not guess", emit=emit)
+    assert result.error is not None
+    assert "Invalid tool schema" in result.error
+    assert adapter.main_calls == 1
+    assert "context.compact" not in events
+    assert not any(
+        record.get("type") == "runtime_notice" and record.get("kind") == "reactive_compaction"
+        for record in trajectory_records(session.id)
+    )

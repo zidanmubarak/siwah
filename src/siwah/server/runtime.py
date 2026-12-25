@@ -25,14 +25,8 @@ from ..auth import AuthError, AuthStore
 from ..config import Config, ConfigError, update_agent_effort
 from ..core.background import BackgroundResult, render_background_result
 from ..core.checkpoints import CheckpointError, CheckpointManager
-from ..core.context import (
-    compaction_prompt,
-    effective_context_window,
-    estimate_tokens,
-    fallback_summary,
-    fit_summary,
-    merge_compaction_summary,
-)
+from ..core.compaction import FastCompactor, compact_messages
+from ..core.context import effective_context_window, estimate_tokens
 from ..core.cron import CronScheduler
 from ..core.loop import AgentLoop, RunResult
 from ..core.questions import Question
@@ -41,7 +35,8 @@ from ..core.selected_undo import UndoConflict, UndoSelection, UndoUnavailable
 from ..core.storage import Session, Store
 from ..core.task_budget import TaskBudget
 from ..core.timing import RunTiming, active_timing
-from ..core.types import Message, MessageAttachment, ModelInfo, Usage
+from ..core.types import Message, MessageAttachment, ModelInfo, StreamOutcome
+from ..core.working_memory import render_working_memory
 from ..harness.lessons import read_lessons
 from ..harness.memory import (
     init_agents_file,
@@ -56,7 +51,6 @@ from ..kernel.budget import BudgetGovernor
 from ..kernel.candidates import CanaryDecision, CanarySample
 from ..paths import harness_dir
 from ..permissions.policy import Approval, PermissionPolicy, PermissionRequest
-from ..providers.base import ProviderError
 from ..providers.openai_responses import supports_chatgpt_login
 from ..providers.openrouter_auth import supports_browser_login
 from ..providers.profiles import load_profile
@@ -1878,45 +1872,52 @@ class DaemonRuntime:
         if session is None:
             raise ValueError(f"Session not found: {session_id}")
         through = self.store.max_message_seq(session_id)
-        previous = str(session.metadata.get("context_summary", ""))
+        metadata = session.metadata or {}
+        previous = str(metadata.get("context_summary", ""))
         messages = self.store.get_context_messages(session_id)
         if previous and messages and messages[0].role == "system":
             messages = messages[1:]
         todo_text = "\n".join(
             f"[{item.get('status', 'pending')}] {item.get('content', '')}"
-            for item in (session.metadata or {}).get("todos", [])
+            for item in metadata.get("todos", [])
             if isinstance(item, dict)
         )
         before = sum(estimate_tokens(message.content or "") for message in messages)
         if previous:
             before += estimate_tokens(previous)
-        fallback = fallback_summary(messages, todo_text)
-        candidate = ""
-        usage = Usage()
+        stored_memory = metadata.get("working_memory")
+        working_memory_data = stored_memory if isinstance(stored_memory, dict) else None
+        working_memory = render_working_memory(working_memory_data) if working_memory_data else ""
+        fast_stream: FastCompactor | None = None
         if self.config.roles.fast:
-            try:
 
-                async def emit(_event) -> None:
-                    return None
+            async def emit(_event) -> None:
+                return None
 
-                outcome = await self.router.stream(
+            async def _fast_stream(prompt_messages: list[Message]) -> StreamOutcome:
+                return await self.router.stream(
                     "fast",
-                    messages=compaction_prompt(messages, todo_text, previous_summary=previous),
+                    messages=prompt_messages,
                     tools=[],
                     session_id=session_id,
                     emit=emit,
                     temperature=0.0,
                     max_tokens=1200,
                 )
-                usage = outcome.usage
-                if outcome.text and outcome.text.strip():
-                    candidate = outcome.text.strip()
-            except (ConfigError, ProviderError):
-                # A failed fast-role call falls back to the deterministic summary.
-                pass
-        summary, _missing = merge_compaction_summary(candidate, fallback, previous=previous)
-        summary = fit_summary(summary, self.config.context.summary_max_chars)
+
+            fast_stream = _fast_stream
+        result = await compact_messages(
+            messages=messages,
+            todo_text=todo_text,
+            previous_summary=previous,
+            working_memory=working_memory,
+            max_chars=self.config.context.summary_max_chars,
+            working_memory_data=working_memory_data,
+            fast_stream=fast_stream,
+        )
+        summary = result.summary
         self.store.set_context_summary(session_id, summary, through)
+        usage = result.usage
         if usage.input_tokens or usage.output_tokens or usage.allowance:
             self.store.record_usage(
                 session_id=session_id,

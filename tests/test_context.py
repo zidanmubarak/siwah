@@ -12,6 +12,7 @@ from siwah.config import AgentConfig, ContextConfig, PermissionsConfig
 from siwah.core.context import (
     DEFAULT_EFFECTIVE_CONTEXT_WINDOW,
     STUB_PREFIX,
+    SUMMARY_SECTIONS,
     ContextManager,
     compaction_prompt,
     context_tokens,
@@ -322,7 +323,7 @@ async def test_auto_compaction_continues_past_third_checkpoint(config, store, sa
     cfg = config.model_copy(
         update={
             "context": ContextConfig(
-                keep_recent_tool_results=2,
+                keep_recent_tool_results=1,
                 auto_compact_percent=10,
                 max_context_tokens=10,
             ),
@@ -473,15 +474,23 @@ async def test_auto_compaction_persists_a_summary(config, store: Store, sample_r
     adapter = ScriptedAdapter([outcome(text="Done.")], cfg.providers["mock"])
     loop = make_loop(cfg, store, adapter)
     session = store.create_session(cwd=str(sample_repo), model="mock/model-a")
+    events: list[tuple[str, dict]] = []
 
-    async def emit(_event_type: str, _data: dict) -> None:
-        return None
+    async def emit(event_type: str, data: dict) -> None:
+        if event_type == "context.compact":
+            events.append((event_type, data))
 
     result = await loop.run(session, "Compact please", emit=emit)
     assert result.error is None
     updated = store.get_session(session.id)
     assert updated is not None
-    assert updated.metadata.get("context_summary")
+    summary = str(updated.metadata.get("context_summary") or "")
+    assert summary
+    for section in SUMMARY_SECTIONS:
+        assert f"## {section}" in summary
+    assert events
+    assert events[-1][1]["source"] == "fallback"
+    assert events[-1][1]["missing_sections"] == list(SUMMARY_SECTIONS)
     context_messages = store.get_context_messages(session.id)
     assert context_messages[0].role == "system"
     assert "[compacted context]" in (context_messages[0].content or "")
@@ -669,12 +678,28 @@ async def test_fast_role_compaction_uses_the_summary(config, store: Store, sampl
     adapter = CompactingAdapter([outcome(text="Done.")], cfg.providers["mock"])
     loop = make_loop(cfg, store, adapter)
     session = store.create_session(cwd=str(sample_repo), model="mock/model-a")
+    events: list[tuple[str, dict]] = []
 
-    async def emit(_event_type: str, _data: dict) -> None:
-        return None
+    async def emit(event_type: str, data: dict) -> None:
+        if event_type == "context.compact":
+            events.append((event_type, data))
 
     result = await loop.run(session, "Compact with the fast role", emit=emit)
     assert result.error is None
     updated = store.get_session(session.id)
     assert updated is not None
-    assert "Compacted goal" in str(updated.metadata.get("context_summary"))
+    summary = str(updated.metadata.get("context_summary"))
+    assert "Compacted goal" in summary
+    for section in SUMMARY_SECTIONS:
+        assert f"## {section}" in summary
+    assert events
+    assert events[-1][1]["source"] == "model"
+    assert set(events[-1][1]["missing_sections"]) == {
+        "User constraints",
+        "Files touched",
+        "Todos",
+        "Verification",
+        "Open errors",
+        "Current state",
+        "Next step",
+    }

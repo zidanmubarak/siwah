@@ -24,14 +24,11 @@ from pydantic import BaseModel, ConfigDict, Field
 from ..auth import AuthError
 from ..config import Config, ConfigError
 from ..core.checkpoints import CheckpointManager
+from ..core.compaction import FastCompactor, compact_messages, is_context_length_error
 from ..core.context import (
-    SUMMARY_SECTIONS,
     ContextManager,
-    compaction_prompt,
+    ContextState,
     effective_context_window,
-    fallback_summary,
-    fit_summary,
-    merge_compaction_summary,
     summarize_text,
     write_tool_output,
 )
@@ -46,6 +43,7 @@ from ..core.types import (
     Message,
     MessageAttachment,
     ProviderEvent,
+    StreamOutcome,
     ToolCall,
     Usage,
 )
@@ -81,6 +79,9 @@ PermissionResolver = Callable[[PermissionRequest, str], Awaitable[Approval]]
 SteeringInbox = Callable[[], list[tuple[str, str]]]
 
 _MAX_PARALLEL_READS = 4
+_MAX_AUTO_COMPACTIONS = 12
+_MAX_COMPACTION_NO_PROGRESS = 2
+_MAX_COMPACTION_FAILURES = 2
 FILE_CHANGE_TOOLS = {"edit_file", "edit_notebook", "write_file"}
 FINISHED_TODO_STATUSES = {"done", "blocked"}
 _MEMORY_CUE = re.compile(
@@ -774,10 +775,50 @@ class AgentLoop:
         repeated_inspections = 0
         seen_inspection_paths: set[str] = set()
         compactions = 0
+        compaction_no_progress = 0
+        compaction_failures = 0
+        reactive_compaction_attempted = False
         consecutive_provider_failures = 0
         escalated = False
         context_notices: set[int] = set()
         include_reasoning = self._replays_reasoning(model_ref, model_override)
+
+        async def run_compaction(
+            *, before_tokens: int, context_window: int | None, pruned: int
+        ) -> tuple[list[Message], ContextState] | None:
+            nonlocal compactions, compaction_no_progress, compaction_failures
+            try:
+                compacted_messages = await self._compact(
+                    session,
+                    messages,
+                    context,
+                    context_manager,
+                    emit,
+                    model_ref=model_ref,
+                    task_budget=task_budget,
+                )
+            except TaskBudgetExceeded:
+                raise
+            except Exception:
+                compaction_failures += 1
+                return None
+            compactions += 1
+            sync_file_read_visibility(compacted_messages, context.file_states)
+            new_state = context_manager.state(
+                compacted_messages,
+                system_prompt=compacted_messages[0].content or "",
+                tools=tools,
+                context_window=context_window,
+                pruned=pruned,
+                compacted=True,
+                include_reasoning=include_reasoning,
+            )
+            if new_state.tokens < before_tokens:
+                compaction_no_progress = 0
+                compaction_failures = 0
+            else:
+                compaction_no_progress += 1
+            return compacted_messages, new_state
 
         try:
             while True:
@@ -831,29 +872,19 @@ class AgentLoop:
                     pruned=pruned,
                     include_reasoning=include_reasoning,
                 )
-                if compactions < 12 and context_manager.should_compact(
-                    state.tokens, context_window
+                if (
+                    compactions < _MAX_AUTO_COMPACTIONS
+                    and compaction_no_progress < _MAX_COMPACTION_NO_PROGRESS
+                    and compaction_failures < _MAX_COMPACTION_FAILURES
+                    and context_manager.should_compact(state.tokens, context_window)
                 ):
-                    messages = await self._compact(
-                        session,
-                        messages,
-                        context,
-                        context_manager,
-                        emit,
-                        model_ref=model_ref,
-                        task_budget=task_budget,
-                    )
-                    compactions += 1
-                    sync_file_read_visibility(messages, context.file_states)
-                    state = context_manager.state(
-                        messages,
-                        system_prompt=messages[0].content or "",
-                        tools=tools,
+                    compacted = await run_compaction(
+                        before_tokens=state.tokens,
                         context_window=context_window,
                         pruned=pruned,
-                        compacted=True,
-                        include_reasoning=include_reasoning,
                     )
+                    if compacted is not None:
+                        messages, state = compacted
                 if allowance_exhausted():
                     return await self._allowance_stop(
                         session, context, steps, emit, task_budget=task_budget
@@ -922,79 +953,109 @@ class AgentLoop:
                     elif event.type == "reset":
                         await emit("message.reset", {"message_id": _assistant_id})
 
-                try:
-                    provider_started = time.perf_counter()
-                    outcome = await timed(
-                        "model",
-                        budgeted_stream(
-                            task_budget,
-                            partial(
-                                self.router.stream,
-                                role,
-                                messages=messages,
-                                tools=tools,
-                                session_id=session.id,
-                                emit=provider_emit,
-                                model_override=model_override,
-                                temperature=0.0,
-                                effort=effort,
+                outcome: StreamOutcome | None = None
+                latency_ms = 0.0
+                while outcome is None:
+                    try:
+                        provider_started = time.perf_counter()
+                        outcome = await timed(
+                            "model",
+                            budgeted_stream(
+                                task_budget,
+                                partial(
+                                    self.router.stream,
+                                    role,
+                                    messages=messages,
+                                    tools=tools,
+                                    session_id=session.id,
+                                    emit=provider_emit,
+                                    model_override=model_override,
+                                    temperature=0.0,
+                                    effort=effort,
+                                ),
                             ),
-                        ),
-                    )
-                    latency_ms = (time.perf_counter() - provider_started) * 1000.0
-                except ProviderError as exc:
-                    consecutive_provider_failures += 1
-                    escalation = self.config.escalation
-                    current_model = model_override or session.model or self.config.roles.main
-                    if (
-                        escalation.enabled
-                        and not escalated
-                        and escalation.model
-                        and escalation.model != current_model
-                        and consecutive_provider_failures >= escalation.after_failures
-                    ):
-                        escalated = True
-                        consecutive_provider_failures = 0
-                        model_override = escalation.model
+                        )
+                        latency_ms = (time.perf_counter() - provider_started) * 1000.0
+                    except ProviderError as exc:
+                        if (
+                            not reactive_compaction_attempted
+                            and compactions < _MAX_AUTO_COMPACTIONS
+                            and is_context_length_error(exc)
+                        ):
+                            reactive_compaction_attempted = True
+                            compacted = await run_compaction(
+                                before_tokens=state.tokens,
+                                context_window=context_window,
+                                pruned=pruned,
+                            )
+                            if compacted is not None:
+                                messages, state = compacted
+                                await self._runtime_notice(
+                                    session,
+                                    messages,
+                                    emit,
+                                    kind="reactive_compaction",
+                                    content=(
+                                        "[runtime notice] The provider rejected the request "
+                                        "because the context was too long. The transcript was "
+                                        "compacted; retrying the request once."
+                                    ),
+                                )
+                                continue
+                        consecutive_provider_failures += 1
+                        escalation = self.config.escalation
+                        current_model = model_override or session.model or self.config.roles.main
+                        if (
+                            escalation.enabled
+                            and not escalated
+                            and escalation.model
+                            and escalation.model != current_model
+                            and consecutive_provider_failures >= escalation.after_failures
+                        ):
+                            escalated = True
+                            consecutive_provider_failures = 0
+                            model_override = escalation.model
+                            await emit(
+                                "escalation",
+                                {
+                                    "from": current_model,
+                                    "to": escalation.model,
+                                    "reason": exc.code,
+                                    "failures": escalation.after_failures,
+                                },
+                            )
+                            break
                         await emit(
-                            "escalation",
+                            "error",
                             {
-                                "from": current_model,
-                                "to": escalation.model,
-                                "reason": exc.code,
-                                "failures": escalation.after_failures,
+                                "code": exc.code,
+                                "message": str(exc),
+                                "retryable": exc.retryable,
+                                "details": {"status": exc.status},
                             },
                         )
-                        continue
-                    await emit(
-                        "error",
-                        {
-                            "code": exc.code,
-                            "message": str(exc),
-                            "retryable": exc.retryable,
-                            "details": {"status": exc.status},
-                        },
-                    )
-                    await self._session_hooks(context, "SessionEnd", "error")
-                    await self._session_hooks(context, "Stop", "error")
-                    self._remember_error(
-                        session.id,
-                        exc.code or "provider_error",
-                        str(exc),
-                        retryable=exc.retryable,
-                        steps=steps,
-                    )
-                    self.store.update_session(session.id, status="error")
-                    await self._sync_todos(session, context, emit)
-                    await self._persist_file_states(session, context)
-                    await emit("run.end", {"reason": "error", "error": str(exc)})
-                    return RunResult(
-                        session_id=session.id,
-                        text=final_text,
-                        steps=steps,
-                        usage=self.store.usage_totals(session.id),
-                        error=str(exc),
-                    )
+                        await self._session_hooks(context, "SessionEnd", "error")
+                        await self._session_hooks(context, "Stop", "error")
+                        self._remember_error(
+                            session.id,
+                            exc.code or "provider_error",
+                            str(exc),
+                            retryable=exc.retryable,
+                            steps=steps,
+                        )
+                        self.store.update_session(session.id, status="error")
+                        await self._sync_todos(session, context, emit)
+                        await self._persist_file_states(session, context)
+                        await emit("run.end", {"reason": "error", "error": str(exc)})
+                        return RunResult(
+                            session_id=session.id,
+                            text=final_text,
+                            steps=steps,
+                            usage=self.store.usage_totals(session.id),
+                            error=str(exc),
+                        )
+                if outcome is None:
+                    continue
 
                 consecutive_provider_failures = 0
                 # Provider call ids are untrusted and only provider-local.
@@ -1721,28 +1782,22 @@ class AgentLoop:
         if current is not None:
             previous = str((current.metadata or {}).get("context_summary") or "").strip()
         todo_text = _todos_text(context.todos)
-        transcript = [
-            message
-            for message in messages[1:]
-            if not (
-                message.role == "system"
-                and (message.content or "").startswith("[compacted context]")
-            )
-        ]
-        fallback = fallback_summary(transcript, todo_text)
-        candidate = ""
-        usage = Usage()
+        working_memory_data = await self._persist_working_memory(
+            session, context, messages=messages
+        )
+        working_memory = render_working_memory(working_memory_data)
+        verification_text = context.verify_report.summary if context.verify_report else ""
+        fast_stream: FastCompactor | None = None
         if self.config.roles.fast:
-            try:
-                outcome = await timed(
+
+            async def _fast_stream(prompt_messages: list[Message]) -> StreamOutcome:
+                return await timed(
                     "model",
                     budgeted_stream(
                         task_budget,
                         lambda: self.router.stream(
                             "fast",
-                            messages=compaction_prompt(
-                                transcript, todo_text, previous_summary=previous
-                            ),
+                            messages=prompt_messages,
                             tools=[],
                             session_id=session.id,
                             emit=partial(_budget_emit, task_budget),
@@ -1751,17 +1806,21 @@ class AgentLoop:
                         ),
                     ),
                 )
-                usage = outcome.usage
-                if outcome.text and outcome.text.strip():
-                    candidate = outcome.text.strip()
-            except (ConfigError, ProviderError, TaskBudgetExceeded):
-                pass
-        summary, missing = merge_compaction_summary(candidate, fallback, previous=previous)
-        source = "model" if candidate and len(missing) < len(SUMMARY_SECTIONS) else "fallback"
-        summary = fit_summary(summary, self.config.context.summary_max_chars)
+
+            fast_stream = _fast_stream
+        result = await compact_messages(
+            messages=messages[1:],
+            todo_text=todo_text,
+            previous_summary=previous,
+            working_memory=working_memory,
+            max_chars=self.config.context.summary_max_chars,
+            working_memory_data=working_memory_data,
+            verification_text=verification_text,
+            fast_stream=fast_stream,
+        )
+        summary = result.summary
         through = self.store.max_message_seq(session.id)
         self.store.set_context_summary(session.id, summary, through)
-        await self._persist_working_memory(session, context, messages=messages)
         system_message = messages[0]
         compacted = context_manager.apply_summary(messages[1:], summary)
         merged = [system_message, *compacted]
@@ -1770,8 +1829,8 @@ class AgentLoop:
             {
                 "through_seq": through,
                 "summary": summary[:4000],
-                "source": source,
-                "missing_sections": missing,
+                "source": result.source,
+                "missing_sections": result.missing_sections,
                 "tokens": context_manager.state(
                     merged,
                     system_prompt=system_message.content or "",
@@ -1780,6 +1839,7 @@ class AgentLoop:
                 ).tokens,
             },
         )
+        usage = result.usage
         if _has_compaction_usage(usage):
             self.store.record_usage(
                 session_id=session.id,
