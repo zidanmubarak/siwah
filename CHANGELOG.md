@@ -3,6 +3,17 @@
 All notable public changes are recorded here. The format follows Keep a
 Changelog, and the project uses semantic versioning.
 
+## [Unreleased]
+
+### Fixed
+
+- Bound the effective context budget to 150,000 tokens when `context.max_context_tokens` is unset and the provider advertises a huge or unknown window, warm provider model catalogs for `openai_chat` providers too, and report the effective window consistently in loop events, `/usage`, and `/context`.
+- Fix cache collapse during pruning: count-triggered batches now prune with headroom instead of mutating the transcript every few results, and per-result inline output is bounded at 24,000 characters while keeping the full output handle.
+- Preserve working-memory provenance across pruning and compaction: pruned tool-call arguments keep file paths, stubbed results name their tool/path, oversized argument payloads are bounded, prior compaction sections merge without nested `## Previous context` duplication, and stale placeholders no longer erase prior goals or files.
+- Count replayed reasoning and provider thinking items in context estimates and surface them in `/context`.
+- Make todo lists durable working memory: `todo` updates/appends by id instead of replacing the whole list, refuses a replacement that drops pending or in-progress items, validates statuses, restored todo prompts include item contents, empty todo syncs are emitted, and finishing a run no longer silently promotes in-progress items to done.
+- Tighten default system prompt and runtime guidance against replacing unfinished todo plans, stale todo UI on empty lists, creating unrequested notes files, and expanding scope beyond the user's request. Unedited existing default prompts and tool guidance upgrade automatically.
+
 ## [1.6.2] — 2026-12-24
 
 ### Fixed
