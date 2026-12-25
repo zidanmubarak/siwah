@@ -516,9 +516,28 @@ class TodoTool(Tool):
                 context.todos = todos
 
         lines = [f"[{item.status}] {item.id}: {item.content}" for item in context.todos]
-        return ToolResult.success(
-            "\n".join(lines) or "(no todos)", data={"count": len(context.todos)}
-        )
+        output = "\n".join(lines) or "(no todos)"
+        data: dict[str, Any] = {"count": len(context.todos)}
+        if (
+            len(context.todos) >= 3
+            and all(item.status in {"done", "blocked"} for item in context.todos)
+            and not any(
+                re.search(
+                    r"verify|verif|test|lint|typecheck|type-check|check|validate",
+                    item.content,
+                    re.IGNORECASE,
+                )
+                for item in context.todos
+            )
+            and context.verify_report is None
+        ):
+            output += (
+                "\nVerification reminder: this multi-step plan closed without a "
+                "verification step. Run the project checks or the verification agent "
+                "before claiming completion."
+            )
+            data["verification_reminder"] = True
+        return ToolResult.success(output, data=data)
 
 
 _QUESTION_OPTION_SCHEMA: dict[str, Any] = {

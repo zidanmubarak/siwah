@@ -4,6 +4,7 @@ import asyncio
 from pathlib import Path
 
 from siwah.config import AgentConfig, PermissionsConfig
+from siwah.core.verify import VerifyReport
 from siwah.permissions.policy import Approval, PermissionRequest
 from siwah.tools.base import Tool, ToolContext
 from siwah.tools.fs import EditFileTool, GlobTool, GrepTool, ReadFileTool, WriteFileTool
@@ -256,6 +257,96 @@ def test_todo_tool_preserves_unfinished_items_and_guards_replace(tmp_path: Path)
     )
     assert replaced.ok
     assert [item.content for item in context.todos] == ["new plan"]
+
+
+def test_todo_completion_adds_verification_reminder_when_missing(tmp_path: Path):
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    context = make_context(workspace)
+    assert context.verify_report is None
+    tool = TodoTool()
+    created = asyncio.run(
+        tool.run(
+            context,
+            items=[
+                {"id": "one", "content": "audit app", "status": "in_progress"},
+                {"id": "two", "content": "build app", "status": "pending"},
+                {"id": "three", "content": "document app", "status": "pending"},
+            ],
+        )
+    )
+    assert created.ok
+    assert "verification_reminder" not in (created.data or {})
+
+    completed = asyncio.run(
+        tool.run(
+            context,
+            items=[
+                {"id": "one", "status": "done"},
+                {"id": "two", "status": "done"},
+                {"id": "three", "status": "blocked"},
+            ],
+        )
+    )
+    assert completed.ok
+    assert (
+        "Verification reminder: this multi-step plan closed without a verification step. "
+        "Run the project checks or the verification agent before claiming completion."
+        in completed.output
+    )
+    assert completed.data is not None
+    assert completed.data["verification_reminder"] is True
+
+
+def test_todo_completion_reminder_skipped_when_verification_present_or_small(tmp_path: Path):
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    tool = TodoTool()
+
+    def close_all(items: list[dict[str, str]], **kwargs):
+        context = make_context(workspace, **kwargs)
+        result = asyncio.run(tool.run(context, items=items))
+        assert result.ok
+        assert "Verification reminder" not in result.output
+        assert "verification_reminder" not in (result.data or {})
+        return context
+
+    close_all(
+        [
+            {"content": "audit app", "status": "done"},
+            {"content": "build app", "status": "done"},
+            {"content": "Run tests", "status": "done"},
+        ]
+    )
+    close_all(
+        [
+            {"content": "audit app", "status": "done"},
+            {"content": "build app", "status": "done"},
+        ]
+    )
+    context = make_context(workspace)
+    context.verify_report = VerifyReport(status="passed")
+    result = asyncio.run(
+        tool.run(
+            context,
+            items=[
+                {"content": "audit app", "status": "done"},
+                {"content": "build app", "status": "done"},
+                {"content": "document app", "status": "done"},
+            ],
+        )
+    )
+    assert result.ok
+    assert "Verification reminder" not in result.output
+    assert "verification_reminder" not in (result.data or {})
+
+    close_all(
+        [
+            {"content": "audit app", "status": "done"},
+            {"content": "build app", "status": "done"},
+            {"content": "document app", "status": "pending"},
+        ]
+    )
 
 
 def test_fuzzy_whitespace_and_unified_patch_edits(tmp_path: Path):
