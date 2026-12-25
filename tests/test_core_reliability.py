@@ -107,7 +107,12 @@ async def test_verifier_requires_separate_shell_approval(config, store: Store, t
 
     adapter = ScriptedAdapter(
         [
-            outcome(tool_calls=[tool_call("write_file", {"path": "value.txt", "content": "new"})]),
+            outcome(
+                tool_calls=[
+                    tool_call("read_file", {"path": "value.txt"}, "read_1"),
+                    tool_call("write_file", {"path": "value.txt", "content": "new"}),
+                ]
+            ),
             outcome(text="All tests pass. Done."),
         ],
         cfg.providers["mock"],
@@ -186,7 +191,12 @@ async def test_verifier_uses_configured_sandbox(config, store, tmp_path, monkeyp
     repo = _verifier_repo(tmp_path)
     adapter = ScriptedAdapter(
         [
-            outcome(tool_calls=[tool_call("write_file", {"path": "value.txt", "content": "new"})]),
+            outcome(
+                tool_calls=[
+                    tool_call("read_file", {"path": "value.txt"}, "read_1"),
+                    tool_call("write_file", {"path": "value.txt", "content": "new"}),
+                ]
+            ),
             outcome(text="All tests pass."),
         ],
         cfg.providers["mock"],
@@ -261,7 +271,12 @@ async def test_changed_failure_cannot_accept_unexplained_success(config, store, 
 
     adapter = ScriptedAdapter(
         [
-            outcome(tool_calls=[tool_call("write_file", {"path": "value.txt", "content": "new"})]),
+            outcome(
+                tool_calls=[
+                    tool_call("read_file", {"path": "value.txt"}, "read_1"),
+                    tool_call("write_file", {"path": "value.txt", "content": "new"}),
+                ]
+            ),
             outcome(text="All tests pass. Done."),
         ],
         cfg.providers["mock"],
@@ -583,7 +598,12 @@ async def test_delegated_edit_is_verified_and_checkpointed_in_parent(config, sto
             outcome(
                 tool_calls=[tool_call("task", {"subagent_type": "general", "prompt": "change"})]
             ),
-            outcome(tool_calls=[tool_call("write_file", {"path": "value.txt", "content": "new"})]),
+            outcome(
+                tool_calls=[
+                    tool_call("read_file", {"path": "value.txt"}, "read_1"),
+                    tool_call("write_file", {"path": "value.txt", "content": "new"}),
+                ]
+            ),
             outcome(text="child done"),
             outcome(text="All tests pass. Done."),
         ],

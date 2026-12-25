@@ -727,13 +727,18 @@ async def test_steering_during_tools_skips_unstarted_calls(
         tool_call(tool, {"path": path, **({} if parallel else {"content": "new"})}, f"file-{index}")
         for index, path in enumerate(siblings)
     ]
+    if not parallel:
+        calls = [
+            tool_call("read_file", {"path": path}, f"read-{index}")
+            for index, path in enumerate(siblings)
+        ] + calls
     started, release = asyncio.Event(), asyncio.Event()
     executed, requests = [], []
     execute = runtime.loop.tools.execute
 
     async def blocking_tool(name, context, arguments):
         executed.append(arguments["path"])
-        if arguments["path"] == siblings[0]:
+        if arguments["path"] == siblings[0] and (parallel or name == "write_file"):
             started.set()
             await release.wait()
         return await execute(name, context, arguments)
@@ -752,10 +757,14 @@ async def test_steering_during_tools_skips_unstarted_calls(
     finally:
         release.set()
         await asyncio.wait_for(task, 5)
-    executed_count = 4 if parallel else 1
-    assert set(executed) == set(siblings[:executed_count])
+    executed_count = 4 if parallel else 3
+    if parallel:
+        assert set(executed) == set(siblings[:executed_count])
+    else:
+        assert executed.count(siblings[0]) == 2
+        assert executed.count(siblings[1]) == 1
     tool_responses = [message for message in requests[1] if message.role == "tool"]
-    assert len(tool_responses) == len(siblings)
+    assert len(tool_responses) == len(calls)
     assert all("superseded" in (item.content or "") for item in tool_responses[executed_count:])
     assert requests[1][-1].content == "Skip the remaining files."
     stored_calls = next(
@@ -766,7 +775,7 @@ async def test_steering_during_tools_skips_unstarted_calls(
     skipped = stored_calls[tool_responses[executed_count].tool_call_id]
     assert skipped["status"] == "skipped"
     assert "superseded" in skipped["error"]
-    finished = stored_calls[tool_responses[0].tool_call_id]
+    finished = stored_calls[tool_responses[0 if parallel else 2].tool_call_id]
     assert finished["status"] == "ok"
     assert finished["duration_ms"] >= 0
     if not parallel:

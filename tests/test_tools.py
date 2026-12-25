@@ -53,6 +53,8 @@ def test_write_file_marks_replaced_files_as_edits(tmp_path: Path):
     workspace.mkdir()
     context = make_context(workspace)
     (workspace / "note.txt").write_text("old line\n", encoding="utf-8")
+    read = asyncio.run(ReadFileTool().run(context, path="note.txt"))
+    assert read.ok
 
     result = asyncio.run(WriteFileTool().run(context, path="note.txt", content="new line\n"))
     assert result.ok

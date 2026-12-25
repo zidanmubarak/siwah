@@ -25,6 +25,7 @@ from .base import (
     object_schema,
     string_property,
 )
+from .filestate import UNCHANGED_READ_STUB, FileState
 from .syntax import validate_syntax
 
 _SKIP_DIRS = {
@@ -80,7 +81,38 @@ class ReadFileTool(Tool):
                 )
             except Exception as exc:
                 return ToolResult.failure(f"ACP read failed: {exc}")
+            content_bytes = content.encode("utf-8")
+            digest = hashlib.sha256(content_bytes).hexdigest()
             lines = content.splitlines()
+            state = context.file_states.get(str(path))
+            if _unchanged_read(
+                state,
+                path=str(path),
+                digest=digest,
+                offset=offset,
+                limit=limit,
+                remote=True,
+            ):
+                context.read_hashes[str(path)] = digest
+                return ToolResult.success(
+                    UNCHANGED_READ_STUB,
+                    data={"path": str(path), "lines": len(lines), "unchanged": True},
+                )
+            recorded = context.file_states.record_read(
+                str(path),
+                content_bytes,
+                offset=offset,
+                limit=limit,
+                total_lines=len(lines),
+                tool_call_id=context.tool_call_id,
+                source="read",
+                remote=True,
+            )
+            if offset == 1 and len(lines) >= limit:
+                # ACP returns only the requested slice, so a full limit batch
+                # cannot prove end-of-file.
+                recorded.full_read = False
+            context.read_hashes[str(path)] = recorded.sha256
             output = "\n".join(f"{offset + index:>5}  {line}" for index, line in enumerate(lines))
             if not lines:
                 output = "(empty or offset beyond end of file)"
@@ -91,11 +123,36 @@ class ReadFileTool(Tool):
         if not path.is_file():
             return ToolResult.failure(f"File not found: {arguments['path']}")
         raw = path.read_bytes()
-        context.read_hashes[str(path)] = hashlib.sha256(raw).hexdigest()
+        digest = hashlib.sha256(raw).hexdigest()
         text = raw.decode("utf-8", errors="replace")
         offset = max(int(arguments.get("offset", 1)), 1)
         limit = min(max(int(arguments.get("limit", 2000)), 1), 20_000)
         lines = text.splitlines()
+        state = context.file_states.get(str(path))
+        if _unchanged_read(
+            state,
+            path=str(path),
+            digest=digest,
+            offset=offset,
+            limit=limit,
+            remote=False,
+        ):
+            context.read_hashes[str(path)] = digest
+            return ToolResult.success(
+                UNCHANGED_READ_STUB,
+                data={"path": str(path), "lines": len(lines), "unchanged": True},
+            )
+        recorded = context.file_states.record_read(
+            str(path),
+            raw,
+            offset=offset,
+            limit=limit,
+            total_lines=len(lines),
+            tool_call_id=context.tool_call_id,
+            source="read",
+            remote=False,
+        )
+        context.read_hashes[str(path)] = recorded.sha256
         selected = lines[offset - 1 : offset - 1 + limit]
         output = "\n".join(f"{offset + index:>5}  {line}" for index, line in enumerate(selected))
         if not selected:
@@ -119,9 +176,17 @@ class WriteFileTool(Tool):
         path = context.policy.resolve(arguments["path"], write=True)
         content = str(arguments["content"])
         raw = _file_bytes(path)
-        expected = context.read_hashes.get(str(path))
-        if expected and (raw is None or expected != hashlib.sha256(raw).hexdigest()):
-            return ToolResult.failure(_stale_message(path))
+        backend = context.backend
+        remote_backend = (
+            backend
+            if backend is not None and getattr(backend, "supports_fs_write", False)
+            else None
+        )
+        guard_error = _check_write_precondition(
+            context, path, raw, remote=remote_backend is not None
+        )
+        if guard_error:
+            return ToolResult.failure(guard_error)
         syntax_error = validate_syntax(path, content)
         if syntax_error:
             return ToolResult.failure(f"Refusing to write invalid syntax: {syntax_error}")
@@ -135,14 +200,20 @@ class WriteFileTool(Tool):
         )
         if not allowed:
             return ToolResult.failure(reason or "Write denied")
-        backend = context.backend
-        if backend is not None and getattr(backend, "supports_fs_write", False):
+        content_bytes = content.encode("utf-8")
+        if remote_backend is not None:
             try:
-                await backend.write_text_file(context.session_id, str(path), content)
+                await remote_backend.write_text_file(context.session_id, str(path), content)
             except Exception as exc:
                 return ToolResult.failure(f"ACP write failed: {exc}")
             previous = raw.decode("utf-8", errors="replace") if raw is not None else None
-            context.read_hashes[str(path)] = hashlib.sha256(content.encode()).hexdigest()
+            state = context.file_states.record_write(
+                str(path), content_bytes, source="write", tool_call_id=context.tool_call_id
+            )
+            state.full_read = True
+            state.remote = True
+            state.mtime_ns = None
+            context.read_hashes[str(path)] = state.sha256
             patch = (
                 display_diff(path, previous, content)
                 if previous is not None and previous != content
@@ -161,7 +232,11 @@ class WriteFileTool(Tool):
         if error:
             return ToolResult.failure(error)
         previous = raw.decode("utf-8", errors="replace") if raw is not None else None
-        context.read_hashes[str(path)] = hashlib.sha256(content.encode()).hexdigest()
+        state = context.file_states.record_write(
+            str(path), content_bytes, source="write", tool_call_id=context.tool_call_id
+        )
+        state.full_read = True
+        context.read_hashes[str(path)] = state.sha256
         patch = (
             display_diff(path, previous, content)
             if previous is not None and previous != content
@@ -216,12 +291,7 @@ class EditFileTool(Tool):
             return ToolResult.failure(f"Refusing to edit {path}: the file is not valid UTF-8")
         crlf = "\r\n" in original
         current = original.replace("\r\n", "\n") if crlf else original
-        expected = context.read_hashes.get(str(path))
         actual = hashlib.sha256(raw).hexdigest()
-        if expected and expected != actual:
-            return ToolResult.failure(
-                f"Refusing stale edit: {path} changed after it was read. Re-read the file."
-            )
 
         requested = str(arguments.get("format", "auto"))
         patch = arguments.get("patch")
@@ -239,6 +309,10 @@ class EditFileTool(Tool):
                 requested = "whole_file"
             else:
                 requested = "search_replace"
+        guard_error = _check_edit_precondition(context, path, actual, requested)
+        if guard_error:
+            return ToolResult.failure(guard_error)
+        previous_state = context.file_states.get(str(path))
 
         try:
             if requested == "unified_diff":
@@ -285,7 +359,21 @@ class EditFileTool(Tool):
         error = _commit_file(context, self.name, arguments["path"], path, updated, raw)
         if error:
             return ToolResult.failure(error)
-        context.read_hashes[str(path)] = hashlib.sha256(updated.encode()).hexdigest()
+        state = context.file_states.record_write(
+            str(path),
+            updated.encode("utf-8"),
+            source="edit",
+            tool_call_id=context.tool_call_id,
+        )
+        if (
+            previous_state is not None
+            and not previous_state.full_read
+            and requested != "whole_file"
+        ):
+            # A targeted edit after a partial read refreshes the hash without
+            # claiming the model has seen the rest of the file.
+            state.full_read = False
+        context.read_hashes[str(path)] = state.sha256
         return ToolResult.success(
             f"Edited {path} with {requested}",
             data={
@@ -577,6 +665,80 @@ def _file_bytes(path: Path) -> bytes | None:
 
 def _stale_message(path: Path) -> str:
     return f"Refusing stale write: {path} changed after it was read. Re-read the file."
+
+
+def _stale_edit_message(path: Path) -> str:
+    return f"Refusing stale edit: {path} changed after it was read. Re-read the file."
+
+
+def _full_read_message(path: Path) -> str:
+    return f"Read the full file first before replacing {path}."
+
+
+def _unchanged_read(
+    state: FileState | None,
+    *,
+    path: str,
+    digest: str,
+    offset: int,
+    limit: int | None,
+    remote: bool,
+) -> bool:
+    return (
+        state is not None
+        and state.path == path
+        and state.sha256 == digest
+        and state.offset == offset
+        and state.limit == limit
+        and state.content_visible
+        and state.remote == remote
+    )
+
+
+def _check_write_precondition(
+    context: ToolContext,
+    path: Path,
+    raw: bytes | None,
+    *,
+    remote: bool,
+) -> str | None:
+    state = context.file_states.get(str(path))
+    if raw is None:
+        if not remote or state is None:
+            return None
+        if not state.remote:
+            return _stale_message(path)
+        if not state.full_read:
+            return _full_read_message(path)
+        return None
+    if state is None:
+        return (
+            f"Read the file before overwriting {path}: an existing file must be read "
+            "before it can be replaced."
+        )
+    if not (state.remote and remote):
+        actual = hashlib.sha256(raw).hexdigest()
+        if state.sha256 != actual:
+            return _stale_message(path)
+    if not state.full_read:
+        return _full_read_message(path)
+    return None
+
+
+def _check_edit_precondition(
+    context: ToolContext, path: Path, actual: str, requested: str
+) -> str | None:
+    state = context.file_states.get(str(path))
+    if state is None:
+        return (
+            f"Read the file before editing {path}: an existing file must be read "
+            "before it can be edited."
+        )
+    if state.sha256 != actual:
+        return _stale_edit_message(path)
+    if requested == "whole_file" and not state.full_read:
+        return f"Read the full file first before replacing {path} with a whole-file edit."
+    return None
 
 
 def _commit_file(

@@ -53,6 +53,7 @@ async def test_verifier_loop_repairs_synthetic_failures(config, store: Store, tm
             [
                 outcome(
                     tool_calls=[
+                        tool_call("read_file", {"path": "math_utils.py"}, f"read_{index}"),
                         tool_call(
                             "edit_file",
                             {
@@ -61,7 +62,7 @@ async def test_verifier_loop_repairs_synthetic_failures(config, store: Store, tm
                                 "new_string": "return a - b",
                             },
                             f"break_{index}",
-                        )
+                        ),
                     ]
                 ),
                 outcome(text="Done."),
@@ -110,6 +111,7 @@ async def test_verifier_runs_once_after_consecutive_file_calls(
         [
             outcome(
                 tool_calls=[
+                    tool_call("read_file", {"path": "math_utils.py"}, "read"),
                     tool_call(
                         "write_file",
                         {"path": "math_utils.py", "content": "def add(a, b):\n    return a - b\n"},
@@ -207,6 +209,7 @@ async def test_verifier_blocks_regression_even_if_model_calls_it_unrelated(
         [
             outcome(
                 tool_calls=[
+                    tool_call("read_file", {"path": "math_utils.py"}, "read"),
                     tool_call(
                         "edit_file",
                         {
@@ -215,7 +218,7 @@ async def test_verifier_blocks_regression_even_if_model_calls_it_unrelated(
                             "new_string": "return a - b",
                         },
                         "break",
-                    )
+                    ),
                 ]
             ),
             outcome(text="Done."),

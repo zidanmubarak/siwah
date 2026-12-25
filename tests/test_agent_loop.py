@@ -262,6 +262,7 @@ async def test_permission_denial_is_fed_back(config, store: Store, sample_repo: 
         [
             outcome(
                 tool_calls=[
+                    tool_call("read_file", {"path": "math_utils.py"}, "read_1"),
                     tool_call(
                         "edit_file",
                         {
@@ -269,7 +270,7 @@ async def test_permission_denial_is_fed_back(config, store: Store, sample_repo: 
                             "old_string": "return a - b",
                             "new_string": "return a + b",
                         },
-                    )
+                    ),
                 ]
             ),
             outcome(text="I could not edit the file."),
@@ -297,7 +298,7 @@ async def test_permission_denial_is_fed_back(config, store: Store, sample_repo: 
     assert len(requests) == 1
     assert requests[0].tool == "edit_file"
     tool_messages = [m for m in store.get_messages(session.id) if m.role == "tool"]
-    assert "not this time" in (tool_messages[0].content or "")
+    assert "not this time" in (tool_messages[-1].content or "")
     assert (sample_repo / "math_utils.py").read_text() == "def add(a, b):\n    return a - b\n"
 
 
@@ -343,6 +344,11 @@ async def test_cancellation_while_waiting_for_permission_settles_the_tool_call(
         [
             outcome(
                 tool_calls=[
+                    tool_call("read_file", {"path": "math_utils.py"}, "read_1"),
+                ]
+            ),
+            outcome(
+                tool_calls=[
                     tool_call(
                         "edit_file",
                         {
@@ -350,9 +356,10 @@ async def test_cancellation_while_waiting_for_permission_settles_the_tool_call(
                             "old_string": "return a - b",
                             "new_string": "return a + b",
                         },
+                        "edit_1",
                     )
                 ]
-            )
+            ),
         ],
         config.providers["mock"],
     )
@@ -378,13 +385,19 @@ async def test_cancellation_while_waiting_for_permission_settles_the_tool_call(
         await task
 
     messages = store.get_messages(session.id)
-    assert [message.role for message in messages] == ["user", "assistant", "tool"]
-    assistant_call = messages[1].tool_calls[0]
-    assert messages[2].tool_call_id == assistant_call.id
-    assert "cancelled before this tool result" in (messages[2].content or "")
+    assert [message.role for message in messages] == [
+        "user",
+        "assistant",
+        "tool",
+        "assistant",
+        "tool",
+    ]
+    assistant_call = messages[3].tool_calls[0]
+    assert messages[4].tool_call_id == assistant_call.id
+    assert "cancelled before this tool result" in (messages[4].content or "")
     calls = store.get_tool_calls(session.id)
-    assert calls[0]["id"] == assistant_call.id
-    assert calls[0]["status"] == "cancelled"
+    assert calls[-1]["id"] == assistant_call.id
+    assert calls[-1]["status"] == "cancelled"
     assert [event_type for event_type, _data in events][-1] == "run.end"
     assert any(
         event_type == "tool.end" and data.get("status") == "cancelled"
@@ -542,10 +555,11 @@ async def test_write_file_replacement_still_emits_a_real_diff(
         [
             outcome(
                 tool_calls=[
+                    tool_call("read_file", {"path": "replace_me.py"}, "read_1"),
                     tool_call(
                         "write_file",
                         {"path": "replace_me.py", "content": "new = 2\n"},
-                    )
+                    ),
                 ]
             ),
             outcome(text="Replaced the file."),
@@ -845,7 +859,7 @@ async def test_alternating_successful_reads_trigger_stall_guard(config, store, s
                     )
                 ]
             )
-            for index in range(5)
+            for index in range(7)
         ],
         cfg.providers["mock"],
     )
@@ -859,7 +873,7 @@ async def test_alternating_successful_reads_trigger_stall_guard(config, store, s
         session, "Read the project", emit=emit, extend_budget=True
     )
     assert result.error == "stalled"
-    assert result.steps == 5
+    assert result.steps == 7
     assert all(call["status"] == "ok" for call in store.get_tool_calls(session.id))
     assert any(event == "completion.check" and data["status"] == "stall" for event, data in events)
 

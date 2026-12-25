@@ -15,6 +15,7 @@ from ..core.types import MessageAttachment, ToolSpec
 from ..permissions.policy import Approval, Approver, PermissionPolicy, PermissionRequest
 from ..redaction import redact_data
 from ..taint import annotate_untrusted_output
+from .filestate import FileStateCache
 
 if TYPE_CHECKING:
     from ..core.checkpoints import CheckpointManager
@@ -74,6 +75,7 @@ class ToolContext:
     ask_user: AskUser | None = None
     todos: list[TodoItem] = field(default_factory=list)
     read_hashes: dict[str, str] = field(default_factory=dict)
+    file_states: FileStateCache = field(default_factory=FileStateCache)
     store: Store | None = None
     tool_call_id: str | None = None
     edit_format: str = "search_replace"

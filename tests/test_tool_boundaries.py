@@ -74,9 +74,12 @@ async def test_write_replacement_rejects_stored_stale_hash(tmp_path: Path):
 
 
 async def test_successful_edit_preserves_crlf(tmp_path: Path):
-    (tmp_path / "note.txt").write_bytes(b"before\r\nsecond\r\n")
+    path = tmp_path / "note.txt"
+    path.write_bytes(b"before\r\nsecond\r\n")
+    context = context_for(tmp_path)
+    assert (await ReadFileTool().run(context, path="note.txt")).ok
     result = await EditFileTool().run(
-        context_for(tmp_path), path="note.txt", old_string="before", new_string="after"
+        context, path="note.txt", old_string="before", new_string="after"
     )
     assert result.ok
     assert (tmp_path / "note.txt").read_bytes() == b"after\r\nsecond\r\n"
@@ -502,6 +505,7 @@ async def test_commit_rechecks_bytes_after_temporary_write(tmp_path: Path, monke
 
     monkeypatch.setattr(fs, "_atomic_write", race)
     context = context_for(tmp_path)
+    assert (await ReadFileTool().run(context, path="note.txt")).ok
     if operation == "edit":
         result = await EditFileTool().run(
             context, path="note.txt", old_string="before", new_string="agent"

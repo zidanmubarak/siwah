@@ -556,7 +556,9 @@ def test_fallback_summary_keeps_files_after_pruning():
 
 @pytest.mark.asyncio
 async def test_loop_prunes_old_tool_results(config, store: Store, sample_repo: Path):
-    (sample_repo / "big.txt").write_text("x" * 4000, encoding="utf-8")
+    big_files = [f"big_{index}.txt" for index in range(8)]
+    for name in big_files:
+        (sample_repo / name).write_text("x" * 4000, encoding="utf-8")
     cfg = config.model_copy(
         update={
             "context": ContextConfig(
@@ -570,8 +572,8 @@ async def test_loop_prunes_old_tool_results(config, store: Store, sample_repo: P
     adapter = ScriptedAdapter(
         [
             *[
-                outcome(tool_calls=[tool_call("read_file", {"path": "big.txt"}, f"read_{i}")])
-                for i in range(8)
+                outcome(tool_calls=[tool_call("read_file", {"path": name}, f"read_{index}")])
+                for index, name in enumerate(big_files)
             ],
             outcome(text="Done."),
         ],
