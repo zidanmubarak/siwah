@@ -129,6 +129,32 @@ test("pruning keeps all messages ahead of old tool events", () => {
   expect(pruned.some((event) => event.kind === "tool" && event.id === "t0")).toBe(false)
 })
 
+test("pruning keeps active running work before many messages", () => {
+  const events: ActorEvent[] = [
+    {
+      kind: "tool",
+      id: "active",
+      name: "bash",
+      summary: "pytest",
+      status: "running",
+    },
+    ...Array.from({ length: 80 }, (_, index) => ({
+      kind: "message" as const,
+      id: `m${index}`,
+      text: `report ${index}`,
+      done: false,
+    })),
+  ]
+  const pruned = pruneActorEvents(events)
+  expect(pruned.length).toBeLessThanOrEqual(80)
+  expect(
+    pruned.some(
+      (event) => event.kind === "tool" && event.id === "active" && event.status === "running",
+    ),
+  ).toBe(true)
+  expect(pruned.some((event) => event.kind === "message" && event.id === "m79")).toBe(true)
+})
+
 test("pruning keeps the newest messages when messages alone exceed the cap", () => {
   const events: ActorEvent[] = Array.from({ length: 85 }, (_, i) => ({
     kind: "message",

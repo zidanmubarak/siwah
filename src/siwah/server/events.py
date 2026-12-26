@@ -97,7 +97,7 @@ def _prune_actor_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
     # Drop old tool/job/diff/notice rows before losing Markdown messages.
     drop_oldest(lambda index, event: index not in active and event.get("kind") != "message")
     # If messages alone exceed the cap, retain the newest ones and the last message.
-    drop_oldest(lambda index, _event: index != last_message)
+    drop_oldest(lambda index, event: event.get("kind") == "message" and index != last_message)
     drop_oldest(lambda _index, _event: True)
     return [event for index, event in enumerate(events) if index not in dropped]
 

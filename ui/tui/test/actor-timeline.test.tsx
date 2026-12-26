@@ -326,11 +326,11 @@ test("report fallback renders markdown only when no message event matches", asyn
 
 test("long report renders once when the last message is only a truncated prefix", async () => {
   ready()
-  const report = "# Report\n\nLong findings with END_REPORT marker."
+  const report = "# Report\n\nPREFIX_ONLY Long findings with END_REPORT marker."
   const setup = await testRender(
     () => (
       <ActorTimeline
-        events={[{ kind: "message", id: "m0", text: "# Report\n\nLong", done: true }]}
+        events={[{ kind: "message", id: "m0", text: "# Report\n\nPREFIX_ONLY", done: true }]}
         reportText={report}
         reportTruncated
         width={80}
@@ -343,6 +343,7 @@ test("long report renders once when the last message is only a truncated prefix"
     const frame = setup.captureCharFrame()
     expect(frame).toContain("END_REPORT")
     expect(frame.match(/END_REPORT/g)?.length ?? 0).toBe(1)
+    expect(frame.match(/PREFIX_ONLY/g)?.length ?? 0).toBe(1)
     expect(frame).toContain("report truncated")
   } finally {
     setup.renderer.destroy()

@@ -158,7 +158,7 @@ export function pruneActorEvents(events: readonly ActorEvent[]): ActorEvent[] {
   }
   // Keep Markdown messages ahead of old tool/job/diff/notice rows.
   dropOldest((index, event) => !active.has(index) && event.kind !== "message")
-  dropOldest((index) => index !== lastMessage)
+  dropOldest((index, event) => event.kind === "message" && index !== lastMessage)
   dropOldest(() => true)
   return next.filter((_, index) => !dropped.has(index))
 }

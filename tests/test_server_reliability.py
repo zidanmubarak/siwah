@@ -387,6 +387,41 @@ async def test_tool_activity_snapshot_keeps_messages_ahead_of_tool_events():
     assert not any(event["id"] == "t0" for event in snap["events"])
 
 
+async def test_tool_activity_snapshot_keeps_active_tools_before_many_messages():
+    bus = EventBus("session")
+    child = {"task_call_id": "task", "session_id": "child", "subagent": "review"}
+    await bus.publish(
+        "subagent.event",
+        {
+            **child,
+            "event": "tool.start",
+            "data": {
+                "tool_call_id": "active",
+                "name": "bash",
+                "arguments_summary": "pytest",
+            },
+        },
+    )
+    for index in range(80):
+        await bus.publish(
+            "subagent.event",
+            {
+                **child,
+                "event": "message.start",
+                "data": {"message_id": f"m{index}", "role": "assistant"},
+            },
+        )
+    snap = next(item for item in bus.tool_activity() if item["data"]["session_id"] == "child")[
+        "data"
+    ]
+    assert len(snap["events"]) <= 80
+    assert any(
+        event["kind"] == "tool" and event["id"] == "active" and event["status"] == "running"
+        for event in snap["events"]
+    )
+    assert any(event["kind"] == "message" and event["id"] == "m79" for event in snap["events"])
+
+
 async def test_tool_activity_snapshot_bounds_long_subagent_report_with_flag():
     bus = EventBus("session")
     child = {"task_call_id": "task", "session_id": "child", "subagent": "review"}
