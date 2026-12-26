@@ -902,6 +902,15 @@ max_events = 2000
   return structured fields (subagent name, session id, allowance, error,
   background flag) and deliver the result through the background sink without
   polling.
+- TUI subagent cards retain the final Markdown report up to 32,000 characters
+  (showing a truncation note when cut) and offer `open full transcript`.
+  The viewer loads the child session's persisted messages, tool calls/results,
+  and diffs in a windowed modal with `r` refresh and earlier-message loading;
+  it does not switch the active session. Shell job cards are not subagent
+  transcripts and do not show that action. Bounded actor snapshots keep Markdown
+  messages ahead of old tool rows, while historical permission, question,
+  budget, and runtime notices remain parent-timeline-only and are not replayed
+  in the dialog.
 - Known limitation: the verification specialist's `bash` and `verify` calls run
   under the normal permission policy and configured sandbox, not a dedicated
   hard sandbox. Its tool allowlist blocks project-mutating tools and its prompt

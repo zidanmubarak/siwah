@@ -17,6 +17,7 @@ Changelog, and the project uses semantic versioning.
 - Render TUI Markdown with a safe inline parser (nested emphasis, code spans, escapes, identifier-safe underscores, links, and images), hierarchical headings, width-bounded tables that stack when narrow, concise fence labels, and tokenized Mermaid art with width-bounded source fallback; expand cross-line syntax highlighting across common languages.
 - Link TUI subagent activity to its originating `task` or `team` call with child descriptions, bounded traces, and hydrated `tool_activity` entries carrying `description`, `start_seq`, and `trace`; retain unlinked background actors, attribute live child permission and question events, render structured background-result cards, and show active background work in the idle activity bar.
 - Render structured actor timelines in expanded TUI tool cards for linked subagents and background jobs, with Markdown child reports, tool/job/diff/notice entries, expandable activity on unlinked background completion cards, bounded `tool_activity` snapshot `events`, and a legacy trace fallback; the backend snapshots bounded structured actor events and job commands.
+- Add a full child transcript dialog opened from subagent cards: it loads persisted child messages, Markdown, tool calls/results, and diffs with windowed earlier-message loading and `r` refresh, without switching the active session; shell job cards never show the subagent transcript action.
 
 ### Changed
 
@@ -30,6 +31,7 @@ Changelog, and the project uses semantic versioning.
 
 ### Fixed
 
+- Preserve long subagent reports up to 32,000 characters in `subagent.end` events and `tool_activity` snapshots with an additive `text_truncated` flag; prioritize message events when pruning bounded actor snapshots so earlier Markdown stays visible, show truncation cues in cards, and report active child sessions as `running` until their task finishes.
 - Stop read-only exploration loops from draining an entire run: the stall guard now treats empty searches, repeated search results, and re-reads whose lines were already inspected as unproductive, and the stall nudge points analysis runs at finishing their report. Glob/grep descriptions state that dependency directories such as `node_modules` are skipped, and the built-in review specialist is instructed to make one bounded pass and return its report.
 - Retry truncated provider streams (`provider_bad_stream`) when only partial reasoning was streamed by resetting the preview before replay; partial visible text still blocks replay to avoid duplicate output.
 - Keep pruned historical tool-call arguments schema-shaped by preserving bounded keys and value types and replacing oversized strings with `[pruned]`, instead of injecting a synthetic `_pruned` marker or dropping required fields such as grep patterns.

@@ -196,7 +196,7 @@ uses the sequence number. `seq` is monotonic per session.
 | `tool.progress` | `{tool_call_id, chunk}` — foreground shell output while the command runs |
 | `subagent.start` | `{task_call_id, session_id, subagent, description}` |
 | `subagent.event` | `{task_call_id, session_id, subagent, event, data}` |
-| `subagent.end` | `{task_call_id, session_id, subagent, status, text?, allowance?, error?}` |
+| `subagent.end` | `{task_call_id, session_id, subagent, status, text?, text_truncated?, allowance?, error?}` |
 | `job.started`, `job.progress`, `job.completed` | `{id, tool_call_id, command, status, returncode, started_at, lines_read, output_tail?}` |
 | `tool.end` | `{message_id, tool_call_id, name, status, duration_ms, output, output_summary, output_handle, edited, error, error_kind}` |
 | `permission.request` | `{request_id, tool_call_id, kind, preview, patterns, choices}`; child subagent requests also carry `subagent`, `session_id`, and optional `task_call_id` |
@@ -240,9 +240,12 @@ terminal entries first. Shell job events and snapshots can include a recent
 output excerpt of up to 8,000 characters after redaction, and job snapshots keep
 the last non-empty `command` (up to 500 characters). Subagent snapshots include
 `description`, `start_seq`, and a bounded `trace` (up to 8,000 characters) of
-nested activity, alongside a bounded result or error when complete. The legacy
-`trace` is retained for compatibility and clients that predate structured
-events. Child-attributed `permission.request`/`permission.resolved` and
+nested activity, alongside a bounded result (up to 32,000 characters, with
+`text_truncated: true` when the child report exceeded that limit) or error when
+complete. The legacy `trace` is retained for compatibility and clients that
+predate structured events. Session responses report a subagent child session as
+`running` while its task is active and settle stale rows to `idle` when no task
+owns them. Child-attributed `permission.request`/`permission.resolved` and
 `question.request`/`question.resolved` events append `[waiting]`/`[resolved]`
 entries to that trace, add a structured notice, and record the latest `activity`
 label, so reconnects do not lose child interaction history. Linked subagents are
@@ -263,9 +266,14 @@ structured activity entries (at most 80 entries). Entry shapes:
 
 `message`, `tool`, and `job` entries with the same `kind` and `id` are
 coalesced in place; `diff` and `notice` entries are appended. When the list
-exceeds 80 entries, the oldest entries are dropped while keeping the latest
-message and any active (`running` or `pending`) tool or job entries. All text
-fields in snapshots remain bounded after redaction.
+exceeds 80 entries, the oldest non-message entries are dropped first while
+keeping the latest message and any active (`running` or `pending`) tool or job
+entries; messages are dropped only if messages alone exceed the cap, keeping the
+newest and the last message. All text fields in snapshots remain bounded after
+redaction. The TUI uses persisted child session messages and tool calls for its
+full transcript viewer; historical permission, question, budget, and runtime
+notices are not replayed there and remain in the parent actor timeline while
+retained by this bounded snapshot.
 
 ### Background results
 
