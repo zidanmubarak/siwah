@@ -3,6 +3,42 @@
 All notable public changes are recorded here. The format follows Keep a
 Changelog, and the project uses semantic versioning.
 
+## [Unreleased]
+
+### Changed
+
+- Refocus siwah on local-first terminal coding by removing the evaluation
+  suites, benchmark runner, self-evolution lifecycle, canary monitoring, and
+  evolution notifications from the CLI, daemon, TUI, configuration, and docs.
+  Checkpoints, rewind, worktrees, best-of-N, and `siwah rollback` for kernel
+  recovery remain.
+- Redesign the protected path boundary: `src/siwah/kernel/`,
+  `src/siwah/permissions/`, and the auth, config, paths, process, redaction,
+  sandbox, and taint modules are protected and covered by the kernel manifest;
+  ordinary CLI, provider, and core files are editable during normal development
+  again.
+- Load legacy configuration files containing removed sections
+  (`[evolution]`, `[gate]`, `[canary]`, `[budget]`, `[roles.reflector]`,
+  `[roles.eval_screen]`) without failing startup, and preserve those sections
+  when other settings are updated.
+- Ignore unknown historical session event types in the TUI so existing
+  sessions from earlier versions still load; removed `evolution.event` frames
+  are treated as legacy data.
+- Move best-of-N and worktree helpers for `siwah run --ultra` into
+  `src/siwah/core/`.
+
+### Removed
+
+- `siwah eval`, `siwah benchmark`, `siwah evolve`, and `siwah notifications`
+  commands, the `docs/EVALUATION.md`, `docs/EVOLUTION.md`, and
+  `docs/BENCHMARK.md` guides, and the `evals/` task suites.
+- TUI `/evolve`, `/rollback`, `/pause`, and `/resume` commands and the
+  evolution dialog and footer state.
+- Daemon `/v1/evolution`, `/v1/evolution/diff`, `/v1/evolution/pause`, and
+  `/v1/evolution/rollback` endpoints, and the `evolution.event` SSE event type.
+- `[evolution]`, `[gate]`, `[canary]`, and `[budget]` configuration sections
+  and the `reflector` and `eval_screen` roles.
+
 ## [1.7.0] — 2026-12-26
 
 ### Added
