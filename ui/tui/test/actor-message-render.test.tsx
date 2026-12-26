@@ -1,13 +1,20 @@
 import { expect, test } from "bun:test"
-import { type Renderable, TextRenderable } from "@opentui/core"
+import { type Renderable, RGBA, TextRenderable } from "@opentui/core"
 import { testRender } from "@opentui/solid"
 import { createSignal } from "solid-js"
+import type { ActorEvent } from "../src/actorEvents"
 import { type ToolView, TuiStore, type UiMessage } from "../src/state"
-import { resolveTheme } from "../src/theme"
+import { resolveTheme, type ThemeColor } from "../src/theme"
+import { ActorDetail } from "../src/ui/ActorDetail"
 import { App } from "../src/ui/App"
 import { setActiveStore, setActiveTheme } from "../src/ui/context"
 import { MarkdownText } from "../src/ui/MarkdownText"
 import { ToolCard } from "../src/ui/ToolCard"
+
+function concrete(color: ThemeColor, label: string): string {
+  if (typeof color !== "string") throw new Error(`expected concrete ${label}`)
+  return color
+}
 
 function ready() {
   const store = new TuiStore()
@@ -127,7 +134,7 @@ test("child inspector labels include descriptions and sanitize trace output", as
   const setup = await testRender(() => <ToolCard tool={tool} />, { width: 100, height: 25 })
   try {
     await setup.renderOnce()
-    expect(setup.captureCharFrame()).toContain("explore · Inspect parser · read_file")
+    expect(setup.captureCharFrame()).toMatch(/◌\s+▸\s+explore · Inspect parser · read_file/)
     const header = setup.renderer.root.findDescendantById("actor-header-delegate-child-a")
     if (!header) throw new Error("Missing child inspector header")
     await setup.mockMouse.click(header.x + 5, header.y)
@@ -136,6 +143,157 @@ test("child inspector labels include descriptions and sanitize trace output", as
     expect(frame).toContain("First")
     expect(frame).toContain("link")
     expect(frame).not.toContain("\x1b")
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
+test("actor header glyphs and colors distinguish statuses", async () => {
+  const store = ready()
+  const theme = store.theme()
+  const cases = [
+    ["running", "◌", "accent"],
+    ["completed", "●", "success"],
+    ["error", "×", "error"],
+    ["failed", "×", "error"],
+    ["cancelled", "!", "warning"],
+  ] as const
+  for (const [status, glyph, tone] of cases) {
+    const setup = await testRender(
+      () => <ActorDetail id={`status-${status}`} label="explore" status={status} width={60} />,
+      { width: 60, height: 4 },
+    )
+    try {
+      await setup.renderOnce()
+      const line =
+        setup
+          .captureCharFrame()
+          .split("\n")
+          .find((row) => row.includes("explore")) ?? ""
+      expect(line.trimStart().startsWith(glyph)).toBe(true)
+      const spans = setup.captureSpans().lines.flatMap((captured) => captured.spans)
+      const glyphSpan = spans.find((span) => span.text.includes(glyph))
+      expect(glyphSpan?.fg.equals(RGBA.fromHex(concrete(theme[tone], tone)))).toBe(true)
+    } finally {
+      setup.renderer.destroy()
+    }
+  }
+})
+
+test("expanded child inspector renders structured events and keeps the detail node stable", async () => {
+  ready()
+  const report = "# Report\n\n- finding"
+  const child = {
+    id: "child-events",
+    seq: 1,
+    startSeq: 1,
+    name: "explore",
+    description: "Inspect parser",
+    status: "running" as const,
+    activity: "read_file",
+    trace: "legacy trace",
+    text: report,
+    events: [{ kind: "message" as const, id: "report", text: report, done: true }],
+  }
+  const initial: ToolView = {
+    id: "delegate-events",
+    name: "task",
+    summary: "Inspect",
+    status: "running",
+    output: "",
+    error: null,
+    durationMs: null,
+    children: [child],
+  }
+  const [tool, setTool] = createSignal(initial)
+  const setup = await testRender(() => <ToolCard tool={tool()} />, { width: 100, height: 25 })
+  try {
+    await setup.renderOnce()
+    const header = setup.renderer.root.findDescendantById(
+      "actor-header-delegate-events-child-events",
+    )
+    if (!header) throw new Error("Missing child inspector header")
+    await setup.mockMouse.click(header.x + 5, header.y)
+    await setup.renderOnce()
+    let frame = setup.captureCharFrame()
+    expect(frame).toContain("Report")
+    expect(frame).toContain("finding")
+    expect(frame).not.toContain("# Report")
+    expect(frame).not.toContain("- finding")
+    expect(frame).not.toContain("legacy trace")
+    const detail = setup.renderer.root.findDescendantById(
+      "actor-detail-delegate-events-child-events",
+    )
+    if (!detail) throw new Error("Missing child detail")
+    const updatedEvents: ActorEvent[] = [
+      ...child.events,
+      { kind: "tool", id: "tool-1", name: "grep", summary: "parser", status: "ok" },
+    ]
+    setTool({
+      ...initial,
+      children: [
+        {
+          ...child,
+          seq: 2,
+          activity: "grep",
+          events: updatedEvents,
+        },
+      ],
+    })
+    await setup.renderOnce()
+    frame = setup.captureCharFrame()
+    expect(frame).toContain("grep")
+    expect(frame).toContain("parser")
+    expect(
+      setup.renderer.root.findDescendantById("actor-detail-delegate-events-child-events"),
+    ).toBe(detail)
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
+test("background job inspector renders structured job events", async () => {
+  ready()
+  const tool: ToolView = {
+    id: "delegate-job",
+    name: "bash",
+    summary: JSON.stringify({ command: "pytest -q" }),
+    status: "ok",
+    output: "",
+    error: null,
+    durationMs: null,
+    backgroundJob: {
+      id: "job-1",
+      seq: 2,
+      status: "completed",
+      lines: 1,
+      exitCode: 0,
+      outputTail: "3 passed",
+      command: "pytest -q",
+      events: [
+        {
+          kind: "job",
+          id: "job-1",
+          status: "completed",
+          command: "pytest -q",
+          lines: 1,
+          exitCode: 0,
+          outputTail: "3 passed",
+        },
+      ],
+    },
+  }
+  const setup = await testRender(() => <ToolCard tool={tool} />, { width: 90, height: 18 })
+  try {
+    await setup.renderOnce()
+    const header = setup.renderer.root.findDescendantById("actor-header-delegate-job-job-1")
+    if (!header) throw new Error("Missing job inspector header")
+    await setup.mockMouse.click(header.x + 5, header.y)
+    await setup.renderOnce()
+    const frame = setup.captureCharFrame()
+    expect(frame).toMatch(/●\s+job\s+pytest -q/)
+    expect(frame).toContain("3 passed")
+    expect(frame).toContain("copy")
   } finally {
     setup.renderer.destroy()
   }

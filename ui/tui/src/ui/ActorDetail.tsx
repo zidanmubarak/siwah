@@ -1,8 +1,11 @@
 import type { MouseEvent } from "@opentui/core"
 import { createSignal, Index, Show } from "solid-js"
 import { actorText } from "../actorActivity"
+import type { ActorEvent } from "../actorEvents"
 import { clipCells } from "../util"
+import { ActorTimeline, actorTerminalStatus } from "./ActorTimeline"
 import { useTheme } from "./context"
+import { terminalStatus } from "./terminalTool"
 
 export function ActorDetail(props: {
   id: string
@@ -10,6 +13,9 @@ export function ActorDetail(props: {
   status: string
   detail?: string
   width: number
+  events?: ActorEvent[]
+  reportText?: string
+  error?: string
 }) {
   const theme = useTheme()
   const [open, setOpen] = createSignal(false)
@@ -20,6 +26,8 @@ export function ActorDetail(props: {
     if (props.status === "cancelled" || props.status === "killed") return theme.warning
     return theme.success
   }
+  const glyph = () => terminalStatus(actorTerminalStatus(props.status)).symbol
+  const hasEvents = () => (props.events?.length ?? 0) > 0
   const lines = () => {
     const cleaned = actorText(props.detail)
       .split("\n")
@@ -55,7 +63,7 @@ export function ActorDetail(props: {
         }}
       >
         <text fg={color()} width={1} flexShrink={0}>
-          {"●"}
+          {Bun.stringWidth(glyph()) === 1 ? glyph() : "●"}
         </text>
         <text fg={theme.dim} width={1} flexShrink={0}>
           {open() ? "▾" : "▸"}
@@ -70,6 +78,8 @@ export function ActorDetail(props: {
           flexDirection="column"
           marginLeft={4}
           paddingX={1}
+          border={["left"]}
+          borderColor={color()}
           backgroundColor={theme.panel}
           minWidth={0}
           flexShrink={0}
@@ -77,13 +87,26 @@ export function ActorDetail(props: {
           <text fg={theme.dim} wrapMode="word">
             {props.status === "running" ? "live activity · recent output" : "recent activity"}
           </text>
-          <Index each={lines()}>
-            {(line) => (
-              <text fg={theme.text} width="100%" minWidth={0} flexShrink={0} wrapMode="word">
-                {line() || " "}
-              </text>
-            )}
-          </Index>
+          <Show
+            when={hasEvents()}
+            fallback={
+              <Index each={lines()}>
+                {(line) => (
+                  <text fg={theme.text} width="100%" minWidth={0} flexShrink={0} wrapMode="word">
+                    {line() || " "}
+                  </text>
+                )}
+              </Index>
+            }
+          >
+            <ActorTimeline
+              events={props.events ?? []}
+              width={Math.max(1, props.width - 3)}
+              legacyText={props.detail}
+              reportText={props.reportText}
+              error={props.error}
+            />
+          </Show>
         </box>
       </Show>
     </box>

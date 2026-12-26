@@ -301,6 +301,9 @@ export function ToolCard(props: { tool: ToolView; diff?: DiffBlock; alternate?: 
               .join(" · ")}
             status={child().status}
             detail={child().trace}
+            events={child().events}
+            reportText={child().text}
+            error={child().error}
             width={bodyWidth()}
           />
         )}
@@ -312,6 +315,7 @@ export function ToolCard(props: { tool: ToolView; diff?: DiffBlock; alternate?: 
             label={backgroundProgress()}
             status={job().status}
             detail={job().outputTail}
+            events={job().events}
             width={bodyWidth()}
           />
         )}
