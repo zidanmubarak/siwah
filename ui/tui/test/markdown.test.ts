@@ -92,6 +92,17 @@ test("list continuations stay body text while indented code needs blank context"
   expect(blocks[3]).toMatchObject({ kind: "line", code: true, text: "indented code" })
 })
 
+test("indented code strips only one indentation level", () => {
+  const blocks = markdownBlocks(
+    classifyMarkdown("        nested code\n\t\tsecond tab\n\tindented code"),
+  )
+  expect(blocks).toEqual([
+    { kind: "line", text: "    nested code", code: true },
+    { kind: "line", text: "\tsecond tab", code: true },
+    { kind: "line", text: "indented code", code: true },
+  ])
+})
+
 test("table cells respect escaped pipes and pipes inside code spans", () => {
   const table = markdownBlocks(classifyMarkdown("| A | B |\n|---|---|\n| `x | y` | a \\| b |"))
   expect(table[0]).toMatchObject({
@@ -184,6 +195,42 @@ test("inline markdown handles variable backtick runs and underscore emphasis", (
     { text: " and ", kind: "text" },
     { text: "bold text", kind: "bold" },
   ])
+})
+
+test("inline delimiter matching preserves nested and ambiguous emphasis", () => {
+  expect(parseInline("*a *b*")).toEqual([
+    { text: "*a ", kind: "text" },
+    { text: "b", kind: "italic" },
+  ])
+  expect(parseInline("**a*x**")).toEqual([{ text: "a*x", kind: "bold" }])
+  expect(parseInline("foo*bar*baz")).toEqual([
+    { text: "foo", kind: "text" },
+    { text: "bar", kind: "italic" },
+    { text: "baz", kind: "text" },
+  ])
+  expect(parseInline("**a*x*y*")).toEqual([
+    { text: "**a", kind: "text" },
+    { text: "x", kind: "italic" },
+    { text: "y*", kind: "text" },
+  ])
+  expect(parseInline("**a *b***")).toEqual([
+    { text: "a ", kind: "bold" },
+    { text: "b", kind: "bolditalic" },
+  ])
+  expect(parseInline("**a*x*b**")).toEqual([
+    { text: "a", kind: "bold" },
+    { text: "x", kind: "bolditalic" },
+    { text: "b", kind: "bold" },
+  ])
+})
+
+test("unmatched inline delimiters parse in linear time", () => {
+  const line = "*a ".repeat(8_000)
+  const started = performance.now()
+  const segments = parseInline(line)
+  const elapsed = performance.now() - started
+  expect(segments).toEqual([{ text: line, kind: "text" }])
+  expect(elapsed).toBeLessThan(1_000)
 })
 
 test("plainInline strips inline markup", () => {

@@ -72,7 +72,9 @@ function QuestionContent(props: { request: QuestionState; cancelKey: string }) {
   }
   const estimatedPreviewOverflow = () => {
     const description = !custom() ? (options[selected()]?.description ?? "") : ""
-    const text = [props.request.question, description].filter(Boolean).join("\n")
+    const text = [sanitizeTerminalText(props.request.question), sanitizeTerminalText(description)]
+      .filter(Boolean)
+      .join("\n")
     return wrappedRows(text, geometry().width) > geometry().questionRows
   }
   const showPreviewOverflow = () => previewOverflow() || estimatedPreviewOverflow()
@@ -219,7 +221,10 @@ function QuestionContent(props: { request: QuestionState; cancelKey: string }) {
       paddingY={dimensions().height >= 28 ? 1 : 0}
     >
       <text fg={theme.accent} attributes={TextAttributes.BOLD}>
-        {clipCells(`? ${props.request.header || "siwah needs your input"}`, geometry().width)}
+        {clipCells(
+          `? ${sanitizeTerminalText(props.request.header || "siwah needs your input")}`,
+          geometry().width,
+        )}
       </text>
       <Show when={attribution()}>
         <text fg={theme.muted} wrapMode="none">
@@ -239,12 +244,12 @@ function QuestionContent(props: { request: QuestionState; cancelKey: string }) {
         }}
       >
         <text fg={theme.text} wrapMode="word">
-          {props.request.question}
+          {sanitizeTerminalText(props.request.question)}
         </text>
         <Show when={!custom() && options[selected()]?.description}>
           {(description) => (
             <text fg={theme.muted} wrapMode="word">
-              {description()}
+              {sanitizeTerminalText(description())}
             </text>
           )}
         </Show>
@@ -288,7 +293,7 @@ function QuestionContent(props: { request: QuestionState; cancelKey: string }) {
                     {clipCells(
                       `${active() ? "›" : " "} ${
                         multiple() ? (chosen().includes(option.label) ? "[x]" : "[ ]") : " "
-                      } ${position() + 1}. ${option.label}`,
+                      } ${position() + 1}. ${sanitizeTerminalText(option.label)}`,
                       geometry().width,
                     )}
                   </text>

@@ -1,6 +1,6 @@
 import { TextAttributes } from "@opentui/core"
 import { For, Show } from "solid-js"
-import { overlayBackground, type ThemeColor } from "../theme"
+import { overlaySurface, type ThemeColor } from "../theme"
 import { clipCells, windowStart } from "../util"
 import { useDimensions, useTheme } from "./context"
 import { matchSegments } from "./dock"
@@ -68,7 +68,7 @@ export function InlineMenu(props: {
   return (
     <box
       id={props.search ? "dock-palette-menu" : "inline-menu"}
-      backgroundColor={overlayBackground(theme)}
+      backgroundColor={overlaySurface(theme)}
       flexDirection="column"
       flexShrink={0}
       paddingX={padding()}
@@ -86,7 +86,7 @@ export function InlineMenu(props: {
           flexDirection="row"
           gap={showCounter() ? 1 : 0}
           height={1}
-          backgroundColor={props.search ? overlayBackground(theme, "panelAlt") : undefined}
+          backgroundColor={props.search ? overlaySurface(theme, "panelAlt") : undefined}
         >
           <text
             fg={props.search ? theme.text : theme.muted}

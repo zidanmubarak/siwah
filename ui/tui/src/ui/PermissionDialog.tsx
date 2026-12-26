@@ -198,7 +198,7 @@ export function PermissionDialog(props: { cancelKey: string }) {
             <box flexDirection="row" flexGrow={1} minWidth={0} gap={1}>
               <text fg={theme.muted} flexGrow={1} minWidth={0} wrapMode="none">
                 {clipCells(
-                  request().tool,
+                  sanitizeTerminalText(request().tool),
                   Math.max(1, geometry().width - (geometry().wideHeader ? 35 : 14)),
                 )}
               </text>
@@ -231,7 +231,7 @@ export function PermissionDialog(props: { cancelKey: string }) {
           >
             <text fg={theme.text} wrapMode="word">
               {clipPreview(
-                request().preview,
+                sanitizeTerminalText(request().preview),
                 geometry().previewRows,
                 previewColumns(geometry().width),
               )}

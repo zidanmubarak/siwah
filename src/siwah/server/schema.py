@@ -446,6 +446,15 @@ class PermissionDecisionRequest(BaseModel):
 class QuestionRequest(Question):
     request_id: str
     tool_call_id: str | None = None
+    subagent: str | None = Field(
+        default=None, description="Child subagent name when a child asked the question."
+    )
+    session_id: str | None = Field(
+        default=None, description="Child subagent session ID when a child asked the question."
+    )
+    task_call_id: str | None = Field(
+        default=None, description="Parent task tool call ID for a child subagent question."
+    )
 
 
 class QuestionReply(BaseModel):

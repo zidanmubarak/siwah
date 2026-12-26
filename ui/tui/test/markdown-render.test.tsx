@@ -296,6 +296,28 @@ test("list continuations render as body text instead of code", async () => {
   }
 })
 
+test("indented code preserves remaining indentation", async () => {
+  const theme = ready()
+  const setup = await testRender(
+    () => (
+      <box backgroundColor={theme.background} width="100%" height="100%">
+        <MarkdownText content={"        nested code\n\t\tsecond tab"} streaming={false} />
+      </box>
+    ),
+    { width: 60, height: 8 },
+  )
+  try {
+    await setup.renderOnce()
+    const frame = setup.captureCharFrame()
+    const nested = frame.split("\n").find((line) => line.includes("nested code"))
+    expect(nested).toBeDefined()
+    expect(nested?.startsWith("    nested code")).toBe(true)
+    expect(frame).toContain("second tab")
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
 test("heading depth changes the rendered style for ATX and setext headings", async () => {
   ready()
   for (const content of ["# Top\n\n### Deep", "Top\n===\n\nDeep\n---"]) {

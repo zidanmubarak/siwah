@@ -1097,12 +1097,24 @@ class DaemonRuntime:
     ) -> str | None:
         from ..core.subagents import question_attribution
 
+        attribution = question_attribution.get() or {}
+        attribution_fields = {
+            key: attribution[key]
+            for key in ("subagent", "session_id", "task_call_id")
+            if isinstance(attribution.get(key), str) and attribution.get(key)
+        }
         request = QuestionRequest(
             request_id=f"qst_{uuid.uuid4().hex}",
             tool_call_id=tool_call_id,
-            **question.model_dump(),
+            header=question.header,
+            question=question.question,
+            options=question.options,
+            multiple=question.multiple,
+            allow_custom=question.allow_custom,
+            subagent=attribution_fields.get("subagent"),
+            session_id=attribution_fields.get("session_id"),
+            task_call_id=attribution_fields.get("task_call_id"),
         )
-        attribution = question_attribution.get() or {}
         future: asyncio.Future[str | None] = asyncio.get_running_loop().create_future()
         entry = (request, future)
         self._questions[session_id] = entry

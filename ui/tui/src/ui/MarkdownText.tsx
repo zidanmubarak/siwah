@@ -523,7 +523,9 @@ function LineView(props: {
       marker: "marker",
     }
     if (props.code) {
-      return { ...normal, body: props.text.replace(/^( {4}|\t)/, ""), tone: "code" }
+      // markdownBlocks strips the single indentation prefix that makes a line
+      // code; keep any remaining indentation for nested code content.
+      return { ...normal, body: props.text, tone: "code" }
     }
     if (props.list === "continuation") return normal
     if (props.list === "bullet" || props.list === "task") {

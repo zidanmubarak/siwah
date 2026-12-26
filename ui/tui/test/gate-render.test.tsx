@@ -91,6 +91,39 @@ for (const layout of ["classic", "next"] as const) {
   })
 }
 
+test("permission panel and preview dialog sanitize untrusted escape sequences", async () => {
+  const store = ready()
+  store.permission({
+    sessionId: "gate-session",
+    requestId: "p-escape",
+    tool: "ba\u001b[31msh\u001b[0m",
+    kind: "bash",
+    preview: "$ run \u001b[32mok\u001b[0m\u001b]8;;https://x\u0007link\u001b]8;;\u0007",
+    choices: ["once", "deny"],
+  })
+  const ui = await testRender(() => <App store={store} initialize={false} layout="next" />, {
+    width: 100,
+    height: 30,
+  })
+  try {
+    await ui.renderOnce()
+    const frame = ui.captureCharFrame()
+    expect(frame).toContain("bash")
+    expect(frame).toContain("$ run oklink")
+    expect(frame).not.toContain("[31m")
+    expect(frame).not.toContain("[32m")
+    expect(frame).not.toContain("\u001b")
+    store.openDialog({ type: "permission-preview", preview: "full \u001b[31mred\u001b[0m" })
+    await ui.renderOnce()
+    const preview = ui.captureCharFrame()
+    expect(preview).toContain("full red")
+    expect(preview).not.toContain("[31m")
+    expect(preview).not.toContain("\u001b")
+  } finally {
+    ui.renderer.destroy()
+  }
+})
+
 test("permission preview disclosure stays inside the bounded panel", async () => {
   const store = ready()
   const lines = Array.from({ length: 12 }, (_, index) => `preview-line-${index + 1}`)

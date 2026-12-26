@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
   type Renderable,
+  RGBA,
   ScrollBoxRenderable,
   TextareaRenderable,
   TextRenderable,
@@ -19,7 +20,7 @@ import {
   TuiStore,
   type UiMessage,
 } from "../src/state"
-import { resolveTheme } from "../src/theme"
+import { overlayBackground, overlayBorderColor, resolveTheme } from "../src/theme"
 import { App } from "../src/ui/App"
 import { setActiveStore, setActiveTheme } from "../src/ui/context"
 import { parseUnifiedDiff } from "../src/ui/DiffView"
@@ -1119,10 +1120,33 @@ test("changes detail modal shows a back hint and header close returns to the fil
   }
 })
 
+function relativeLuminance(hex: string): number {
+  const value = hex.replace("#", "")
+  const full =
+    value.length === 3
+      ? value
+          .split("")
+          .map((part) => `${part}${part}`)
+          .join("")
+      : value
+  const channels = [0, 2, 4].map((offset) => {
+    const channel = Number.parseInt(full.slice(offset, offset + 2), 16) / 255
+    return channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
+  })
+  return 0.2126 * (channels[0] ?? 0) + 0.7152 * (channels[1] ?? 0) + 0.0722 * (channels[2] ?? 0)
+}
+
+function contrastRatio(first: string, second: string): number {
+  const a = relativeLuminance(first)
+  const b = relativeLuminance(second)
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
+}
+
 for (const themeName of ["mono", "terminal-native", "siwah-dark"] as const) {
-  test(`modal renders a visible border in ${themeName}`, async () => {
+  test(`modal renders a visible high-contrast border in ${themeName}`, async () => {
     const store = readyStore()
-    store.theme(resolveTheme(themeName, false))
+    const theme = resolveTheme(themeName, false)
+    store.theme(theme)
     store.openDialog({ type: "help" })
     const setup = await testRender(() => <App store={store} initialize={false} />, {
       width: 80,
@@ -1137,6 +1161,18 @@ for (const themeName of ["mono", "terminal-native", "siwah-dark"] as const) {
       expect(rows[modal.y]?.[modal.x + modal.width - 1]).toMatch(/[╮┐]/)
       expect(rows[modal.y + modal.height - 1]?.[modal.x]).toMatch(/[╰└]/)
       expect(rows[modal.y + 1]?.[modal.x]).toMatch(/[│|]/)
+      const border = overlayBorderColor(theme)
+      const spans = setup.captureSpans().lines.flatMap((line) => line.spans)
+      const borderSpan = spans.find((span) => /[╭┌]/.test(span.text))
+      expect(borderSpan).toBeDefined()
+      expect(borderSpan?.fg.equals(RGBA.fromHex(border))).toBe(true)
+      const surface = overlayBackground(theme)
+      if (surface) {
+        expect(contrastRatio(border, surface)).toBeGreaterThanOrEqual(3)
+      } else {
+        expect(contrastRatio(border, "#000000")).toBeGreaterThanOrEqual(3)
+        expect(contrastRatio(border, "#ffffff")).toBeGreaterThanOrEqual(3)
+      }
     } finally {
       setup.renderer.destroy()
     }

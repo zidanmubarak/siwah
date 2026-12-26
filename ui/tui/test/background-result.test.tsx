@@ -191,6 +191,110 @@ test("live message.start structured fields override envelope display metadata", 
   }
 })
 
+test("live unlinked background review renders a transient completion card without a transcript message", async () => {
+  const store = ready()
+  store.messages([
+    {
+      id: "answer",
+      role: "assistant",
+      content: "Parent answer.",
+      reasoning: "",
+      streaming: false,
+      createdAt: "2026-01-01T00:00:00Z",
+      toolCalls: [],
+      diffs: [],
+      reasoningOpen: false,
+    },
+  ])
+  const ui = await testRender(() => <App store={store} initialize={false} />, {
+    width: 100,
+    height: 32,
+  })
+  try {
+    await ui.renderOnce()
+    event(store, 1, "subagent.start", {
+      task_call_id: null,
+      session_id: "review-child",
+      subagent: "review",
+      description: "background review",
+    })
+    event(store, 2, "subagent.event", {
+      task_call_id: null,
+      session_id: "review-child",
+      subagent: "review",
+      event: "tool.start",
+      data: { name: "read_file", arguments_summary: "README.md" },
+    })
+    event(store, 3, "subagent.end", {
+      task_call_id: null,
+      session_id: "review-child",
+      subagent: "review",
+      status: "completed",
+      text: "Wrote \u001b[31mone lesson\u001b[0m for the session.",
+    })
+    await ui.renderOnce()
+    const frame = ui.captureCharFrame()
+    expect(frame).toContain("background review")
+    expect(frame).toContain("completed")
+    expect(frame).toContain("review-child")
+    expect(frame).toContain("Wrote one lesson for the session.")
+    expect(frame).not.toContain("[31m")
+    expect(frame).not.toContain("\u001b")
+    expect(store.messages()).toHaveLength(1)
+    expect(store.messages().some((message) => message.role === "system")).toBe(false)
+    const actor = store.backgroundActors()[0]
+    expect(actor?.text).toBe("Wrote one lesson for the session.")
+  } finally {
+    await ui.dispose()
+  }
+})
+
+test("failed unlinked background actors render their error in the completion card", async () => {
+  const store = ready()
+  store.messages([
+    {
+      id: "answer",
+      role: "assistant",
+      content: "Parent answer.",
+      reasoning: "",
+      streaming: false,
+      createdAt: "2026-01-01T00:00:00Z",
+      toolCalls: [],
+      diffs: [],
+      reasoningOpen: false,
+    },
+  ])
+  const ui = await testRender(() => <App store={store} initialize={false} />, {
+    width: 100,
+    height: 32,
+  })
+  try {
+    await ui.renderOnce()
+    event(store, 1, "subagent.start", {
+      task_call_id: null,
+      session_id: "review-error",
+      subagent: "review",
+      description: "background review",
+    })
+    event(store, 2, "subagent.end", {
+      task_call_id: null,
+      session_id: "review-error",
+      subagent: "review",
+      status: "error",
+      error: "review \u001b[31mexploded\u001b[0m",
+    })
+    await ui.renderOnce()
+    const frame = ui.captureCharFrame()
+    expect(frame).toContain("background review")
+    expect(frame).toContain("error")
+    expect(frame).toContain("Error: review exploded")
+    expect(frame).not.toContain("[31m")
+    expect(store.messages()).toHaveLength(1)
+  } finally {
+    await ui.dispose()
+  }
+})
+
 test("malformed background envelopes fall back to sanitized text", async () => {
   const store = ready()
   const malformed = `${HEADER}\n${INSTRUCTION}\n{"kind": "\x1b[31mbroken`

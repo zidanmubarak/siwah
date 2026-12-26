@@ -338,15 +338,34 @@ function isIdentifierContent(value: string): boolean {
 
 type ClosingMatch = { closeStart: number; afterClose: number }
 
-function findClosing(
-  value: string,
-  from: number,
-  end: number,
-  marker: string,
-  width: number,
-): ClosingMatch | null {
-  const stack: number[] = []
-  let cursor = from
+type DelimiterToken = {
+  start: number
+  run: number
+  width: number
+  canOpen: boolean
+  canClose: boolean
+  index: number
+  match?: DelimiterToken
+  leftover?: number
+}
+
+type MarkerTable = {
+  byStart: Map<number, DelimiterToken>
+  tokens: DelimiterToken[]
+  memo: Map<number, DelimiterToken | null>
+}
+
+type DelimiterMatcher = {
+  closeAt: (marker: string, start: number, width: number) => ClosingMatch | null
+}
+
+function buildDelimiterMatcher(value: string): DelimiterMatcher {
+  const tables = new Map<string, MarkerTable>()
+  for (const marker of ["*", "_", "~"]) {
+    tables.set(marker, { byStart: new Map(), tokens: [], memo: new Map() })
+  }
+  const end = value.length
+  let cursor = 0
   while (cursor < end) {
     const char = value[cursor] ?? ""
     if (char === "\\") {
@@ -376,41 +395,119 @@ function findClosing(
         continue
       }
     }
-    if (char !== marker) {
-      cursor += 1
-      continue
-    }
-    const run = countRun(value, cursor, end, marker)
-    const before = value[cursor - 1]
-    const after = value[cursor + run]
-    const opening = delimiterCanOpen(marker, before, after)
-    const closing = delimiterCanClose(marker, before, after)
-    if (closing) {
-      let available = run
-      while (stack.length > 0) {
-        const top = stack[stack.length - 1] ?? 0
-        if (available < top) break
-        stack.pop()
-        available -= top
+    const table = tables.get(char)
+    if (table) {
+      const run = countRun(value, cursor, end, char)
+      const before = value[cursor - 1]
+      const after = value[cursor + run]
+      const token: DelimiterToken = {
+        start: cursor,
+        run,
+        width: delimiterWidth(char, run),
+        canOpen: delimiterCanOpen(char, before, after),
+        canClose: delimiterCanClose(char, before, after),
+        index: table.tokens.length,
       }
-      if (stack.length === 0 && available >= width) {
-        return { closeStart: cursor + run - width, afterClose: cursor + run }
-      }
+      table.tokens.push(token)
+      table.byStart.set(cursor, token)
       cursor += run
       continue
     }
-    if (opening) {
-      const nested = delimiterWidth(marker, run)
-      if (nested > 0) stack.push(nested)
-    }
-    cursor += run
+    cursor += 1
   }
-  return null
+
+  // Match open-only delimiter runs once in a single left-to-right pass. Inside
+  // any closing scan, runs that can close are closers only; open-only runs are
+  // pushed below. A closer's leftover capacity after popping an opener is saved
+  // so nested scans can skip a whole matched pair in O(1).
+  for (const table of tables.values()) {
+    const stack: DelimiterToken[] = []
+    for (const token of table.tokens) {
+      if (token.canClose) {
+        let available = token.run
+        while (stack.length > 0) {
+          const top = stack[stack.length - 1]
+          if (!top || available < top.width) break
+          stack.pop()
+          available -= top.width
+          top.match = token
+          top.leftover = available
+        }
+      } else if (token.canOpen && token.width > 0) {
+        stack.push(token)
+      }
+    }
+  }
+
+  const effective = (table: MarkerTable, start: number, width: number): DelimiterToken | null => {
+    const key = (index: number) => index * 4 + width
+    const path: number[] = []
+    let index = start
+    let result: DelimiterToken | null = null
+    while (true) {
+      if (index >= table.tokens.length) {
+        result = null
+        break
+      }
+      const memoKey = key(index)
+      const cached = table.memo.get(memoKey)
+      if (cached !== undefined) {
+        result = cached
+        break
+      }
+      path.push(memoKey)
+      const token = table.tokens[index]
+      if (!token) {
+        result = null
+        break
+      }
+      if (token.canClose) {
+        if (token.run >= width) {
+          result = token
+          break
+        }
+        index += 1
+        continue
+      }
+      if (token.canOpen && token.width > 0) {
+        const match = token.match
+        if (!match) {
+          result = null
+          break
+        }
+        if ((token.leftover ?? 0) >= width) {
+          result = match
+          break
+        }
+        index = match.index + 1
+        continue
+      }
+      index += 1
+    }
+    for (const memoKey of path) table.memo.set(memoKey, result)
+    return result
+  }
+
+  return {
+    closeAt(marker, start, width) {
+      const table = tables.get(marker)
+      if (!table) return null
+      const opener = table.byStart.get(start)
+      if (!opener?.canOpen || opener.width === 0) return null
+      const closing = effective(table, opener.index + 1, width)
+      if (!closing) return null
+      return {
+        closeStart: closing.start + closing.run - width,
+        afterClose: closing.start + closing.run,
+      }
+    },
+  }
 }
 
 function parseRange(value: string, context: StyleContext): InlineSegment[] {
   const segments: InlineSegment[] = []
   let text = ""
+  let matcher: DelimiterMatcher | null = null
   const flush = () => {
     if (!text) return
     segments.push(textSegment(text, context))
@@ -506,7 +603,8 @@ function parseRange(value: string, context: StyleContext): InlineSegment[] {
         const before = value[index - 1]
         const after = value[index + run]
         if (delimiterCanOpen(char, before, after)) {
-          const closing = findClosing(value, index + run, value.length, char, width)
+          if (!matcher) matcher = buildDelimiterMatcher(value)
+          const closing = matcher.closeAt(char, index, width)
           if (closing) {
             const content = value.slice(index + width, closing.closeStart)
             const identifierDunder = char === "_" && width === 2 && isIdentifierContent(content)

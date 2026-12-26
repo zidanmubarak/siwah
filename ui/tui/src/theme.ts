@@ -6,6 +6,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { basename, join } from "node:path"
+import { RGBA } from "@opentui/core"
 
 export type BuiltinThemeName =
   | "siwah-dark"
@@ -61,14 +62,50 @@ export type Theme = {
   onWarning: ThemeColor
 }
 
-/** Overlays must erase underlying glyphs even when the terminal theme is transparent. */
+/** Themes that intentionally paint no foreground or background of their own. */
+export function isTerminalDefaultTheme(theme: Theme): boolean {
+  const transparent = (color: ThemeColor) => color === undefined || color === "transparent"
+  return transparent(theme.text) && transparent(theme.background)
+}
+
+/**
+ * Overlays use the panel surface when the theme defines one. Terminal-default
+ * themes keep the terminal background instead of guessing black/white because
+ * their default foreground may contrast with either terminal polarity.
+ */
 export function overlayBackground(
   theme: Theme,
   layer: "background" | "panel" | "panelAlt" = "panel",
-): string {
+): ThemeColor {
   const color = theme[layer]
-  if (color === undefined || color === "transparent") return theme.dark ? "#000000" : "#ffffff"
-  return color
+  if (color !== undefined && color !== "transparent") return color
+  if (isTerminalDefaultTheme(theme)) return undefined
+  return theme.dark ? "#000000" : "#ffffff"
+}
+
+/**
+ * Background for overlay boxes. Terminal-default themes still need an opaque
+ * fill to erase underlying glyphs, so use the terminal's own default background
+ * rather than guessing black or white.
+ */
+export function overlaySurface(
+  theme: Theme,
+  layer: "background" | "panel" | "panelAlt" = "panel",
+): string | RGBA {
+  const color = overlayBackground(theme, layer)
+  return color ?? RGBA.defaultBackground()
+}
+
+/** High-contrast modal boundary that works on both terminal polarities. */
+export function overlayBorderColor(theme: Theme): string {
+  const candidates =
+    overlayBackground(theme) === undefined
+      ? [theme.border, theme.borderFocus]
+      : [theme.borderFocus, theme.border]
+  for (const color of candidates) {
+    if (typeof color === "string" && color !== "transparent") return color
+  }
+  return "#888888"
 }
 
 const themes: Record<BuiltinThemeName, Theme> = {
@@ -429,8 +466,8 @@ const themes: Record<BuiltinThemeName, Theme> = {
     diffHunkBg: undefined,
     diffHunkText: undefined,
     diffMetaText: undefined,
-    onAccent: "#ffffff",
-    onWarning: "#ffffff",
+    onAccent: undefined,
+    onWarning: undefined,
   },
 }
 

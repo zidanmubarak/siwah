@@ -9,6 +9,7 @@ import type { PromptImage, TuiStore } from "../state"
 import type { Theme } from "../theme"
 import { clipCells, copyText, isQuickNote } from "../util"
 import { ActivityBar } from "./ActivityBar"
+import { BackgroundCompletions } from "./BackgroundCompletions"
 import {
   DimensionsContext,
   LayoutContext,
@@ -877,6 +878,7 @@ function Shell(props: { layout: TuiLayout }) {
                   )
                 }}
               </Index>
+              <BackgroundCompletions />
               <RunNotice />
             </scrollbox>
           </Show>

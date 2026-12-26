@@ -72,12 +72,12 @@ Environment:
   prompt and Ctrl+R opens the full history;
   `/` fuzzy command palette; `@` workspace file completion;
   `!` direct shell; `#` quick memory note; Tab build/plan; Ctrl+P command palette;
-  Ctrl+R history; Esc dismisses an inline picker without clearing the draft,
-  then clears a selection or draft on the next press; double Esc within 500 ms
-  opens rewind only with an open session and no active picker, draft, dialog,
-  permission, or question. Ctrl+C copies a transcript or prompt
-  selection and never exits. Use `/quit` to exit siwah. Click a tool card header
-  to expand or collapse it.
+  Ctrl+R history. Esc cancels an active run while keeping the draft, dismisses
+  an inline picker without clearing the draft, or clears a selection/draft on
+  subsequent presses. Double Esc within 500 ms opens rewind only when idle with
+  an open session and no active picker, draft, dialog, permission, or question.
+  Ctrl+C copies a transcript or prompt selection and never exits. Use `/quit`
+  to exit siwah. Click a tool card header to expand or collapse it.
 - Image paste: Ctrl+V, Cmd+V, or Ctrl+Shift+V reads the host clipboard when the
   terminal forwards it; binary image paste and pasted image paths also work. If
   the terminal intercepts the shortcut, run `/paste-image` or paste the image
@@ -132,18 +132,25 @@ Environment:
   `ivory-light`, `classic-navy`, `tokyo-night`, `solarized`,
   `terminal-native`, and `mono`. The document layout defaults to `obsidian-dark`
   when no theme is configured. Information always has a text or symbol channel,
-  not only color. Built-in palettes meet WCAG AA contrast for text, syntax,
-  Markdown, diff, selection, and badge pairs; 256/16-color terminals get
-  palette-approximated colors that keep diff/selection surfaces distinct and
-  foregrounds readable; `mono` and `terminal-native` leave default text,
-  background, and surface colors to the terminal. `NO_COLOR` selects `mono`.
+  not only color. Concrete built-in palettes meet WCAG AA contrast for text,
+  syntax, Markdown, diff, selection, and badge pairs, and modal borders use a
+  boundary color at 3:1 or more against their surface; 256/16-color terminals
+  get palette-approximated colors that keep diff/selection surfaces distinct
+  and foregrounds readable. `mono` and `terminal-native` leave default text,
+  background, and surface colors to the terminal; `mono` badges use inverse
+  terminal-default text and overlays in both themes use terminal-default fills,
+  so contrast follows the terminal's own palette rather than assuming a dark
+  background. `NO_COLOR` selects `mono`.
 - Subagents and background work: child activity is linked to its originating
   `task` or `team` call, labeled with the child description, and keeps a bounded
   trace (nested tools, messages, jobs, progress, errors, and permission/question
   events). Hydrated `tool_activity` snapshots restore descriptions, start order,
-  and traces; unlinked background actors are tracked separately. Completed
-  background results render as structured cards, and the activity bar shows a
-  summary of active background work while idle.
+  traces, and child permission/question attribution. Unlinked background actors
+  are tracked separately; completed ones (such as background review) render
+  transient sanitized completion cards in the transcript without adding a
+  persisted transcript message. Persisted background results render as
+  structured cards, and the activity bar shows a summary of active background
+  work while idle.
 
 `/skills` lists harness skills and opens their full body; `/memory` shows user,
 project, and quick memory; `/init` creates `<repo>/.siwah/project.md`; and `#`

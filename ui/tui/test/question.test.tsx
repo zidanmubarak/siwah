@@ -177,6 +177,35 @@ test("child-attributed questions populate attribution and record waiting/answere
   expect(child()?.trace).toContain("[resolved] question")
 })
 
+test("question panel sanitizes untrusted escape sequences in its text", async () => {
+  const store = ready()
+  event(store, 1, "question.request", {
+    ...question,
+    header: "Head\u001b[31mH",
+    question: "Pick \u001b[32mthis",
+    options: [{ label: "Alpha\u001b[33mA", description: "Desc\u001b[34mD" }, { label: "Beta" }],
+  })
+  const ui = await testRender(() => <App store={store} initialize={false} />, {
+    width: 80,
+    height: 29,
+  })
+  try {
+    await ui.renderOnce()
+    const frame = ui.captureCharFrame()
+    expect(frame).toContain("HeadH")
+    expect(frame).toContain("Pick this")
+    expect(frame).toContain("AlphaA")
+    expect(frame).toContain("DescD")
+    expect(frame).not.toContain("[31m")
+    expect(frame).not.toContain("[32m")
+    expect(frame).not.toContain("[33m")
+    expect(frame).not.toContain("[34m")
+    expect(frame).not.toContain("\u001b")
+  } finally {
+    await ui.dispose()
+  }
+})
+
 test("multi-select questions toggle choices and submit newline-joined answers", async () => {
   const store = ready()
   const answers: (string | null)[] = []

@@ -731,6 +731,11 @@ async def test_child_ask_user_question_events_carry_attribution(
         assert asked.data["task_call_id"] == parent_call.data["tool_call_id"]
         child_session_id = asked.data["session_id"]
         assert isinstance(child_session_id, str) and child_session_id != session.id
+        pending = runtime.pending_question(session.id)
+        assert pending is not None
+        assert pending.subagent == "asker"
+        assert pending.session_id == child_session_id
+        assert pending.task_call_id == parent_call.data["tool_call_id"]
         assert runtime.answer_question(session.id, asked.data["request_id"], "Yes")
         resolved = await _wait_event(runtime, session.id, "question.resolved")
         assert resolved.data["request_id"] == asked.data["request_id"]

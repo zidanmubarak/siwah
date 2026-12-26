@@ -41,7 +41,12 @@ import { type BackgroundResultDisplay, parseBackgroundResult } from "./backgroun
 import { renderCommandBody } from "./commands"
 import { saveTheme } from "./config"
 import { toastDuration } from "./flow"
-import { boundTail, sanitizeTerminalText } from "./terminalText"
+import {
+  boundTail,
+  createTerminalStreamSanitizer,
+  sanitizeTerminalText,
+  type TerminalStreamSanitizer,
+} from "./terminalText"
 import { resolveTheme, type Theme, type ThemeColor, type ThemeName } from "./theme"
 import { contextPercentLabel } from "./ui/pulse"
 import { MAX_LIVE_PROGRESS_CHARS } from "./ui/toolOutput"
@@ -75,6 +80,8 @@ export type BackgroundActor = {
   status: "running" | "completed" | "error" | "cancelled"
   activity: string
   trace?: string
+  text?: string
+  error?: string
 }
 
 type BackgroundJobProgress = {
@@ -291,6 +298,22 @@ function liveBackground(
   }
 }
 
+const MAX_BACKGROUND_ACTOR_RESULT = 4_000
+const MAX_BACKGROUND_ACTOR_ERROR = 1_000
+const MAX_COMPLETED_BACKGROUND_ACTORS = 4
+
+function boundedBackgroundActorText(value: unknown, maxChars: number): string | undefined {
+  const clean = sanitizeTerminalText(text(value)).trim()
+  return clean ? clean.slice(0, maxChars) : undefined
+}
+
+function trimCompletedBackgroundActors(actors: BackgroundActor[]): BackgroundActor[] {
+  const completed = actors.filter((actor) => actor.status !== "running")
+  if (completed.length <= MAX_COMPLETED_BACKGROUND_ACTORS) return actors
+  const keep = new Set(completed.slice(-MAX_COMPLETED_BACKGROUND_ACTORS).map((actor) => actor.id))
+  return actors.filter((actor) => actor.status === "running" || keep.has(actor.id))
+}
+
 function runEndTitle(reason: string): string {
   switch (reason) {
     case "error":
@@ -373,6 +396,7 @@ export class TuiStore {
   readonly draftTarget = callableSignal({ id: "", carry: false })
   readonly runPhase = callableSignal<{ label: string; since: number } | null>(null)
   private readonly drafts = new Map<string, string>()
+  private readonly progressSanitizers = new Map<string, TerminalStreamSanitizer>()
 
   private selectDraft(id: string, carry = false): void {
     const previous = this.draftTarget().id
@@ -581,6 +605,7 @@ export class TuiStore {
     if (this.streamTimer !== null) clearTimeout(this.streamTimer)
     this.streamTimer = null
     this.streamBuffers.clear()
+    this.progressSanitizers.clear()
     this.lastSeq = 0
     this.seenEventIds.clear()
     this.session(null)
@@ -1875,6 +1900,21 @@ export class TuiStore {
     this.question(question)
   }
 
+  private pendingQuestionState(sessionId: string, question: QuestionRequest): QuestionState {
+    const { subagent, session_id, task_call_id, ...base } = question
+    const activeId = this.session()?.id
+    const child = typeof session_id === "string" ? session_id : ""
+    const childSessionId = child && child !== activeId ? child : undefined
+    return {
+      ...base,
+      options: base.options ?? [],
+      sessionId,
+      ...(typeof subagent === "string" && subagent ? { subagent } : {}),
+      ...(childSessionId ? { childSessionId } : {}),
+      ...(typeof task_call_id === "string" && task_call_id ? { taskCallId: task_call_id } : {}),
+    }
+  }
+
   private async hydrateQuestion(sessionId: string): Promise<void> {
     if (!this.api) return
     const current = this.scope()
@@ -1882,9 +1922,7 @@ export class TuiStore {
     try {
       const question = await this.api.pendingQuestion(sessionId)
       if (current() && this.questionRevision === revision) {
-        this.setQuestion(
-          question ? { ...question, options: question.options ?? [], sessionId } : null,
-        )
+        this.setQuestion(question ? this.pendingQuestionState(sessionId, question) : null)
       }
     } catch {
       // An older daemon can reject this endpoint; its event stream remains usable.
@@ -2010,6 +2048,7 @@ export class TuiStore {
       this.streamTimer = null
     }
     this.streamBuffers.clear()
+    this.progressSanitizers.clear()
     for (const timer of this.toastTimers.values()) clearTimeout(timer)
     this.toastTimers.clear()
   }
@@ -2716,6 +2755,7 @@ export class TuiStore {
           this.messages().some((message) => message.toolCalls.some((call) => call.id === tool.id))
         )
           break
+        this.progressSanitizers.delete(tool.id)
         const messageId = text(data.message_id) || this.activeMessage()?.id || `tool_${tool.id}`
         this.updateMessage(messageId, (message) => ({
           ...message,
@@ -2733,8 +2773,16 @@ export class TuiStore {
         break
       }
       case "tool.progress": {
-        const chunk = sanitizeTerminalText(text(data.chunk))
-        this.updateTool(text(data.tool_call_id), (tool) => ({
+        const id = text(data.tool_call_id)
+        if (!id) break
+        let sanitizer = this.progressSanitizers.get(id)
+        if (!sanitizer) {
+          sanitizer = createTerminalStreamSanitizer()
+          this.progressSanitizers.set(id, sanitizer)
+        }
+        const chunk = sanitizer.push(text(data.chunk))
+        if (!chunk) break
+        this.updateTool(id, (tool) => ({
           ...tool,
           output: boundTail(tool.output + chunk, MAX_LIVE_PROGRESS_CHARS),
         }))
@@ -2742,6 +2790,7 @@ export class TuiStore {
       }
       case "tool.end": {
         const id = text(data.tool_call_id)
+        if (id) this.progressSanitizers.delete(id)
         const finish = (tool: ToolView): ToolView => ({
           ...tool,
           status:
@@ -3334,6 +3383,8 @@ export class TuiStore {
           const existing = current.find((actor) => actor.id === childId)
           if (existing && existing.status !== "running") return current
           const actorDescription = description || existing?.description
+          const resultText = boundedBackgroundActorText(data.text, MAX_BACKGROUND_ACTOR_RESULT)
+          const resultError = boundedBackgroundActorText(data.error, MAX_BACKGROUND_ACTOR_ERROR)
           const nextActor: BackgroundActor = {
             id: childId,
             startSeq: snapshotStart ?? existing?.startSeq ?? seq,
@@ -3342,10 +3393,17 @@ export class TuiStore {
             status,
             activity: sanitizeTerminalText(activity || existing?.activity || "Working"),
             trace: nextTrace(existing?.trace),
+            ...(resultText ? { text: resultText } : existing?.text ? { text: existing.text } : {}),
+            ...(resultError
+              ? { error: resultError }
+              : existing?.error
+                ? { error: existing.error }
+                : {}),
           }
-          return existing
+          const next = existing
             ? current.map((actor) => (actor.id === childId ? nextActor : actor))
             : [...current, nextActor]
+          return trimCompletedBackgroundActors(next)
         })
         return
       }
@@ -3377,6 +3435,13 @@ export class TuiStore {
           ),
         }
       })
+    } else if (
+      type === "permission.request" ||
+      type === "permission.resolved" ||
+      type === "question.request" ||
+      type === "question.resolved"
+    ) {
+      this.applyAttributionSnapshot(type, data, seq)
     } else if (type === "job.started" || type === "job.progress" || type === "job.completed") {
       const callId = text(data.tool_call_id)
       const jobId = text(data.id)
@@ -3410,6 +3475,90 @@ export class TuiStore {
             },
       )
     }
+  }
+
+  private applyAttributionSnapshot(type: string, data: Record<string, unknown>, seq: number): void {
+    const childId = text(data.session_id)
+    if (!childId) return
+    const taskId = text(data.task_call_id)
+    const description = sanitizeTerminalText(text(data.description))
+    const name = sanitizeTerminalText(text(data.subagent, "Subagent"))
+    const rawStart = data.start_seq
+    const snapshotStart =
+      typeof rawStart === "number" && Number.isFinite(rawStart) ? rawStart : undefined
+    const snapshotTrace = text(data.trace)
+    const trace = snapshotTrace ? boundedActorText(actorText(snapshotTrace)) : undefined
+    const activity = sanitizeTerminalText(
+      text(data.activity) ||
+        (type === "permission.request"
+          ? "Waiting for permission"
+          : type === "question.request"
+            ? "Waiting for answer"
+            : "Working"),
+    )
+    const rawStatus = text(data.status)
+    const status: ChildProgress["status"] =
+      rawStatus === "completed" || rawStatus === "cancelled" || rawStatus === "error"
+        ? rawStatus
+        : "running"
+    const resultText = boundedBackgroundActorText(data.text, MAX_BACKGROUND_ACTOR_RESULT)
+    const resultError = boundedBackgroundActorText(data.error, MAX_BACKGROUND_ACTOR_ERROR)
+    if (!taskId) {
+      this.backgroundActors((current) => {
+        const existing = current.find((actor) => actor.id === childId)
+        const nextActor: BackgroundActor = {
+          id: childId,
+          startSeq: snapshotStart ?? existing?.startSeq ?? seq,
+          name: name || existing?.name || "Subagent",
+          ...(description || existing?.description
+            ? { description: description || existing?.description }
+            : {}),
+          status: existing && existing.status !== "running" ? existing.status : status,
+          activity: activity || existing?.activity || "Working",
+          ...(trace ? { trace } : existing?.trace ? { trace: existing.trace } : {}),
+          ...(resultText ? { text: resultText } : existing?.text ? { text: existing.text } : {}),
+          ...(resultError
+            ? { error: resultError }
+            : existing?.error
+              ? { error: existing.error }
+              : {}),
+        }
+        const next = existing
+          ? current.map((actor) => (actor.id === childId ? nextActor : actor))
+          : [...current, nextActor]
+        return trimCompletedBackgroundActors(next)
+      })
+      return
+    }
+    this.updateTool(taskId, (call) => {
+      const children = call.children ?? []
+      const current = children.find((child) => child.id === childId)
+      if (current && (current.seq >= seq || current.status !== "running")) return call
+      const next: ChildProgress = {
+        id: childId,
+        seq,
+        startSeq: snapshotStart ?? current?.startSeq ?? seq,
+        name: name || current?.name || "Subagent",
+        ...(description || current?.description
+          ? { description: description || current?.description }
+          : {}),
+        status: current?.status === "running" ? "running" : status,
+        activity: activity || current?.activity || "Working",
+        ...(trace ? { trace } : current?.trace ? { trace: current.trace } : {}),
+      }
+      const replaced = current
+        ? children.map((child) => (child.id === childId ? next : child))
+        : [...children, next]
+      return {
+        ...call,
+        children: [...replaced].sort(
+          (left, right) =>
+            left.startSeq - right.startSeq ||
+            left.seq - right.seq ||
+            left.id.localeCompare(right.id),
+        ),
+      }
+    })
   }
 
   private updateTool(id: string, update: (tool: ToolView) => ToolView): void {

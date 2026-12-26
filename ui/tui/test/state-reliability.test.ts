@@ -648,6 +648,31 @@ test("unlinked subagent events update background actors instead of being dropped
   })
 })
 
+test("unlinked background actor results are sanitized and bounded", () => {
+  const store = ready()
+  event(store, 1, "subagent.start", {
+    task_call_id: null,
+    session_id: "review-child",
+    subagent: "review",
+    description: "background review",
+  })
+  event(store, 2, "subagent.end", {
+    task_call_id: null,
+    session_id: "review-child",
+    subagent: "review",
+    status: "error",
+    error: "\u001b[31mboom\u001b[0m".padEnd(2_000, "!"),
+    text: `\u001b[32m${"x".repeat(5_000)}`,
+  })
+  const actor = store.backgroundActors()[0]
+  expect(actor?.text?.length).toBeLessThanOrEqual(4_000)
+  expect(actor?.error?.length).toBeLessThanOrEqual(1_000)
+  expect(actor?.text?.startsWith("x")).toBe(true)
+  expect(actor?.error?.startsWith("boom")).toBe(true)
+  expect(actor?.text).not.toContain("\u001b")
+  expect(actor?.error).not.toContain("\u001b")
+})
+
 test("child-attributed permissions populate attribution and record child trace", () => {
   const store = ready()
   event(store, 1, "message.start", { message_id: "m", role: "assistant" })
@@ -786,6 +811,93 @@ test("hydrating tool activity seeds child and unlinked traces from snapshots in 
       trace: "[start] background review\n",
     },
   ])
+})
+
+test("reconnect hydration restores child permission/question traces and pending question attribution", async () => {
+  const linked = { task_call_id: "delegate", session_id: "child", subagent: "explore" }
+  const unlinked = { task_call_id: null, session_id: "review-child", subagent: "review" }
+  const store = ready({
+    session: async () =>
+      session("a", {
+        status: "running",
+        last_event_seq: 10,
+        metadata: {
+          tool_activity: [
+            {
+              seq: 8,
+              type: "question.request",
+              data: {
+                ...linked,
+                description: "Inspect parser",
+                start_seq: 2,
+                activity: "Waiting for answer",
+                trace: "[start] Inspect parser\n[waiting] question: Confirm · Proceed?\n",
+              },
+            },
+            {
+              seq: 7,
+              type: "permission.request",
+              data: {
+                ...unlinked,
+                description: "background review",
+                start_seq: 1,
+                activity: "Waiting for permission",
+                trace: "[start] background review\n[waiting] permission: bash · pytest -q\n",
+              },
+            },
+          ],
+        },
+      }),
+    messages: async () => ({
+      messages: [
+        {
+          id: "answer",
+          role: "assistant",
+          content: "",
+          created_at: "",
+          tool_calls: [{ id: "delegate", name: "task", arguments: {} }],
+          tool_outputs: { delegate: "delegated" },
+        },
+      ],
+    }),
+    pendingQuestion: async () => ({
+      request_id: "q-child",
+      question: "Proceed?",
+      header: "Confirm",
+      options: [],
+      multiple: false,
+      allow_custom: true,
+      subagent: "explore",
+      session_id: "child",
+      task_call_id: "delegate",
+    }),
+  })
+  await store.openSession("a")
+  const child = store.messages()[0]?.toolCalls[0]?.children?.[0]
+  expect(child).toMatchObject({
+    id: "child",
+    startSeq: 2,
+    description: "Inspect parser",
+    status: "running",
+    activity: "Waiting for answer",
+  })
+  expect(child?.trace).toContain("[waiting] question: Confirm · Proceed?")
+  expect(store.backgroundActors()).toMatchObject([
+    {
+      id: "review-child",
+      startSeq: 1,
+      description: "background review",
+      status: "running",
+      activity: "Waiting for permission",
+    },
+  ])
+  expect(store.backgroundActors()[0]?.trace).toContain("[waiting] permission: bash · pytest -q")
+  expect(store.question()).toMatchObject({
+    request_id: "q-child",
+    subagent: "explore",
+    childSessionId: "child",
+    taskCallId: "delegate",
+  })
 })
 
 test("cancellation settles running child, job, and background actor display states", () => {

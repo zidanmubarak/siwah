@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import type { EventEnvelope } from "../src/api/client"
 import { hydrateMessages, TuiStore } from "../src/state"
-import { boundTail, sanitizeTerminalText } from "../src/terminalText"
+import { boundTail, createTerminalStreamSanitizer, sanitizeTerminalText } from "../src/terminalText"
 import { terminalStatus } from "../src/ui/terminalTool"
 import { formatToolOutput, MAX_LIVE_PROGRESS_CHARS } from "../src/ui/toolOutput"
 
@@ -72,6 +72,42 @@ test("sanitizeTerminalText removes OSC, CSI and controls while keeping layout wh
   expect(boundTail("abcdef", 3)).toBe("def")
   expect(boundTail("abc", 10)).toBe("abc")
   expect(boundTail("abc", 0)).toBe("")
+})
+
+test("streaming sanitizer carries split CSI and OSC sequences across chunks", () => {
+  const sanitizer = createTerminalStreamSanitizer()
+  expect(sanitizer.push("plain \u001b[3")).toBe("plain ")
+  expect(sanitizer.push("1mred\u001b[0")).toBe("red")
+  expect(sanitizer.push("m done")).toBe(" done")
+  expect(sanitizer.push("\u001b]8;;https://")).toBe("")
+  expect(sanitizer.push("x\u0007link\u001b]8;;")).toBe("link")
+  expect(sanitizer.push("\u001b\\ tail")).toBe(" tail")
+})
+
+test("tool.progress sanitizes escape sequences split across events per tool", () => {
+  const store = new TuiStore()
+  const push = (seq: number, type: string, data: Record<string, unknown>) =>
+    internal(store).handleEvent({ seq, type, data })
+  push(1, "tool.start", {
+    message_id: "msg",
+    tool_call_id: "call-a",
+    name: "bash",
+    arguments_summary: "a",
+  })
+  push(2, "tool.start", {
+    message_id: "msg",
+    tool_call_id: "call-b",
+    name: "bash",
+    arguments_summary: "b",
+  })
+  push(3, "tool.progress", { tool_call_id: "call-a", chunk: "a\u001b[3" })
+  push(4, "tool.progress", { tool_call_id: "call-b", chunk: "b\u001b]8;;https://" })
+  push(5, "tool.progress", { tool_call_id: "call-a", chunk: "1mred" })
+  push(6, "tool.progress", { tool_call_id: "call-b", chunk: "x\u0007link" })
+  push(7, "tool.progress", { tool_call_id: "call-b", chunk: "\u001b]8;;\u001b\\done" })
+  const tools = store.messages()[0]?.toolCalls ?? []
+  expect(tools.find((tool) => tool.id === "call-a")?.output).toBe("ared")
+  expect(tools.find((tool) => tool.id === "call-b")?.output).toBe("blinkdone")
 })
 
 test("tool status glyphs are distinct", () => {

@@ -1929,6 +1929,42 @@
             "title": "Request Id",
             "type": "string"
           },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Child subagent session ID when a child asked the question.",
+            "title": "Session Id"
+          },
+          "subagent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Child subagent name when a child asked the question.",
+            "title": "Subagent"
+          },
+          "task_call_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Parent task tool call ID for a child subagent question.",
+            "title": "Task Call Id"
+          },
           "tool_call_id": {
             "anyOf": [
               {

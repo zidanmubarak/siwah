@@ -1,7 +1,7 @@
 import { TextAttributes } from "@opentui/core"
 import { For, Show } from "solid-js"
 import { toastGeometry } from "../flow"
-import { overlayBackground } from "../theme"
+import { overlaySurface } from "../theme"
 import { useDimensions, useStore, useTheme } from "./context"
 
 const symbols = { success: "✓", info: "i", warning: "!", error: "×" } as const
@@ -43,7 +43,7 @@ export function ToastStack(props: { bottom?: number } = {}) {
                 id={`toast-${toast.id}`}
                 width="100%"
                 minWidth={0}
-                backgroundColor={overlayBackground(theme, "panel")}
+                backgroundColor={overlaySurface(theme, "panel")}
                 paddingX={1}
                 flexDirection="row"
                 gap={1}

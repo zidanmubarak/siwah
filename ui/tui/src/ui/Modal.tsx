@@ -1,7 +1,7 @@
 import { type ScrollBoxRenderable, TextAttributes } from "@opentui/core"
 import { useKeyboard } from "@opentui/solid"
 import { createMemo, type JSX, Show } from "solid-js"
-import { overlayBackground } from "../theme"
+import { overlayBorderColor, overlaySurface } from "../theme"
 import { clipCells } from "../util"
 
 import { useDimensions, useLayout, useStore, useTheme } from "./context"
@@ -59,7 +59,7 @@ export function Modal(props: {
         height="100%"
         zIndex={99}
         onMouseDown={(event) => event.stopPropagation()}
-        backgroundColor={overlayBackground(theme, "background")}
+        backgroundColor={overlaySurface(theme, "background")}
       />
       <box
         position="absolute"
@@ -71,8 +71,8 @@ export function Modal(props: {
         zIndex={100}
         border
         borderStyle="rounded"
-        borderColor={theme.border}
-        backgroundColor={overlayBackground(theme)}
+        borderColor={overlayBorderColor(theme)}
+        backgroundColor={overlaySurface(theme)}
         flexDirection="column"
         paddingX={bounds().paddingX}
       >

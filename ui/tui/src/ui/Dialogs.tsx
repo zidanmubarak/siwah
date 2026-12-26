@@ -21,7 +21,8 @@ import {
 } from "../api/client"
 import { fuzzyMatch, helpText } from "../commands"
 import type { DialogState, Effort, UiMessage } from "../state"
-import { availableThemesFor, overlayBackground, resolveTheme, type ThemeName } from "../theme"
+import { sanitizeTerminalText } from "../terminalText"
+import { availableThemesFor, overlaySurface, resolveTheme, type ThemeName } from "../theme"
 import {
   clipCells,
   ellipsis,
@@ -534,7 +535,7 @@ export function DialogHost(
         return (
           <Modal title="permission request · read only" width={90} height={26}>
             <text fg={theme.text} wrapMode="word">
-              {current.preview}
+              {sanitizeTerminalText(current.preview)}
             </text>
           </Modal>
         )
@@ -765,7 +766,7 @@ function ListDialog(props: {
         <Show when={props.searchable} fallback={null}>
           <box
             flexDirection="row"
-            backgroundColor={overlayBackground(theme, "panelAlt")}
+            backgroundColor={overlaySurface(theme, "panelAlt")}
             paddingX={1}
             gap={1}
             height={1}
@@ -916,8 +917,8 @@ function ThemeDialog(props: { onClose: () => void }) {
 function ThemePreview(props: { name: string; workspace: string }) {
   const theme = createMemo(() => resolveTheme(props.name, undefined, props.workspace))
   return (
-    <box backgroundColor={overlayBackground(theme(), "background")} paddingX={1}>
-      <text fg={theme().text} bg={overlayBackground(theme(), "panelAlt")} wrapMode="none">
+    <box backgroundColor={overlaySurface(theme(), "background")} paddingX={1}>
+      <text fg={theme().text} bg={overlaySurface(theme(), "panelAlt")} wrapMode="none">
         › User message
       </text>
       <text fg={theme().text} wrapMode="none">

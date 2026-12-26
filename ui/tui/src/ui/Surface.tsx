@@ -1,6 +1,6 @@
 import { TextAttributes } from "@opentui/core"
 import type { JSX } from "solid-js"
-import { overlayBackground } from "../theme"
+import { overlaySurface } from "../theme"
 import { useTheme } from "./context"
 
 export function SectionLabel(props: { children: JSX.Element }) {
@@ -35,7 +35,7 @@ export function Notice(props: { children: JSX.Element; warning?: boolean }) {
   const theme = useTheme()
   return (
     <box
-      backgroundColor={overlayBackground(theme, "panelAlt")}
+      backgroundColor={overlaySurface(theme, "panelAlt")}
       border={props.warning ? ["left"] : []}
       borderColor={theme.warning}
       paddingX={1}

@@ -155,6 +155,70 @@ async def test_tool_activity_retains_unlinked_subagents_and_first_seen_order():
     assert "[completed]" in review["trace"]
 
 
+async def test_tool_activity_records_child_permission_and_question_trace():
+    bus = EventBus("parent", retention=20)
+    linked = {"task_call_id": "task", "session_id": "child", "subagent": "explore"}
+    await bus.publish("subagent.start", {**linked, "description": "Inspect parser"})
+    await bus.publish(
+        "permission.request",
+        {
+            **linked,
+            "request_id": "perm-1",
+            "tool_call_id": "call",
+            "tool": "bash",
+            "kind": "bash",
+            "preview": "pytest  -q",
+            "choices": ["once", "deny"],
+        },
+    )
+    await bus.publish(
+        "permission.resolved",
+        {**linked, "request_id": "perm-1", "decision": "once"},
+    )
+    await bus.publish(
+        "question.request",
+        {
+            **linked,
+            "request_id": "qst-1",
+            "header": "Confirm",
+            "question": "Proceed?",
+            "options": [],
+            "multiple": False,
+            "allow_custom": True,
+        },
+    )
+    await bus.publish(
+        "question.resolved",
+        {**linked, "request_id": "qst-1", "reason": "answered"},
+    )
+    # Parent-owned requests do not get attributed to a child tool card.
+    await bus.publish(
+        "permission.request",
+        {
+            "request_id": "perm-parent",
+            "session_id": "parent",
+            "tool": "bash",
+            "kind": "bash",
+            "preview": "pytest -q",
+            "choices": ["once", "deny"],
+        },
+    )
+    items = bus.tool_activity()
+    assert len(items) == 1
+    assert items[0]["type"] == "question.resolved"
+    data = items[0]["data"]
+    assert data["task_call_id"] == "task"
+    assert data["session_id"] == "child"
+    assert data["start_seq"] == 1
+    assert data["activity"] == "Working"
+    assert "trace" in data
+    trace = data["trace"]
+    assert "[waiting] permission: bash · pytest -q" in trace
+    assert "[resolved] permission · once" in trace
+    assert "[waiting] question: Confirm · Proceed?" in trace
+    assert "[resolved] question · answered" in trace
+
+
 async def test_subagent_tool_activity_trace_is_bounded():
     bus = EventBus("session", retention=10)
     child = {"task_call_id": "task", "session_id": "child", "subagent": "explore"}

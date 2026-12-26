@@ -1684,6 +1684,21 @@ export interface components {
       question: string
       /** Request Id */
       request_id: string
+      /**
+       * Session Id
+       * @description Child subagent session ID when a child asked the question.
+       */
+      session_id?: string | null
+      /**
+       * Subagent
+       * @description Child subagent name when a child asked the question.
+       */
+      subagent?: string | null
+      /**
+       * Task Call Id
+       * @description Parent task tool call ID for a child subagent question.
+       */
+      task_call_id?: string | null
       /** Tool Call Id */
       tool_call_id?: string | null
     }

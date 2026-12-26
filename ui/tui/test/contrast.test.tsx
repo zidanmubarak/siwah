@@ -1,8 +1,15 @@
 import { expect, test } from "bun:test"
-import { RGBA } from "@opentui/core"
+import { RGBA, TextAttributes } from "@opentui/core"
 import { testRender } from "@opentui/solid"
 import { TuiStore, type UiMessage } from "../src/state"
-import { type BuiltinThemeName, baseTheme, resolveTheme, type ThemeColor } from "../src/theme"
+import {
+  type BuiltinThemeName,
+  baseTheme,
+  overlayBackground,
+  overlayBorderColor,
+  resolveTheme,
+  type ThemeColor,
+} from "../src/theme"
 import { setActiveStore, setActiveTheme } from "../src/ui/context"
 import { MessageView } from "../src/ui/MessageView"
 import { PromptBox } from "../src/ui/PromptBox"
@@ -190,15 +197,17 @@ test("built-in concrete palettes satisfy computed WCAG AA contrasts", () => {
   }
 })
 
-test("mono badge foregrounds remain readable against the dark terminal default", async () => {
+test("mono badges omit fixed colors and use reverse attributes instead of assuming a dark terminal", async () => {
   const store = new TuiStore()
   const theme = resolveTheme("mono", false)
   store.theme(theme)
   store.permissionMode("yolo")
   setActiveStore(store)
   setActiveTheme(theme)
-  const badgeForeground = concrete(theme.onWarning, "onWarning")
-  expect(ratio(badgeForeground, "#000000")).toBeGreaterThanOrEqual(4.5)
+  expect(theme.onWarning).toBeUndefined()
+  expect(theme.warning).toBeUndefined()
+  expect(theme.onAccent).toBeUndefined()
+  expect(theme.accentAlt).toBeUndefined()
   const setup = await testRender(
     () => (
       <PromptBox
@@ -216,9 +225,29 @@ test("mono badge foregrounds remain readable against the dark terminal default",
     const spans = setup.captureSpans().lines.flatMap((line) => line.spans)
     const badge = spans.find((span) => span.text.includes("AUTO"))
     expect(badge).toBeDefined()
-    expect(badge?.fg.equals(RGBA.fromHex(badgeForeground))).toBe(true)
+    expect((badge?.attributes ?? 0) & TextAttributes.INVERSE).toBe(TextAttributes.INVERSE)
   } finally {
     setup.renderer.destroy()
+  }
+})
+
+test("terminal-default overlays keep terminal surfaces and both-polarity border contrast", () => {
+  for (const name of ["mono", "terminal-native"] as const) {
+    const theme = baseTheme(name)
+    expect(overlayBackground(theme, "background")).toBeUndefined()
+    expect(overlayBackground(theme, "panel")).toBeUndefined()
+    expect(overlayBackground(theme, "panelAlt")).toBeUndefined()
+    const border = overlayBorderColor(theme)
+    expect(ratio(border, "#000000")).toBeGreaterThanOrEqual(3)
+    expect(ratio(border, "#ffffff")).toBeGreaterThanOrEqual(3)
+  }
+  for (const name of builtins) {
+    const theme = baseTheme(name)
+    if (theme.panel === undefined) continue
+    const panel = concrete(theme.panel, "panel")
+    expect(overlayBackground(theme, "background")).toBe(concrete(theme.background, "background"))
+    expect(overlayBackground(theme, "panel")).toBe(panel)
+    expect(ratio(overlayBorderColor(theme), panel)).toBeGreaterThanOrEqual(3)
   }
 })
 

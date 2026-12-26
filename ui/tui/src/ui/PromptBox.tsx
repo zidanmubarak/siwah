@@ -18,6 +18,25 @@ import type { ThemeColor } from "../theme"
 import { clipCells } from "../util"
 import { useDimensions, useStore, useTheme } from "./context"
 
+function concreteColor(color: ThemeColor): color is string {
+  return typeof color === "string" && color !== "transparent"
+}
+
+/** Badges use an explicit contrasting pair only when both colors exist; otherwise reverse default text. */
+function badgeStyle(
+  foreground: ThemeColor,
+  background: ThemeColor,
+): {
+  fg: ThemeColor
+  bg: ThemeColor
+  attributes: number
+} {
+  if (concreteColor(foreground) && concreteColor(background)) {
+    return { fg: foreground, bg: background, attributes: TextAttributes.BOLD }
+  }
+  return { fg: undefined, bg: undefined, attributes: TextAttributes.BOLD | TextAttributes.INVERSE }
+}
+
 export type PromptHandle = {
   setText: (value: string) => void
   restore: (value: string, attachments: MessageAttachment[]) => void
@@ -55,6 +74,12 @@ export function PromptBox(props: {
   const store = useStore()
   const dimensions = useDimensions()
   const permission = () => store.permissionMode()
+  const autoBadge = () => badgeStyle(theme.onWarning, theme.warning)
+  const fileBadge = () =>
+    badgeStyle(
+      props.monolith ? theme.accent : theme.onAccent,
+      props.monolith ? theme.selection : theme.accentAlt,
+    )
   let area: TextareaRenderable | undefined
   const [value, setValue] = createSignal("")
   const [images, setImages] = createSignal<PromptImage[]>([])
@@ -387,9 +412,9 @@ export function PromptBox(props: {
                 }
               >
                 <text
-                  fg={theme.onWarning}
-                  bg={theme.warning}
-                  attributes={TextAttributes.BOLD}
+                  fg={autoBadge().fg}
+                  bg={autoBadge().bg}
+                  attributes={autoBadge().attributes}
                   wrapMode="none"
                 >
                   {" AUTO "}
@@ -429,9 +454,9 @@ export function PromptBox(props: {
                       backgroundColor={theme.panelAlt}
                     >
                       <text
-                        fg={props.monolith ? theme.accent : theme.onAccent}
-                        bg={props.monolith ? theme.selection : theme.accentAlt}
-                        attributes={TextAttributes.BOLD}
+                        fg={fileBadge().fg}
+                        bg={fileBadge().bg}
+                        attributes={fileBadge().attributes}
                         wrapMode="none"
                       >
                         {" file "}
@@ -555,9 +580,9 @@ export function PromptBox(props: {
                 }
               >
                 <text
-                  fg={theme.onWarning}
-                  bg={theme.warning}
-                  attributes={TextAttributes.BOLD}
+                  fg={autoBadge().fg}
+                  bg={autoBadge().bg}
+                  attributes={autoBadge().attributes}
                   wrapMode="none"
                   flexShrink={0}
                 >

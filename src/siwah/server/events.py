@@ -96,6 +96,35 @@ def _nested_trace(trace: str, nested_type: str, nested: dict[str, Any]) -> str:
     return trace
 
 
+def _single_line(value: Any, limit: int) -> str:
+    return " ".join(str(value or "").split())[:limit]
+
+
+def _attribution_trace(event_type: str, data: dict[str, Any]) -> tuple[str, str] | None:
+    if event_type == "permission.request":
+        tool = str(data.get("tool") or "tool")[:80]
+        preview = _single_line(data.get("preview"), 200)
+        entry = f"[waiting] permission: {tool}" + (f" · {preview}" if preview else "")
+        return entry, "Waiting for permission"
+    if event_type == "permission.resolved":
+        decision = _single_line(data.get("decision"), 80)
+        reason = _single_line(data.get("reason"), 200)
+        detail = " · ".join(part for part in (decision, reason) if part)
+        entry = "[resolved] permission" + (f" · {detail}" if detail else "")
+        return entry, "Working"
+    if event_type == "question.request":
+        header = _single_line(data.get("header"), 400)
+        question = _single_line(data.get("question"), 400)
+        label = " · ".join(part for part in (header, question) if part)[:400]
+        entry = f"[waiting] question: {label}".rstrip()
+        return entry, "Waiting for answer"
+    if event_type == "question.resolved":
+        reason = _single_line(data.get("reason"), 200)
+        entry = "[resolved] question" + (f" · {reason}" if reason else "")
+        return entry, "Working"
+    return None
+
+
 def _subagent_trace(event_type: str, data: dict[str, Any], trace: str) -> str:
     if event_type == "subagent.start":
         description = str(data.get("description") or "")[:_TOOL_ACTIVITY_DESCRIPTION_LIMIT]
@@ -225,6 +254,45 @@ class EventBus:
                 if isinstance(data.get("text"), str):
                     snapshot["text"] = data["text"][:2_000]
                 snapshot["trace"] = _subagent_trace(event_type, data, trace)
+        elif event_type in {
+            "permission.request",
+            "permission.resolved",
+            "question.request",
+            "question.resolved",
+        }:
+            actor_id = data.get("session_id")
+            # Only child-attributed events belong in a subagent's tool card trace.
+            if not isinstance(actor_id, str) or not actor_id or actor_id == self.session_id:
+                return
+            traced = _attribution_trace(event_type, data)
+            if traced is None:
+                return
+            entry, activity = traced
+            call_id = data.get("task_call_id")
+            key = (call_id, actor_id) if isinstance(call_id, str) and call_id else actor_id
+            previous = self._tool_activity.get(key)
+            prev_snapshot = previous.get("data") if isinstance(previous, dict) else None
+            prev_data = prev_snapshot if isinstance(prev_snapshot, dict) else {}
+            raw_start = prev_data.get("start_seq")
+            start_seq = raw_start if isinstance(raw_start, int) else envelope.seq
+            previous_trace = prev_data.get("trace")
+            trace = previous_trace if isinstance(previous_trace, str) else ""
+            snapshot = dict(prev_data)
+            snapshot.update(
+                {
+                    "task_call_id": call_id if isinstance(call_id, str) and call_id else None,
+                    "session_id": actor_id,
+                    "subagent": str(
+                        data.get("subagent") or prev_data.get("subagent") or "Subagent"
+                    )[:80],
+                    "description": str(prev_data.get("description") or "")[
+                        :_TOOL_ACTIVITY_DESCRIPTION_LIMIT
+                    ],
+                    "start_seq": start_seq,
+                    "trace": _append_trace(trace, entry),
+                    "activity": activity,
+                }
+            )
         else:
             return
         # Updating an existing key keeps its original first-seen position.
