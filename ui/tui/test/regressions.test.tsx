@@ -627,6 +627,28 @@ test("context events are not overwritten by usage refreshes", () => {
   expect(store.contextSummary()).toBe("ctx 10k/1M 1%")
 })
 
+test("provider context readings are not overwritten by later estimates", () => {
+  const store = new TuiStore()
+  internal(store).handleEvent({
+    seq: 1,
+    type: "context",
+    data: { tokens: 20_000, percent: 2, context_window: 1_000_000, estimated: false },
+  })
+  expect(store.contextSummary()).toBe("ctx 20k/1M 2%")
+  internal(store).handleEvent({
+    seq: 2,
+    type: "context",
+    data: { tokens: 12_000, percent: 1.2, context_window: 1_000_000, estimated: true },
+  })
+  expect(store.contextSummary()).toBe("ctx 20k/1M 2%")
+  internal(store).handleEvent({
+    seq: 3,
+    type: "context",
+    data: { tokens: 50_000, percent: 5, context_window: 1_000_000, estimated: false },
+  })
+  expect(store.contextSummary()).toBe("ctx 50k/1M 5%")
+})
+
 test("hydration keeps recorded tool outcomes, durations and full output", () => {
   const base = { created_at: "2026-11-24T00:00:00Z", seq: 1 }
   const messages = hydrateMessages([

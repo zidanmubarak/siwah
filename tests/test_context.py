@@ -273,11 +273,11 @@ def test_max_context_tokens_caps_advertised_model_window(config, store, sample_r
     assert loop._context_limit("mock/model-a", None) == 1000
 
 
-def test_default_context_limit_caps_large_provider_window(config, store, sample_repo, monkeypatch):
+def test_default_context_limit_uses_large_provider_window(config, store, sample_repo, monkeypatch):
     assert config.context.max_context_tokens is None
     loop = make_loop(config, store, ScriptedAdapter([], config.providers["mock"]))
     monkeypatch.setattr(loop, "_context_window", lambda _model: 1_000_000)
-    assert loop._context_limit("mock/model-a", None) == DEFAULT_EFFECTIVE_CONTEXT_WINDOW
+    assert loop._context_limit("mock/model-a", None) == 1_000_000
 
 
 def test_default_context_limit_uses_smaller_provider_window_and_fallback(
@@ -315,7 +315,92 @@ async def test_warm_catalog_loads_openai_chat_context_window(config, store, samp
     loop = make_loop(config, store, adapter)
     await loop._warm_catalog("mock/model-a")
     assert loop._context_window("mock/model-a") == 1_000_000
-    assert loop._context_limit("mock/model-a", None) == DEFAULT_EFFECTIVE_CONTEXT_WINDOW
+    assert loop._context_limit("mock/model-a", None) == 1_000_000
+
+
+@pytest.mark.asyncio
+async def test_context_events_report_provider_usage_without_pre_call_estimates(
+    config, store: Store, sample_repo: Path, monkeypatch
+):
+    cfg = config.model_copy(
+        update={
+            "context": ContextConfig(auto_compact_percent=100),
+            "agent": config.agent.model_copy(update={"max_steps": 4}),
+        }
+    )
+    adapter = ScriptedAdapter(
+        [
+            StreamOutcome(
+                provider="mock",
+                model="model-a",
+                tool_calls=[tool_call("read_file", {"path": "README.md"})],
+                usage=Usage(input_tokens=1_000, output_tokens=10),
+                finish_reason="tool_calls",
+            ),
+            StreamOutcome(
+                provider="mock",
+                model="model-a",
+                text="Done.",
+                usage=Usage(input_tokens=3_000, output_tokens=10),
+                finish_reason="stop",
+            ),
+        ],
+        cfg.providers["mock"],
+    )
+    loop = make_loop(cfg, store, adapter)
+    monkeypatch.setattr(loop, "_context_window", lambda _model: 1_000_000)
+    session = store.create_session(cwd=str(sample_repo), model="mock/model-a")
+    events: list[dict] = []
+
+    async def emit(event_type: str, data: dict) -> None:
+        if event_type == "context":
+            events.append(dict(data))
+
+    result = await loop.run(session, "Inspect README", emit=emit)
+    assert result.error is None
+    assert [(event["tokens"], event["estimated"], event["context_window"]) for event in events] == [
+        (1_000, False, 1_000_000),
+        (3_000, False, 1_000_000),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_context_event_falls_back_to_estimate_when_provider_omits_usage(
+    config, store: Store, sample_repo: Path, monkeypatch
+):
+    cfg = config.model_copy(
+        update={
+            "context": ContextConfig(auto_compact_percent=100),
+            "agent": config.agent.model_copy(update={"max_steps": 4}),
+        }
+    )
+    adapter = ScriptedAdapter(
+        [
+            StreamOutcome(
+                provider="mock",
+                model="model-a",
+                text="Done.",
+                usage=Usage(input_tokens=0, output_tokens=0),
+                finish_reason="stop",
+            )
+        ],
+        cfg.providers["mock"],
+    )
+    loop = make_loop(cfg, store, adapter)
+    monkeypatch.setattr(loop, "_context_window", lambda _model: 1_000_000)
+    session = store.create_session(cwd=str(sample_repo), model="mock/model-a")
+    events: list[dict] = []
+
+    async def emit(event_type: str, data: dict) -> None:
+        if event_type == "context":
+            events.append(dict(data))
+
+    result = await loop.run(session, "Inspect README", emit=emit)
+    assert result.error is None
+    assert len(events) == 1
+    assert events[0]["estimated"] is True
+    assert events[0]["tokens"] > 0
+    assert events[0]["context_window"] == 1_000_000
 
 
 @pytest.mark.asyncio
@@ -512,7 +597,7 @@ def test_context_manager_limits_working_set_for_large_window():
         Message(role="tool", content="x" * 4000, tool_call_id=f"call_{index}")
         for index in range(60)
     ]
-    pruned = manager.prune(messages, context_window=1_000_000)
+    pruned = manager.prune(messages, context_window=DEFAULT_EFFECTIVE_CONTEXT_WINDOW)
     inline = [message for message in messages if not is_stub(message.content)]
     assert pruned == 28
     assert len(inline) == 32

@@ -685,11 +685,13 @@ enabled = true
   provider context-length error triggers one reactive compaction and retry;
   ambiguous errors are not treated as context-length failures.
 - `max_context_tokens` is unset by default. The effective context window is the
-  smaller of the provider's reported model window and 150,000 tokens; an unknown
-  provider window also uses 150,000. Set `max_context_tokens` only when you want
-  a different explicit cap. The loop warms provider model catalogs (including
+  provider's reported model window; an unknown provider window falls back to
+  150,000 tokens. Set `max_context_tokens` only when you want an explicit cap
+  below the provider window. The loop warms provider model catalogs (including
   `openai_chat` providers) so reported windows are used for pruning, compaction,
-  and meters.
+  and meters. The context meter uses the provider-reported input token count
+  from each completed request; a local estimate is shown (marked `~`) only when
+  the provider omits usage.
 - Replayed assistant reasoning and provider thinking items are included in the
   context estimate when the provider sends them back, and `/context` reports
   them in a separate `reasoning` section.

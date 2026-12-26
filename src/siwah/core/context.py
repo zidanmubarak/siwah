@@ -19,9 +19,9 @@ from .types import Message, ToolCall, ToolSpec
 STUB_PREFIX = "[tool output omitted from context; handle="
 IMAGE_HISTORY_USER_MESSAGES = 3
 OMITTED_IMAGE_PREFIX = "[earlier image omitted from context; re-paste if needed:"
-# Large advertised windows do not mean every token is cheap to resend. When the
-# user has not configured a cap, bound working context so pruning and
-# compaction still run on long sessions without waiting for a 1M-token model.
+# Fallback working budget only when the provider does not report a model
+# context window. Reported provider windows are used directly unless the user
+# configures an explicit `context.max_context_tokens` cap.
 DEFAULT_EFFECTIVE_CONTEXT_WINDOW = 150_000
 # Historical tool-call arguments (for example a full write_file payload) can be
 # enormous even when the tool result itself is a short confirmation. Keep only
@@ -80,7 +80,7 @@ def effective_context_window(provider_window: int | None, configured: int | None
     if configured is not None and configured > 0:
         return min(window, configured) if window else configured
     if window:
-        return min(window, DEFAULT_EFFECTIVE_CONTEXT_WINDOW)
+        return window
     return DEFAULT_EFFECTIVE_CONTEXT_WINDOW
 
 

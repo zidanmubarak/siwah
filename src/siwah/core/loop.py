@@ -1122,20 +1122,6 @@ class AgentLoop:
                     return await self._allowance_stop(
                         session, context, steps, emit, task_budget=task_budget
                     )
-                await self._emit_context(
-                    emit,
-                    model_ref,
-                    state.tokens,
-                    estimated=True,
-                    pruned=state.pruned,
-                    compacted=state.compacted,
-                    override=model_override,
-                )
-                context.context_tokens = state.tokens
-                context.context_percent = state.percent
-                context.context_window = context_window
-                context.allowance = self.store.usage_totals(session.id).allowance
-                context.step = steps
                 context_notice = self._context_notice_content(state.percent, context_notices)
                 if context_notice is not None:
                     await self._runtime_notice(
@@ -1323,12 +1309,32 @@ class AgentLoop:
                     model=outcome.model,
                     usage=outcome.usage,
                 )
+                resolved_model = f"{outcome.provider}/{outcome.model}"
+                context_window_now = self._context_limit(resolved_model, model_override)
+                if outcome.usage.input_tokens > 0:
+                    context_tokens = outcome.usage.input_tokens
+                    context_estimated = False
+                else:
+                    context_tokens = state.tokens
+                    context_estimated = True
                 await self._emit_context(
                     emit,
-                    f"{outcome.provider}/{outcome.model}",
-                    outcome.usage.input_tokens,
-                    estimated=False,
+                    resolved_model,
+                    context_tokens,
+                    estimated=context_estimated,
+                    pruned=state.pruned,
+                    compacted=state.compacted,
+                    override=model_override,
                 )
+                context.context_tokens = context_tokens
+                context.context_percent = (
+                    round(min(100.0, context_tokens / context_window_now * 100.0), 2)
+                    if context_window_now
+                    else None
+                )
+                context.context_window = context_window_now
+                context.allowance = self.store.usage_totals(session.id).allowance
+                context.step = steps
                 if self.config.trace.enabled:
                     self.store.record_trace(
                         session_id=session.id,

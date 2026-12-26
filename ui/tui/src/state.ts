@@ -3082,12 +3082,17 @@ export class TuiStore {
         break
       }
       case "context": {
-        this.contextState({
+        const incoming = {
           window: typeof data.context_window === "number" ? data.context_window : null,
           tokens: typeof data.tokens === "number" ? data.tokens : null,
           percent: typeof data.percent === "number" ? data.percent : null,
           estimated: data.estimated === true,
-        })
+        }
+        const current = this.contextState()
+        // Provider-reported usage is the canonical reading. Keep it stable when an
+        // older daemon or a fallback estimate emits a pre-call approximation.
+        if (incoming.estimated && current.tokens !== null && current.estimated !== true) break
+        this.contextState(incoming)
         break
       }
       case "verifier": {
