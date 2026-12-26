@@ -184,7 +184,7 @@ def test_prune_tool_messages_shrinks_old_args_and_images():
     assert "old-shot.png" in (messages[0].content or "")
     assert "earlier image omitted" in (messages[0].content or "")
     old_args = messages[1].tool_calls[0].arguments
-    assert old_args == {"_pruned": True, "path": "a.js"}
+    assert old_args == {"path": "a.js", "content": "[pruned]"}
     assert messages[1].tool_calls[0].raw_arguments is None
     assert "write_file a.js" in (messages[2].content or "")
     assert messages[4].tool_calls[0].arguments["content"] == large
@@ -259,7 +259,7 @@ def test_prune_prefers_old_bulk_results_over_writes_and_verify():
     big_call = next(
         call for message in messages for call in message.tool_calls if call.id == "call_read_big"
     )
-    assert big_call.arguments == {"_pruned": True, "path": "big.log"}
+    assert big_call.arguments == {"path": "big.log"}
     write_call = next(
         call for message in messages for call in message.tool_calls if call.id == "call_write"
     )
@@ -635,9 +635,47 @@ def test_prune_preserves_path_and_bounds_large_write_arguments():
         Message(role="tool", content="Wrote src/app.js", tool_call_id="call_big"),
     ]
     assert manager.prune(messages, context_window=DEFAULT_EFFECTIVE_CONTEXT_WINDOW) == 0
-    assert messages[0].tool_calls[0].arguments == {"_pruned": True, "path": "src/app.js"}
+    assert messages[0].tool_calls[0].arguments == {"path": "src/app.js", "content": "[pruned]"}
     assert messages[0].tool_calls[0].raw_arguments is None
     assert messages[1].content == "Wrote src/app.js"
+
+
+def test_pruned_tool_arguments_remain_schema_shaped():
+    from siwah.tools.base import validate_tool_arguments
+    from siwah.tools.fs import GrepTool, WriteFileTool
+
+    large = "x" * 40_000
+    grep_call = ToolCall(
+        id="call_grep",
+        name="grep",
+        arguments={
+            "pattern": "needle",
+            "path": "src",
+            "glob": "*.py",
+            "max_results": 50,
+        },
+    )
+    write_call = ToolCall(
+        id="call_write",
+        name="write_file",
+        arguments={"path": "src/app.py", "content": large},
+    )
+    messages = [
+        Message(role="assistant", tool_calls=[grep_call]),
+        Message(role="tool", content="src/app.py:1: needle", tool_call_id="call_grep"),
+        Message(role="assistant", tool_calls=[write_call]),
+        Message(role="tool", content="Wrote src/app.py", tool_call_id="call_write"),
+    ]
+    assert prune_tool_messages(messages, keep_recent=0) == 2
+    pruned_grep = messages[0].tool_calls[0].arguments
+    pruned_write = messages[2].tool_calls[0].arguments
+    assert "_pruned" not in pruned_grep
+    assert "_pruned" not in pruned_write
+    assert pruned_grep["pattern"] == "needle"
+    assert pruned_write["path"] == "src/app.py"
+    assert pruned_write["content"] == "[pruned]"
+    assert validate_tool_arguments(GrepTool().parameters, pruned_grep) == []
+    assert validate_tool_arguments(WriteFileTool().parameters, pruned_write) == []
 
 
 def test_context_tokens_counts_replayed_reasoning_and_provider_items():

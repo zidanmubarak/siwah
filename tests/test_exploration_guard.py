@@ -118,7 +118,10 @@ async def test_edit_resets_exploration_reminders(config, store: Store, sample_re
         }
     )
     target = sample_repo / "demo.txt"
-    target.write_text("old value\n", encoding="utf-8")
+    target.write_text(
+        "\n".join(["old value", *[f"line {index}" for index in range(2, 25)]]) + "\n",
+        encoding="utf-8",
+    )
     calls = [
         *[
             outcome(
@@ -165,7 +168,9 @@ async def test_edit_resets_exploration_reminders(config, store: Store, sample_re
     result = await loop.run(session, "Edit demo", emit=emit, extend_budget=True)
     assert result.error is None
     assert result.text == "Done."
-    assert target.read_text(encoding="utf-8") == "new value\n"
+    assert target.read_text(encoding="utf-8") == (
+        "\n".join(["new value", *[f"line {index}" for index in range(2, 25)]]) + "\n"
+    )
     notices = trajectory_notices(session.id)
     assert any("steps without creating or editing any file" in notice for notice in notices)
     # After the edit the second streak is short enough that the second reminder never fires.
@@ -186,3 +191,133 @@ async def test_edit_resets_exploration_reminders(config, store: Store, sample_re
         "steps without creating or editing any file" in notice for notice in stored_notices
     )
     assert not any("Still no file changes" in notice for notice in stored_notices)
+
+
+def _stall_config(config, *, stall_limit: int = 4):
+    return config.model_copy(
+        update={
+            "agent": config.agent.model_copy(
+                update={
+                    "max_steps": 50,
+                    "interactive_max_steps": 0,
+                    "stall_limit": stall_limit,
+                    "max_completion_nudges": 0,
+                }
+            )
+        }
+    )
+
+
+@pytest.mark.asyncio
+async def test_empty_feature_searches_trigger_stall_guard(config, store: Store, sample_repo: Path):
+    """Repeating an absent-symbol search with new globs/limits adds no evidence."""
+    cfg = _stall_config(config)
+    calls = [
+        outcome(
+            tool_calls=[
+                tool_call(
+                    "grep",
+                    {
+                        "pattern": "onPaste",
+                        "path": ".",
+                        "glob": "*.py" if index % 2 else "**/*.py",
+                        "max_results": 10 + index,
+                    },
+                    f"grep_{index}",
+                )
+            ]
+        )
+        for index in range(20)
+    ]
+    calls.append(outcome(text="Done."))
+    adapter = ScriptedAdapter(calls, cfg.providers["mock"])
+    loop = make_loop(cfg, store, adapter)
+    session = store.create_session(cwd=str(sample_repo), model="mock/model-a")
+    events: list[tuple[str, dict]] = []
+
+    async def emit(event_type: str, data: dict) -> None:
+        events.append((event_type, data))
+
+    result = await loop.run(session, "Find onPaste", emit=emit, extend_budget=True)
+
+    assert result.error == "stalled"
+    assert result.steps == 4
+    assert any(
+        event_type == "completion.check" and data.get("status") == "stall"
+        for event_type, data in events
+    )
+    assert any(
+        event_type == "error" and data.get("code") == "stalled" for event_type, data in events
+    )
+
+
+@pytest.mark.asyncio
+async def test_repeated_matching_searches_with_new_limits_trigger_stall_guard(
+    config, store: Store, sample_repo: Path
+):
+    """Changing only max_results returns the same evidence and must not count as progress."""
+    cfg = _stall_config(config)
+    target = sample_repo / "notes.txt"
+    target.write_text("needle one\nneedle two\n", encoding="utf-8")
+    calls = [
+        outcome(
+            tool_calls=[
+                tool_call(
+                    "grep",
+                    {
+                        "pattern": "needle",
+                        "path": "notes.txt",
+                        "max_results": 10 + index,
+                    },
+                    f"grep_{index}",
+                )
+            ]
+        )
+        for index in range(20)
+    ]
+    calls.append(outcome(text="Done."))
+    adapter = ScriptedAdapter(calls, cfg.providers["mock"])
+    loop = make_loop(cfg, store, adapter)
+    session = store.create_session(cwd=str(sample_repo), model="mock/model-a")
+
+    async def emit(_event_type: str, _data: dict) -> None:
+        return None
+
+    result = await loop.run(session, "Read the notes", emit=emit, extend_budget=True)
+
+    assert result.error == "stalled"
+    assert result.steps == 5
+
+
+@pytest.mark.asyncio
+async def test_overlapping_rereads_of_seen_lines_trigger_stall_guard(
+    config, store: Store, sample_repo: Path
+):
+    """Re-reading subsets of lines already inspected is not new evidence."""
+    cfg = _stall_config(config)
+    target = sample_repo / "work.txt"
+    target.write_text("\n".join(f"line {index}" for index in range(1, 21)) + "\n", encoding="utf-8")
+    calls = [
+        outcome(
+            tool_calls=[
+                tool_call(
+                    "read_file",
+                    {"path": "work.txt", "offset": 1, "limit": limit},
+                    f"read_{limit}",
+                )
+            ]
+        )
+        for limit in range(20, 0, -1)
+    ]
+    calls.append(outcome(text="Done."))
+    adapter = ScriptedAdapter(calls, cfg.providers["mock"])
+    loop = make_loop(cfg, store, adapter)
+    session = store.create_session(cwd=str(sample_repo), model="mock/model-a")
+
+    async def emit(_event_type: str, _data: dict) -> None:
+        return None
+
+    result = await loop.run(session, "Review work.txt", emit=emit, extend_budget=True)
+
+    assert result.error == "stalled"
+    assert result.steps == 5

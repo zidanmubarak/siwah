@@ -523,7 +523,12 @@ def _apply_unified_patch(current: str, patch: str) -> str:
 
 class GlobTool(Tool):
     name = "glob"
-    description = "Find files matching a glob pattern inside the workspace."
+    description = (
+        "Find files matching a glob pattern inside the workspace. Skips VCS, "
+        "dependency, cache, build, and virtualenv directories (for example .git, "
+        "node_modules, .venv, dist, build, __pycache__); pass an explicitly allowed "
+        "subdirectory as path when you need to search inside one."
+    )
     kind = "read"
     concurrency_safe = True
     plan_mode = True
@@ -567,7 +572,13 @@ class GlobTool(Tool):
 
 class GrepTool(Tool):
     name = "grep"
-    description = "Search workspace text files with a Python regular expression."
+    description = (
+        "Search workspace text files with a Python regular expression. Skips VCS, "
+        "dependency, cache, build, and virtualenv directories (for example .git, "
+        "node_modules, .venv, dist, build, __pycache__), so dependency APIs are not "
+        "searched by default; treat no matches accordingly or pass an explicitly "
+        "allowed subdirectory as path. The optional glob filters matching files."
+    )
     kind = "read"
     concurrency_safe = True
     plan_mode = True

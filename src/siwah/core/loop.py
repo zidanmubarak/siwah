@@ -102,6 +102,181 @@ _PATH_IN_CODE = re.compile(r"""(?:open|Path)\(\s*['"]([^'"]+)['"]""")
 _PATH_IN_SHELL = re.compile(
     r"""[\w./\\-]+\.(?:php|html?|css|js|tsx?|sql|md|json|py|csv|txt|ya?ml|htaccess)\b"""
 )
+_READ_LINE = re.compile(r"^\s*(\d+)\s{2}(.*)$")
+_INSPECTION_TOOLS = frozenset(
+    {
+        "read_file",
+        "read_notebook",
+        "glob",
+        "grep",
+        "repo_map",
+        "symbols",
+        "refs",
+        "list_dir",
+        "tool_output",
+    }
+)
+_NO_MATCH_RESULTS = frozenset(
+    {
+        "(no matches)",
+        "(no matching symbols)",
+        "(no references)",
+        "(empty or offset beyond end of file)",
+    }
+)
+
+
+class _ReadSignatureTracker:
+    """Detect repeated concurrency-safe tool calls that return the same result."""
+
+    def __init__(self) -> None:
+        self._recent: deque[tuple[str, tuple[bytes, ...]]] = deque(maxlen=8)
+        self._current: dict[str, tuple[bytes, ...]] = {}
+
+    def reset(self) -> None:
+        self._recent.clear()
+        self._current.clear()
+
+    def signature(
+        self,
+        calls: list[ToolCall],
+        step_signature: str,
+        results: list[ToolResult],
+        *,
+        extend_budget: bool,
+        tools: ToolRegistry,
+    ) -> tuple[str, tuple[bytes, ...]] | None:
+        if not extend_budget or not all(
+            result.ok
+            and (tool := tools.get(call.name)) is not None
+            and tool.is_concurrency_safe(call.arguments)
+            for call, result in zip(calls, results, strict=True)
+        ):
+            return None
+        return (
+            step_signature,
+            tuple(
+                hashlib.sha256(
+                    str((result.data or {}).get("full_output", result.output)).encode()
+                ).digest()
+                for result in results
+            ),
+        )
+
+    def repeated(
+        self,
+        signature: tuple[str, tuple[bytes, ...]] | None,
+        *,
+        step_succeeded: bool,
+    ) -> bool:
+        if signature is None:
+            if step_succeeded:
+                self.reset()
+            return False
+        request, outputs = signature
+        previous = self._current.get(request)
+        if previous is not None and previous != outputs:
+            self.reset()
+        repeated = signature in self._recent
+        self._recent.append(signature)
+        self._current = dict(self._recent)
+        return repeated
+
+
+class _EvidenceTracker:
+    """Track whether inspection steps add evidence the model has not already seen."""
+
+    def __init__(self) -> None:
+        self._seen: set[tuple[object, ...]] = set()
+        self._lines: dict[str, dict[int, str]] = {}
+
+    def reset(self) -> None:
+        self._seen.clear()
+        self._lines.clear()
+
+    def _remember(self, signature: tuple[object, ...]) -> bool:
+        if signature in self._seen:
+            return False
+        self._seen.add(signature)
+        return True
+
+    def _read_evidence(self, call: ToolCall, result: ToolResult) -> bool:
+        arguments = call.arguments if isinstance(call.arguments, dict) else {}
+        data = result.data if isinstance(result.data, dict) else {}
+        output = result.output or ""
+        # A visible unchanged-read stub is progress on first sight; exact repeats
+        # are handled by the existing read-signature guard.
+        if data.get("unchanged") is True:
+            return True
+        path = str(arguments.get("path", ""))
+        parsed = [
+            (int(match.group(1)), match.group(2))
+            for match in (_READ_LINE.match(line) for line in output.splitlines())
+            if match is not None
+        ]
+        if parsed:
+            covered = self._lines.setdefault(path, {})
+            fresh = [number for number, text in parsed if covered.get(number) != text]
+            if not fresh:
+                return False
+            for number, text in parsed:
+                covered[number] = text
+            return True
+        return self._remember(("read_file", path, hashlib.sha256(output.encode()).hexdigest()))
+
+    def _inspection_evidence(self, call: ToolCall, result: ToolResult) -> bool:
+        arguments = call.arguments if isinstance(call.arguments, dict) else {}
+        data = result.data if isinstance(result.data, dict) else {}
+        output = result.output or ""
+        if data.get("count") == 0 or output.strip() in _NO_MATCH_RESULTS:
+            return False
+        name = call.name
+        if name in {"grep", "refs"}:
+            core: tuple[object, ...] = (
+                name,
+                str(arguments.get("pattern") or arguments.get("query") or ""),
+                str(arguments.get("path", ".")),
+                bool(arguments.get("case_sensitive", True)),
+            )
+        elif name == "glob":
+            core = (name, str(arguments.get("pattern", "")), str(arguments.get("path", ".")))
+        elif name in {"symbols", "repo_map"}:
+            core = (name, str(arguments.get("query", "")))
+        elif name in {"list_dir", "read_notebook"}:
+            core = (name, json.dumps(arguments, sort_keys=True, default=str))
+        elif name == "tool_output":
+            core = (name, str(arguments.get("handle", "")))
+        else:
+            core = (name, json.dumps(arguments, sort_keys=True, default=str))
+        return self._remember((core, hashlib.sha256(output.encode()).hexdigest()))
+
+    def new_evidence(self, calls: list[ToolCall], results: list[ToolResult]) -> bool:
+        progress = False
+        for call, result in zip(calls, results, strict=True):
+            if not result.ok:
+                continue
+            if call.name not in _INSPECTION_TOOLS:
+                progress = True
+            elif call.name == "read_file":
+                progress = self._read_evidence(call, result) or progress
+            else:
+                progress = self._inspection_evidence(call, result) or progress
+        return progress
+
+    def step_progress(
+        self,
+        calls: list[ToolCall],
+        results: list[ToolResult],
+        *,
+        step_succeeded: bool,
+        step_changed_files: bool,
+    ) -> bool:
+        if step_changed_files:
+            self.reset()
+            return True
+        if not step_succeeded:
+            return False
+        return self.new_evidence(calls, results)
 
 
 def _inspection_paths(call: ToolCall) -> list[str]:
@@ -997,8 +1172,7 @@ class AgentLoop:
         signature_window: deque[str] = deque(maxlen=extension)
         window_has_file_change = False
         unproductive_steps = 0
-        recent_reads: deque[tuple[str, tuple[bytes, ...]]] = deque(maxlen=8)
-        current_read_results: dict[str, tuple[bytes, ...]] = {}
+        read_repeat = _ReadSignatureTracker()
         completion_nudges = 0
         stall_nudges = 0
         stall_limit = max(1, self.config.agent.stall_limit)
@@ -1009,6 +1183,7 @@ class AgentLoop:
         exploration_nudge_stage = 0
         repeated_inspections = 0
         seen_inspection_paths: set[str] = set()
+        evidence_tracker = _EvidenceTracker()
         compactions = 0
         compaction_no_progress = 0
         compaction_failures = 0
@@ -1092,8 +1267,8 @@ class AgentLoop:
                 if notes:
                     await apply_steering(notes)
                     unproductive_steps = 0
-                    recent_reads.clear()
-                    current_read_results.clear()
+                    read_repeat.reset()
+                    evidence_tracker.reset()
                 steps += 1
                 step_id = f"step_{steps}"
                 context_window = self._context_limit(model_ref, model_override)
@@ -1412,8 +1587,8 @@ class AgentLoop:
                     if notes:
                         await apply_steering(notes)
                     unproductive_steps = 0
-                    recent_reads.clear()
-                    current_read_results.clear()
+                    read_repeat.reset()
+                    evidence_tracker.reset()
                     continue
 
                 if not outcome.tool_calls:
@@ -1619,36 +1794,21 @@ class AgentLoop:
                     or (call.name == "task" and (result.data or {}).get("writable"))
                     for call, result in zip(outcome.tool_calls, results, strict=True)
                 )
-                read_signature = None
-                if extend_budget and all(
-                    result.ok
-                    and (tool := self.tools.get(call.name)) is not None
-                    and tool.is_concurrency_safe(call.arguments)
-                    for call, result in zip(outcome.tool_calls, results, strict=True)
-                ):
-                    read_signature = (
-                        step_signature,
-                        tuple(
-                            hashlib.sha256(
-                                str((result.data or {}).get("full_output", result.output)).encode()
-                            ).digest()
-                            for result in results
-                        ),
-                    )
-                repeated_reads = False
-                if read_signature is not None:
-                    request, outputs = read_signature
-                    previous = current_read_results.get(request)
-                    if previous is not None and previous != outputs:
-                        recent_reads.clear()
-                        current_read_results.clear()
-                    repeated_reads = read_signature in recent_reads
-                    recent_reads.append(read_signature)
-                    current_read_results = dict(recent_reads)
-                elif step_succeeded:
-                    recent_reads.clear()
-                    current_read_results.clear()
-                made_progress = step_succeeded and not repeated_reads
+                read_signature = read_repeat.signature(
+                    outcome.tool_calls,
+                    step_signature,
+                    results,
+                    extend_budget=extend_budget,
+                    tools=self.tools,
+                )
+                repeated_reads = read_repeat.repeated(read_signature, step_succeeded=step_succeeded)
+                new_evidence = evidence_tracker.step_progress(
+                    outcome.tool_calls,
+                    results,
+                    step_succeeded=step_succeeded,
+                    step_changed_files=step_changed_files,
+                )
+                made_progress = step_succeeded and not repeated_reads and new_evidence
                 successful_steps.append(made_progress)
                 signature_window.append(step_signature)
                 window_has_file_change = window_has_file_change or step_changed_files
@@ -1675,8 +1835,8 @@ class AgentLoop:
                     exploration_nudge_stage = 0
                     repeated_inspections = 0
                     seen_inspection_paths.clear()
-                    recent_reads.clear()
-                    current_read_results.clear()
+                    read_repeat.reset()
+                    evidence_tracker.reset()
 
                 stall_result = await self._handle_stall(
                     session,
@@ -2810,8 +2970,10 @@ class AgentLoop:
             emit,
             kind="stall",
             content=(
-                "Several recent tool calls failed or repeated identical read results. "
-                "Use the evidence already gathered, or change your approach."
+                "Several recent tool calls failed or added no new evidence: searches "
+                "returned no matches, results repeated, or reads covered lines already "
+                "inspected. Use the evidence already gathered, change your approach, or "
+                "finish your analysis/report now."
             ),
             event_type="completion.check",
             event_data={"status": "stall", "attempt": stall_nudges, "steps": steps},

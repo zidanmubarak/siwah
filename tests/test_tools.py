@@ -97,12 +97,15 @@ def test_tool_descriptions_document_file_and_verification_contracts():
     read = ReadFileTool.description.lower()
     edit = EditFileTool.description.lower()
     write = WriteFileTool.description.lower()
+    glob = GlobTool().description.lower()
+    grep = GrepTool().description.lower()
     todo = TodoTool().description.lower()
     task = TaskTool().description.lower()
     verify = VerifyTool().description.lower()
 
     assert "line-number prefix" in read and "display-only" in read
     assert "read" in read and "before" in read
+    assert "node_modules" in glob and "node_modules" in grep
     assert "read" in edit and "replace_all" in edit
     assert "whole file" in edit or "whole-file" in edit
     assert "read" in write and "full" in write and "overwrite" in write

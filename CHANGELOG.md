@@ -30,6 +30,9 @@ Changelog, and the project uses semantic versioning.
 
 ### Fixed
 
+- Stop read-only exploration loops from draining an entire run: the stall guard now treats empty searches, repeated search results, and re-reads whose lines were already inspected as unproductive, and the stall nudge points analysis runs at finishing their report. Glob/grep descriptions state that dependency directories such as `node_modules` are skipped, and the built-in review specialist is instructed to make one bounded pass and return its report.
+- Retry truncated provider streams (`provider_bad_stream`) when only partial reasoning was streamed by resetting the preview before replay; partial visible text still blocks replay to avoid duplicate output.
+- Keep pruned historical tool-call arguments schema-shaped by preserving bounded keys and value types and replacing oversized strings with `[pruned]`, instead of injecting a synthetic `_pruned` marker or dropping required fields such as grep patterns.
 - Require reading an existing file before editing or overwriting it; reject stale, unread, or partial-read whole-file replacements with clear errors, and prevent pruned or compacted reads from returning misleading unchanged stubs.
 - Stop the completion memory nudge from matching routine task wording such as `never` and from firing in read-only subagents without `memory_write`, preserving subagent reports.
 - Prevent team board concurrent writes from losing updates, MCP discovery from contacting servers without network authorization, and `execute_code` from spawning when a command sandbox is configured.

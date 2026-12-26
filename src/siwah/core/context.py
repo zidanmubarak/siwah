@@ -156,16 +156,42 @@ def is_stub(content: str | None) -> bool:
     return bool(content and content.startswith(STUB_PREFIX))
 
 
-def _pruned_arguments(arguments: dict[str, object]) -> dict[str, object]:
-    """Keep small provenance fields when redacting a historical tool call."""
+_PRUNED_STRING_LIMIT = 300
+_PRUNED_SEQUENCE_LIMIT = 8
+_PRUNED_OBJECT_KEY_LIMIT = 16
+_PRUNED_DEPTH_LIMIT = 4
+_PRUNED_STRING = "[pruned]"
 
-    pruned: dict[str, object] = {"_pruned": True}
-    if isinstance(arguments, dict):
-        for key in _PRUNED_ARG_KEYS:
-            value = arguments.get(key)
-            if isinstance(value, str) and value:
-                pruned[key] = value[:500]
-    return pruned
+
+def _pruned_value(value: object, depth: int = 0) -> object:
+    if isinstance(value, str):
+        return value if len(value) <= _PRUNED_STRING_LIMIT else _PRUNED_STRING
+    if isinstance(value, (bool, int, float)) or value is None:
+        return value
+    if depth >= _PRUNED_DEPTH_LIMIT:
+        return _PRUNED_STRING
+    if isinstance(value, list):
+        return [_pruned_value(item, depth + 1) for item in value[:_PRUNED_SEQUENCE_LIMIT]]
+    if isinstance(value, dict):
+        return {
+            str(key): _pruned_value(item, depth + 1)
+            for key, item in list(value.items())[:_PRUNED_OBJECT_KEY_LIMIT]
+        }
+    return _PRUNED_STRING
+
+
+def _pruned_arguments(arguments: dict[str, object]) -> dict[str, object]:
+    """Keep a bounded, schema-shaped copy of a historical tool call.
+
+    Preserving argument keys and value types (with oversized strings replaced)
+    keeps the rebuilt conversation valid for the model instead of teaching it a
+    synthetic marker or dropping required fields.
+    """
+
+    if not isinstance(arguments, dict):
+        return {}
+    pruned = _pruned_value(arguments)
+    return pruned if isinstance(pruned, dict) else {}
 
 
 def _tool_call_names(messages: list[Message]) -> dict[str, str]:

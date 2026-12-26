@@ -575,7 +575,7 @@ web_timeout_s = 30
 | `interactive_max_spend` | unset | Optional per-task cap on provider-reported allowance or cost. |
 | `step_extension` | `50` | Steps added when an interactive run keeps making progress. |
 | `max_steps_ceiling` | `300` | Upper bound for progress-based extensions. |
-| `stall_limit` | `8` | Repeated unproductive steps before the stall guard stops a run. |
+| `stall_limit` | `8` | Consecutive unproductive steps before the stall guard stops a run. Failed calls, empty search results, repeated search results, and reads adding no unseen lines count as unproductive; the stall nudge fires halfway through. |
 | `max_completion_nudges` | `2` | Completion nudges for memory cues and final checks. |
 | `tool_output_limit` | `100000` | Configured ceiling for tool output; inline results are capped at 24,000 characters before offloading to a file handle. |
 | `bash_timeout_s` | `300` | Default shell command timeout in seconds; the bash tool caps it at 600. |
@@ -658,9 +658,11 @@ enabled = true
   window; pruning drops to about 22% (or the floor) so the model keeps its
   working memory on a large window instead of re-reading files. Tiny-result
   count batches also leave headroom below the cap so prefix caching stays warm.
-  Historical tool-call arguments whose results are stubbed collapse to a small
-  marker that preserves file paths, and oversized argument payloads are bounded
-  even while their result is inline. Image payloads outside the last three user
+  Historical tool-call arguments whose results are stubbed keep a bounded,
+  schema-shaped copy of their fields with oversized strings replaced by
+  `[pruned]`, preserving paths and required arguments without injecting a
+  synthetic marker. Oversized argument payloads are bounded even while their
+  result is inline. Image payloads outside the last three user
   messages are replaced in model context by a short note. Pruning is
   category-aware: old read/search/shell/web results are stubbed before unknown
   tools and before write/edit/verify results, while the most recent working set
@@ -711,8 +713,10 @@ enabled = true
   inspect large files with targeted ranges and search tools instead of loading
   everything, keep a todo list, use `tool_output` instead of repeating pruned
   reads, and start producing the deliverable after roughly 10-15 inspection
-  steps. Repeated inspection without edits earns a runtime reminder, never a
-  hard step cap. The todo tool updates or appends items by id and refuses a
+  steps. New inspection without edits earns a runtime reminder rather than a
+  hard exploration cap, while repeated reads of already-inspected lines,
+  repeated search results, and empty searches add no evidence and can trip the
+  stall guard. The todo tool updates or appends items by id and refuses a
   full-list replacement that would drop pending or in-progress items; restored
   todo lists include the item contents, and unfinished items are not silently
   marked done when a run ends.
@@ -882,7 +886,8 @@ max_events = 2000
   parent's own task budget when one is active.
 - Children cannot launch further children; `task` is not available to subagents.
 - Built-in subagents are `explore` (read-only, omits project instructions),
-  `plan` (read-only), `review` (read-only), `verification` (explicit
+  `plan` (read-only), `review` (read-only, bounded one-pass review without
+  re-reading unchanged files or repeating searches), `verification` (explicit
   read/search/inspection tools plus `verify` and `bash`; excludes
   project-mutating tools; requires command evidence and ends with
   `VERDICT: PASS|FAIL|PARTIAL`), and `general` (writable). Custom subagent

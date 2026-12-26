@@ -265,6 +265,9 @@ def test_builtin_agents_include_verification_specialist(store: Store):
     assert "VERDICT: PASS" in verification.body
     assert "VERDICT: FAIL" in verification.body
     assert "VERDICT: PARTIAL" in verification.body
+    review_body = specs["review"].body.lower()
+    assert "do not re-read" in review_body
+    assert "return the report" in review_body
 
 
 def test_read_only_specs_keep_strict_tools_and_never_gain_shell(tmp_path: Path):

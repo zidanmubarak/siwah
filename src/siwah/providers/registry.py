@@ -208,10 +208,13 @@ class RoleRouter:
                 if require_private and not _is_private(ref):
                     privacy_blocked = True
                     break
+                text_started = False
 
                 async def wrapped(event) -> None:
-                    nonlocal started
+                    nonlocal started, text_started
                     started = True
+                    if event.type == "text.delta" and event.text:
+                        text_started = True
                     await emit(event)
 
                 request = ChatRequest(
@@ -243,11 +246,14 @@ class RoleRouter:
                         # limit, truncated stream) are safe to replay after a
                         # reset when no tool call has executed: partial text is
                         # only a preview and is cleared before the next attempt.
+                        # A truncated stream that emitted only reasoning did not
+                        # surface an answer, so replay it as well; visible text
+                        # remains protected from replay to avoid duplicates.
                         resettable_stream = exc.code in {
                             "provider_stream_error",
                             "provider_rate_limited",
                             "provider_unavailable",
-                        }
+                        } or (exc.code == "provider_bad_stream" and not text_started)
                         if started and exc.code != "provider_timeout" and not resettable_stream:
                             break
                         if exc.code == "provider_timeout":
@@ -273,6 +279,7 @@ class RoleRouter:
                         # streamed preview before retrying so output is not duplicated.
                         await emit(ProviderEvent(type="reset"))
                         started = False
+                        text_started = False
                     # Tell the client before sleeping so a slow provider does not
                     # look like a frozen run. Emit directly (not through
                     # ``wrapped``) so a retry notice never marks partial output
@@ -310,7 +317,12 @@ class RoleRouter:
                 "provider_rate_limited",
                 "provider_unavailable",
             }
-            if started and last_error is not None and last_error.code not in resettable_codes:
+            if (
+                started
+                and last_error is not None
+                and last_error.code not in resettable_codes
+                and not (last_error.code == "provider_bad_stream" and not text_started)
+            ):
                 break
             if started:
                 # Switching providers after a timeout would duplicate the

@@ -185,8 +185,11 @@ DEFAULT_SUBAGENTS: tuple[SubagentSpec, ...] = (
             "findings ordered by severity, each with concrete evidence such as paths and "
             "symbols, the failure scenario, and a focused remediation. Distinguish confirmed "
             "defects from questions or minor suggestions, and state clearly when no issues "
-            "were found in the reviewed scope. Do not modify the workspace or run shell "
-            "commands."
+            "were found in the reviewed scope. Work in one bounded pass: inspect each scoped "
+            "file once, keep concise findings as you go, and do not re-read unchanged files "
+            "or repeat searches with different globs or limits. Use tool_output for pruned "
+            "results. Return the report as soon as the reviewed scope is covered. Do not "
+            "modify the workspace or run shell commands."
         ),
     ),
     SubagentSpec(
