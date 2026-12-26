@@ -16,6 +16,15 @@ from .schema import EventEnvelope
 _TOOL_ACTIVITY_HISTORY = 128
 _TOOL_ACTIVITY_TRACE_LIMIT = 8_000
 _TOOL_ACTIVITY_DESCRIPTION_LIMIT = 200
+_ACTOR_EVENT_LIMIT = 80
+_ACTOR_MESSAGE_LIMIT = 12_000
+_ACTOR_TOOL_OUTPUT_LIMIT = 4_000
+_ACTOR_JOB_TAIL_LIMIT = 4_000
+_ACTOR_DIFF_LIMIT = 12_000
+_ACTOR_NOTICE_LIMIT = 2_000
+_ACTOR_SUMMARY_LIMIT = 500
+_ACTOR_COALESCED_KINDS = frozenset({"message", "tool", "job"})
+_ACTOR_ACTIVE_STATUSES = frozenset({"running", "pending"})
 
 
 def _is_terminal_activity(entry: dict[str, Any]) -> bool:
@@ -48,14 +57,321 @@ def _append_trace_chunk(trace: str, chunk: str) -> str:
     return _bounded_trace(trace + chunk) if chunk else trace
 
 
+def _bounded_actor_text(value: Any, limit: int, *, tail: bool = False) -> str:
+    text = str(value or "")
+    if len(text) <= limit:
+        return text
+    return text[-limit:] if tail else text[:limit]
+
+
+def _actor_events(prev_data: dict[str, Any]) -> list[dict[str, Any]]:
+    raw = prev_data.get("events")
+    if not isinstance(raw, list):
+        return []
+    return [dict(event) for event in raw if isinstance(event, dict)]
+
+
+def _prune_actor_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    if len(events) <= _ACTOR_EVENT_LIMIT:
+        return events
+    last_message = max(
+        (index for index, event in enumerate(events) if event.get("kind") == "message"),
+        default=-1,
+    )
+    protected = {last_message} if last_message >= 0 else set()
+    for index, event in enumerate(events):
+        if event.get("kind") in {"tool", "job"} and event.get("status") in _ACTOR_ACTIVE_STATUSES:
+            protected.add(index)
+    excess = len(events) - _ACTOR_EVENT_LIMIT
+    dropped: set[int] = set()
+    for index in range(len(events)):
+        if len(dropped) >= excess:
+            break
+        if index not in protected:
+            dropped.add(index)
+    if len(dropped) < excess:
+        for index in range(len(events)):
+            if len(dropped) >= excess:
+                break
+            dropped.add(index)
+    return [event for index, event in enumerate(events) if index not in dropped]
+
+
+def _find_actor_event(events: list[dict[str, Any]], kind: str, event_id: str) -> int:
+    for index, event in enumerate(events):
+        if event.get("kind") == kind and event.get("id") == event_id:
+            return index
+    return -1
+
+
+def _upsert_actor_event(
+    events: list[dict[str, Any]], event: dict[str, Any]
+) -> list[dict[str, Any]]:
+    kind, event_id = event.get("kind"), event.get("id")
+    updated = [dict(item) for item in events]
+    index = -1
+    if kind in _ACTOR_COALESCED_KINDS and isinstance(event_id, str) and event_id:
+        index = _find_actor_event(updated, kind, event_id)
+    if index >= 0:
+        updated[index].update(event)
+    else:
+        updated.append(event)
+    return _prune_actor_events(updated)
+
+
+def _apply_message_event(
+    events: list[dict[str, Any]], nested_type: str, nested: dict[str, Any]
+) -> list[dict[str, Any]]:
+    message_id = nested.get("message_id")
+    if not isinstance(message_id, str) or not message_id:
+        return events
+    index = _find_actor_event(events, "message", message_id)
+    if nested_type == "message.start":
+        if nested.get("role") != "assistant":
+            return events
+        if index < 0:
+            return _upsert_actor_event(
+                events, {"kind": "message", "id": message_id, "text": "", "done": False}
+            )
+        updated = [dict(item) for item in events]
+        updated[index]["done"] = False
+        return updated
+    if nested_type == "message.delta":
+        chunk = str(nested.get("text") or "")
+        if index < 0:
+            return _upsert_actor_event(
+                events,
+                {
+                    "kind": "message",
+                    "id": message_id,
+                    "text": _bounded_actor_text(chunk, _ACTOR_MESSAGE_LIMIT),
+                    "done": False,
+                },
+            )
+        updated = [dict(item) for item in events]
+        previous = updated[index].get("text")
+        updated[index]["text"] = _bounded_actor_text(
+            (previous if isinstance(previous, str) else "") + chunk, _ACTOR_MESSAGE_LIMIT
+        )
+        return updated
+    if index < 0:
+        return events
+    updated = [dict(item) for item in events]
+    if nested_type == "message.end":
+        updated[index]["done"] = True
+    elif nested_type == "message.reset":
+        updated[index]["text"] = ""
+        updated[index]["done"] = False
+    else:
+        return events
+    return updated
+
+
+def _tool_name(nested: dict[str, Any], existing: dict[str, Any]) -> str:
+    raw = nested.get("name")
+    if isinstance(raw, str) and raw:
+        return raw[:80]
+    if isinstance(existing.get("name"), str):
+        return existing["name"]
+    return "Tool"
+
+
+def _tool_summary(nested: dict[str, Any], existing: dict[str, Any]) -> str:
+    if "arguments_summary" in nested:
+        raw = nested.get("arguments_summary")
+        if raw is not None:
+            return _bounded_actor_text(raw, _ACTOR_SUMMARY_LIMIT)
+    previous = existing.get("summary")
+    return previous if isinstance(previous, str) else ""
+
+
+def _apply_tool_event(
+    events: list[dict[str, Any]], nested_type: str, nested: dict[str, Any]
+) -> list[dict[str, Any]]:
+    tool_id = nested.get("tool_call_id")
+    if not isinstance(tool_id, str) or not tool_id:
+        return events
+    index = _find_actor_event(events, "tool", tool_id)
+    existing = events[index] if index >= 0 else {}
+    if nested_type == "tool.start":
+        return _upsert_actor_event(
+            events,
+            {
+                "kind": "tool",
+                "id": tool_id,
+                "name": _tool_name(nested, existing),
+                "summary": _tool_summary(nested, existing),
+                "status": "running",
+            },
+        )
+    if nested_type == "tool.progress":
+        chunk = nested.get("chunk")
+        if not isinstance(chunk, str) or not chunk:
+            return events
+        if index < 0:
+            return _upsert_actor_event(
+                events,
+                {
+                    "kind": "tool",
+                    "id": tool_id,
+                    "name": _tool_name(nested, existing),
+                    "summary": "",
+                    "status": "running",
+                    "output": _bounded_actor_text(chunk, _ACTOR_TOOL_OUTPUT_LIMIT),
+                },
+            )
+        updated = [dict(item) for item in events]
+        previous = updated[index].get("output")
+        updated[index]["output"] = _bounded_actor_text(
+            (previous if isinstance(previous, str) else "") + chunk,
+            _ACTOR_TOOL_OUTPUT_LIMIT,
+        )
+        return updated
+    if nested_type == "tool.end":
+        event: dict[str, Any] = {
+            "kind": "tool",
+            "id": tool_id,
+            "name": _tool_name(nested, existing),
+            "summary": _tool_summary(nested, existing),
+            "status": str(nested.get("status") or "finished"),
+        }
+        output = nested.get("output")
+        if isinstance(output, str):
+            event["output"] = _bounded_actor_text(output, _ACTOR_TOOL_OUTPUT_LIMIT)
+        error = nested.get("error")
+        if isinstance(error, str) and error:
+            event["error"] = _bounded_actor_text(error, _ACTOR_TOOL_OUTPUT_LIMIT)
+        duration = nested.get("duration_ms")
+        if isinstance(duration, (int, float)) and not isinstance(duration, bool):
+            event["duration_ms"] = float(duration)
+        edited = nested.get("edited")
+        if isinstance(edited, bool):
+            event["edited"] = edited
+        return _upsert_actor_event(events, event)
+    return events
+
+
+def _apply_job_event(
+    events: list[dict[str, Any]], nested_type: str, payload: dict[str, Any]
+) -> list[dict[str, Any]]:
+    raw_id = payload.get("id")
+    if not isinstance(raw_id, str) or not raw_id:
+        raw_id = payload.get("tool_call_id")
+    if not isinstance(raw_id, str) or not raw_id:
+        return events
+    index = _find_actor_event(events, "job", raw_id)
+    existing = events[index] if index >= 0 else {}
+    default_status = "completed" if nested_type == "job.completed" else "running"
+    raw_status = payload.get("status")
+    status = (
+        raw_status
+        if isinstance(raw_status, str) and raw_status
+        else str(existing.get("status") or default_status)
+    )
+    if "lines_read" in payload:
+        lines = _int_value(payload.get("lines_read"))
+    else:
+        lines = _int_value(existing.get("lines"))
+    event: dict[str, Any] = {
+        "kind": "job",
+        "id": raw_id,
+        "status": status,
+        "lines": lines,
+    }
+    command = payload.get("command")
+    if isinstance(command, str) and command:
+        event["command"] = _bounded_actor_text(command, _ACTOR_SUMMARY_LIMIT)
+    returncode = payload.get("returncode")
+    if isinstance(returncode, int) and not isinstance(returncode, bool):
+        event["returncode"] = returncode
+    output_tail = payload.get("output_tail")
+    if isinstance(output_tail, str):
+        event["output_tail"] = _bounded_actor_text(output_tail, _ACTOR_JOB_TAIL_LIMIT, tail=True)
+    return _upsert_actor_event(events, event)
+
+
+def _append_actor_notice(
+    events: list[dict[str, Any]], tone: str, text: str
+) -> list[dict[str, Any]]:
+    return _upsert_actor_event(
+        events,
+        {
+            "kind": "notice",
+            "tone": tone,
+            "text": _bounded_actor_text(text, _ACTOR_NOTICE_LIMIT),
+        },
+    )
+
+
+def _apply_nested_actor_event(
+    events: list[dict[str, Any]], nested_type: str, nested: dict[str, Any]
+) -> list[dict[str, Any]]:
+    if nested_type in {"message.start", "message.delta", "message.end", "message.reset"}:
+        return _apply_message_event(events, nested_type, nested)
+    if nested_type in {"tool.start", "tool.progress", "tool.end"}:
+        return _apply_tool_event(events, nested_type, nested)
+    if nested_type in {"job.started", "job.progress", "job.completed"}:
+        return _apply_job_event(events, nested_type, nested)
+    if nested_type == "diff":
+        return _upsert_actor_event(
+            events,
+            {
+                "kind": "diff",
+                "path": _bounded_actor_text(nested.get("path"), _ACTOR_SUMMARY_LIMIT),
+                "patch": _bounded_actor_text(nested.get("patch"), _ACTOR_DIFF_LIMIT),
+            },
+        )
+    if nested_type == "error":
+        message = nested.get("message") or nested.get("code") or "Error"
+        return _append_actor_notice(events, "error", str(message))
+    if nested_type == "budget.extended":
+        text = f"Budget extended to {_int_value(nested.get('new_limit'))} steps"
+        return _append_actor_notice(events, "warning", text)
+    return events
+
+
+def _attribution_notice(event_type: str, data: dict[str, Any]) -> dict[str, Any] | None:
+    if event_type == "permission.request":
+        tool = str(data.get("tool") or "tool")[:80]
+        preview = _single_line(data.get("preview"), 200)
+        text = f"Permission requested: {tool}" + (f" · {preview}" if preview else "")
+        tone = "warning"
+    elif event_type == "permission.resolved":
+        decision = _single_line(data.get("decision"), 80)
+        reason = _single_line(data.get("reason"), 200)
+        detail = " · ".join(part for part in (decision, reason) if part)
+        text = "Permission resolved" + (f" · {detail}" if detail else "")
+        tone = "info"
+    elif event_type == "question.request":
+        header = _single_line(data.get("header"), 400)
+        question = _single_line(data.get("question"), 400)
+        label = " · ".join(part for part in (header, question) if part)[:400]
+        text = f"Question requested: {label}".rstrip()
+        tone = "warning"
+    elif event_type == "question.resolved":
+        reason = _single_line(data.get("reason"), 200)
+        text = "Question resolved" + (f" · {reason}" if reason else "")
+        tone = "info"
+    else:
+        return None
+    return {
+        "kind": "notice",
+        "tone": tone,
+        "text": _bounded_actor_text(text, _ACTOR_NOTICE_LIMIT),
+    }
+
+
 def _records_subagent_event(nested_type: str, nested: dict[str, Any]) -> bool:
     if nested_type in {
         "message.delta",
+        "message.end",
+        "message.reset",
         "tool.progress",
         "tool.end",
         "error",
         "budget.extended",
         "tool.start",
+        "diff",
     }:
         return True
     if nested_type == "message.start":
@@ -189,11 +505,20 @@ class EventBus:
             ):
                 return
             key: tuple[str, str] | str = (call_id, actor_id)
+            previous = self._tool_activity.get(key)
+            prev_snapshot = previous.get("data") if isinstance(previous, dict) else None
+            prev_data = prev_snapshot if isinstance(prev_snapshot, dict) else {}
             fields = ("tool_call_id", "id", "status", "lines_read", "returncode")
             # The latest bounded output snapshot is enough to restore a job inspector.
             snapshot: dict[str, Any] = {field: data[field] for field in fields if field in data}
             if isinstance(data.get("output_tail"), str):
                 snapshot["output_tail"] = data["output_tail"][-8_000:]
+            command = data.get("command")
+            if not isinstance(command, str) or not command:
+                command = prev_data.get("command")
+            if isinstance(command, str) and command:
+                snapshot["command"] = _bounded_actor_text(command, _ACTOR_SUMMARY_LIMIT)
+            snapshot["events"] = _apply_job_event(_actor_events(prev_data), event_type, data)
         elif event_type in {"subagent.start", "subagent.event", "subagent.end"}:
             call_id, actor_id = data.get("task_call_id"), data.get("session_id")
             if not isinstance(actor_id, str) or not actor_id:
@@ -210,6 +535,7 @@ class EventBus:
             start_seq = raw_start if isinstance(raw_start, int) else envelope.seq
             previous_trace = prev_data.get("trace")
             trace = previous_trace if isinstance(previous_trace, str) else ""
+            events = _actor_events(prev_data)
             snapshot = {
                 "task_call_id": call_id if isinstance(call_id, str) and call_id else None,
                 "session_id": actor_id,
@@ -219,6 +545,7 @@ class EventBus:
                 "description": description,
                 "start_seq": start_seq,
                 "trace": trace,
+                "events": events,
             }
             for preserved in ("event", "data"):
                 if preserved in prev_data:
@@ -230,6 +557,7 @@ class EventBus:
                 if not _records_subagent_event(nested_type, nested):
                     return
                 snapshot["trace"] = _nested_trace(trace, nested_type, nested)
+                snapshot["events"] = _apply_nested_actor_event(events, nested_type, nested)
                 if nested_type == "tool.start":
                     snapshot["event"] = nested_type
                     snapshot["data"] = {"name": str(nested.get("name") or "Tool")[:80]}
@@ -277,6 +605,10 @@ class EventBus:
             start_seq = raw_start if isinstance(raw_start, int) else envelope.seq
             previous_trace = prev_data.get("trace")
             trace = previous_trace if isinstance(previous_trace, str) else ""
+            events = _actor_events(prev_data)
+            notice = _attribution_notice(event_type, data)
+            if notice is not None:
+                events = _upsert_actor_event(events, notice)
             snapshot = dict(prev_data)
             snapshot.update(
                 {
@@ -290,6 +622,7 @@ class EventBus:
                     ],
                     "start_seq": start_seq,
                     "trace": _append_trace(trace, entry),
+                    "events": events,
                     "activity": activity,
                 }
             )

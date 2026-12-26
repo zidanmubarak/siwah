@@ -112,6 +112,7 @@ async def test_session_tool_progress_recovers_after_event_replay_expires(
                     "description": "internal task prompt",
                     "start_seq": 1,
                     "trace": "[start] internal task prompt\n[tool] read_file\n",
+                    "events": [],
                     "event": "tool.start",
                     "data": {"name": "read_file"},
                 },
@@ -125,6 +126,15 @@ async def test_session_tool_progress_recovers_after_event_replay_expires(
                     "status": "running",
                     "lines_read": 5,
                     "output_tail": "x" * (8_000 - len("recent output")) + "recent output",
+                    "events": [
+                        {
+                            "kind": "job",
+                            "id": "job",
+                            "status": "running",
+                            "lines": 5,
+                            "output_tail": "x" * (4_000 - len("recent output")) + "recent output",
+                        }
+                    ],
                 },
             },
         ]
@@ -217,6 +227,214 @@ async def test_tool_activity_records_child_permission_and_question_trace():
     assert "[resolved] permission · once" in trace
     assert "[waiting] question: Confirm · Proceed?" in trace
     assert "[resolved] question · answered" in trace
+    notices = [event for event in data["events"] if event["kind"] == "notice"]
+    assert [notice["tone"] for notice in notices] == ["warning", "info", "warning", "info"]
+    assert "bash" in notices[0]["text"]
+    assert "once" in notices[1]["text"]
+    assert "Confirm" in notices[2]["text"]
+    assert "answered" in notices[3]["text"]
+
+
+async def test_tool_activity_snapshot_coalesces_structured_actor_events():
+    bus = EventBus("session")
+    child = {"task_call_id": "task", "session_id": "child", "subagent": "explore"}
+    await bus.publish("subagent.start", {**child, "description": "Inspect parser"})
+    await bus.publish(
+        "subagent.event",
+        {**child, "event": "message.start", "data": {"message_id": "m1", "role": "assistant"}},
+    )
+    await bus.publish(
+        "subagent.event",
+        {**child, "event": "message.delta", "data": {"message_id": "m1", "text": "Report"}},
+    )
+    await bus.publish(
+        "subagent.event",
+        {
+            **child,
+            "event": "tool.start",
+            "data": {
+                "tool_call_id": "c1",
+                "name": "read_file",
+                "arguments_summary": "src/state.ts",
+            },
+        },
+    )
+    await bus.publish(
+        "subagent.event",
+        {
+            **child,
+            "event": "tool.end",
+            "data": {
+                "tool_call_id": "c1",
+                "name": "read_file",
+                "status": "ok",
+                "output": '{"a":1}',
+                "duration_ms": 12,
+            },
+        },
+    )
+    await bus.publish(
+        "subagent.event",
+        {**child, "event": "message.end", "data": {"message_id": "m1"}},
+    )
+    snap = next(item for item in bus.tool_activity() if item["data"]["session_id"] == "child")[
+        "data"
+    ]
+    assert snap["events"] == [
+        {"kind": "message", "id": "m1", "text": "Report", "done": True},
+        {
+            "kind": "tool",
+            "id": "c1",
+            "name": "read_file",
+            "summary": "src/state.ts",
+            "status": "ok",
+            "output": '{"a":1}',
+            "duration_ms": 12.0,
+        },
+    ]
+
+
+async def test_tool_activity_snapshot_resets_retried_message_and_bounds_events():
+    bus = EventBus("session")
+    child = {"task_call_id": "task", "session_id": "child", "subagent": "review"}
+    await bus.publish(
+        "subagent.event",
+        {**child, "event": "message.start", "data": {"message_id": "m1", "role": "assistant"}},
+    )
+    await bus.publish(
+        "subagent.event",
+        {**child, "event": "message.delta", "data": {"message_id": "m1", "text": "old"}},
+    )
+    await bus.publish(
+        "subagent.event",
+        {**child, "event": "message.reset", "data": {"message_id": "m1"}},
+    )
+    await bus.publish(
+        "subagent.event",
+        {**child, "event": "message.delta", "data": {"message_id": "m1", "text": "new" * 10_000}},
+    )
+    snap = next(item for item in bus.tool_activity() if item["data"]["session_id"] == "child")[
+        "data"
+    ]
+    message = next(event for event in snap["events"] if event["kind"] == "message")
+    assert message["text"].startswith("new")
+    assert len(message["text"]) == 12_000
+    assert message["done"] is False
+
+
+async def test_job_snapshot_carries_bounded_events_and_command():
+    bus = EventBus("session")
+    await bus.publish(
+        "job.started",
+        {
+            "tool_call_id": "shell",
+            "id": "job",
+            "command": "pytest -q",
+            "status": "running",
+            "lines_read": 0,
+        },
+    )
+    await bus.publish(
+        "job.completed",
+        {
+            "tool_call_id": "shell",
+            "id": "job",
+            "command": "pytest -q",
+            "status": "completed",
+            "lines_read": 3,
+            "returncode": 0,
+            "output_tail": "ok",
+        },
+    )
+    snap = next(item for item in bus.tool_activity() if item["type"] == "job.completed")["data"]
+    assert snap["command"] == "pytest -q"
+    assert snap["events"][0]["kind"] == "job"
+    assert snap["events"][0]["output_tail"].endswith("ok")
+
+
+async def test_tool_activity_snapshot_records_diff_and_notices_and_prunes():
+    bus = EventBus("session")
+    child = {"task_call_id": "task", "session_id": "child", "subagent": "review"}
+    await bus.publish(
+        "subagent.event",
+        {**child, "event": "message.start", "data": {"message_id": "m1", "role": "assistant"}},
+    )
+    await bus.publish(
+        "subagent.event",
+        {**child, "event": "message.delta", "data": {"message_id": "m1", "text": "Report"}},
+    )
+    await bus.publish(
+        "subagent.event",
+        {
+            **child,
+            "event": "tool.start",
+            "data": {"tool_call_id": "running", "name": "bash", "arguments_summary": "pytest"},
+        },
+    )
+    await bus.publish(
+        "subagent.event",
+        {**child, "event": "diff", "data": {"path": "src/a.ts", "patch": "--- a\n+++ b\n"}},
+    )
+    await bus.publish(
+        "subagent.event",
+        {**child, "event": "error", "data": {"code": "provider_error", "message": "boom"}},
+    )
+    await bus.publish(
+        "subagent.event",
+        {**child, "event": "budget.extended", "data": {"new_limit": 100, "steps": 51}},
+    )
+    mid = next(item for item in bus.tool_activity() if item["data"]["session_id"] == "child")[
+        "data"
+    ]
+    assert any(
+        event.get("kind") == "diff" and event["path"] == "src/a.ts" for event in mid["events"]
+    )
+    assert any(
+        event.get("kind") == "notice" and event["tone"] == "error" and event["text"] == "boom"
+        for event in mid["events"]
+    )
+    assert any(
+        event.get("kind") == "notice" and event["tone"] == "warning" and "100" in event["text"]
+        for event in mid["events"]
+    )
+    for index in range(90):
+        await bus.publish(
+            "subagent.event",
+            {
+                **child,
+                "event": "error",
+                "data": {"code": "provider_error", "message": f"error {index}"},
+            },
+        )
+    snap = next(item for item in bus.tool_activity() if item["data"]["session_id"] == "child")[
+        "data"
+    ]
+    assert len(snap["events"]) <= 80
+    assert any(
+        event["kind"] == "message" and event["id"] == "m1" and event["text"] == "Report"
+        for event in snap["events"]
+    )
+    assert any(
+        event["kind"] == "tool" and event["id"] == "running" and event["status"] == "running"
+        for event in snap["events"]
+    )
+    assert snap["events"][0]["kind"] == "message"
+    assert "[error] boom" in snap["trace"]
+    # Bounded strings.
+    await bus.publish(
+        "subagent.event",
+        {**child, "event": "diff", "data": {"path": "big.txt", "patch": "x" * 20_000}},
+    )
+    await bus.publish(
+        "subagent.event",
+        {**child, "event": "error", "data": {"message": "y" * 5_000}},
+    )
+    snap = next(item for item in bus.tool_activity() if item["data"]["session_id"] == "child")[
+        "data"
+    ]
+    big_diff = next(event for event in snap["events"] if event.get("path") == "big.txt")
+    assert len(big_diff["patch"]) == 12_000
+    assert len(snap["events"]) <= 80
 
 
 async def test_subagent_tool_activity_trace_is_bounded():
