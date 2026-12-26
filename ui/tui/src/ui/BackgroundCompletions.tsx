@@ -35,6 +35,7 @@ export function BackgroundCompletions() {
               actorId={actor.id}
               text={actor.text ?? ""}
               error={actor.error}
+              events={actor.events ?? []}
             />
           )}
         </For>

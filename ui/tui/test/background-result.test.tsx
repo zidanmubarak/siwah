@@ -249,6 +249,133 @@ test("live unlinked background review renders a transient completion card withou
   }
 })
 
+test("completed unlinked actors expand and collapse their activity timeline", async () => {
+  const store = ready()
+  store.messages([
+    {
+      id: "answer",
+      role: "assistant",
+      content: "Parent answer.",
+      reasoning: "",
+      streaming: false,
+      createdAt: "2026-01-01T00:00:00Z",
+      toolCalls: [],
+      diffs: [],
+      reasoningOpen: false,
+    },
+  ])
+  const ui = await testRender(() => <App store={store} initialize={false} />, {
+    width: 100,
+    height: 36,
+  })
+  try {
+    await ui.renderOnce()
+    event(store, 1, "subagent.start", {
+      task_call_id: null,
+      session_id: "activity-child",
+      subagent: "review",
+      description: "background review",
+    })
+    event(store, 2, "subagent.event", {
+      task_call_id: null,
+      session_id: "activity-child",
+      subagent: "review",
+      event: "tool.start",
+      data: { tool_call_id: "read-a", name: "read_file", arguments_summary: "src/a.ts" },
+    })
+    event(store, 3, "subagent.end", {
+      task_call_id: null,
+      session_id: "activity-child",
+      subagent: "review",
+      status: "completed",
+      text: "# Review\n\nFound issue",
+    })
+    await ui.renderOnce()
+    const collapsed = ui.captureCharFrame()
+    expect(collapsed).toContain("Review")
+    expect(collapsed).toContain("Found issue")
+    expect(collapsed).not.toContain("# Review")
+    expect(collapsed).toContain("▸ activity · 1 events")
+    expect(collapsed).not.toContain("src/a.ts")
+    expect(store.messages()).toHaveLength(1)
+    expect(store.messages().some((message) => message.role === "system")).toBe(false)
+
+    const row = ui.renderer.root.findDescendantById("background-activity-toggle-activity-child")
+    if (!row) throw new Error("Missing activity disclosure row")
+    await ui.mockMouse.click(row.x + 2, row.y)
+    await ui.renderOnce()
+    const expanded = ui.captureCharFrame()
+    expect(expanded).toContain("▾ activity · 1 events")
+    expect(expanded).toContain("Review")
+    expect(expanded).toContain("Found issue")
+    expect(expanded).toMatch(/read\s+src\/a\.ts/)
+
+    await ui.mockMouse.click(row.x + 2, row.y)
+    await ui.renderOnce()
+    const collapsedAgain = ui.captureCharFrame()
+    expect(collapsedAgain).toContain("▸ activity · 1 events")
+    expect(collapsedAgain).not.toContain("src/a.ts")
+    expect(store.messages()).toHaveLength(1)
+    expect(store.backgroundActors()[0]?.events).toHaveLength(1)
+  } finally {
+    await ui.dispose()
+  }
+})
+
+test("unlinked actors without events keep the existing card without an activity row", async () => {
+  const store = ready()
+  store.messages([
+    {
+      id: "answer",
+      role: "assistant",
+      content: "Parent answer.",
+      reasoning: "",
+      streaming: false,
+      createdAt: "2026-01-01T00:00:00Z",
+      toolCalls: [],
+      diffs: [],
+      reasoningOpen: false,
+    },
+  ])
+  const ui = await testRender(() => <App store={store} initialize={false} />, {
+    width: 100,
+    height: 32,
+  })
+  try {
+    await ui.renderOnce()
+    event(store, 1, "subagent.start", {
+      task_call_id: null,
+      session_id: "no-events-child",
+      subagent: "review",
+      description: "plain review",
+    })
+    event(store, 2, "subagent.end", {
+      task_call_id: null,
+      session_id: "no-events-child",
+      subagent: "review",
+      status: "completed",
+      text: "**Plain report**",
+    })
+    await ui.renderOnce()
+    const frame = ui.captureCharFrame()
+    expect(frame).toContain("plain review")
+    expect(frame).toContain("completed")
+    expect(frame).toContain("no-events-child")
+    expect(frame).toContain("Plain report")
+    expect(frame).not.toContain("Plain report**")
+    expect(frame).not.toContain("activity ·")
+    expect(frame).not.toContain("▸ activity")
+    expect(
+      ui.renderer.root.findDescendantById("background-activity-toggle-no-events-child"),
+    ).toBeUndefined()
+    expect(store.messages()).toHaveLength(1)
+    expect(store.messages().some((message) => message.role === "system")).toBe(false)
+    expect(store.backgroundActors()[0]?.events ?? []).toHaveLength(0)
+  } finally {
+    await ui.dispose()
+  }
+})
+
 test("failed unlinked background actors render their error in the completion card", async () => {
   const store = ready()
   store.messages([

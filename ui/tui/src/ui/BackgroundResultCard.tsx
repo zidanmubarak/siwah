@@ -1,8 +1,11 @@
+import type { BoxRenderable, MouseEvent } from "@opentui/core"
 import { TextAttributes } from "@opentui/core"
-import { createMemo, Show } from "solid-js"
+import { createMemo, createSignal, Show } from "solid-js"
+import type { ActorEvent } from "../actorEvents"
 import { sanitizeTerminalText } from "../terminalText"
 import type { Theme } from "../theme"
-import { useTheme } from "./context"
+import { ActorTimeline } from "./ActorTimeline"
+import { useDimensions, useTheme } from "./context"
 import { MarkdownText } from "./MarkdownText"
 
 function statusColor(theme: Theme, status: string): string | undefined {
@@ -34,17 +37,35 @@ export function BackgroundResultCard(props: {
   actorId?: string
   text: string
   error?: string
+  events?: ActorEvent[]
 }) {
   const theme = useTheme()
+  const dimensions = useDimensions()
+  const [activityOpen, setActivityOpen] = createSignal(false)
+  const [measuredWidth, setMeasuredWidth] = createSignal(0)
+  let root: BoxRenderable | undefined
+  let down: { x: number; y: number } | null = null
   const kind = createMemo(() => sanitizeTerminalText(props.kind).trim())
   const status = createMemo(() => sanitizeTerminalText(props.status).trim())
   const title = createMemo(() => sanitizeTerminalText(props.title).trim())
   const actorId = createMemo(() => sanitizeTerminalText(props.actorId ?? "").trim())
   const body = createMemo(() => sanitizeTerminalText(props.text))
   const error = createMemo(() => sanitizeTerminalText(props.error ?? "").trim())
+  const events = () => props.events ?? []
+  const hasEvents = () => events().length > 0
+  const timelineWidth = () => {
+    const cardWidth = measuredWidth() || Math.max(1, dimensions().width - 4)
+    return Math.max(1, cardWidth - 5)
+  }
   const tone = createMemo(() => statusColor(theme, status()))
   return (
     <box
+      ref={(node) => {
+        root = node
+      }}
+      onSizeChange={() => {
+        if (root) setMeasuredWidth(root.width)
+      }}
       flexDirection="column"
       width="100%"
       minWidth={0}
@@ -100,6 +121,40 @@ export function BackgroundResultCard(props: {
             </text>
           </Show>
         </box>
+      </Show>
+      <Show when={hasEvents()}>
+        <box
+          id={`background-activity-toggle-${actorId() || "card"}`}
+          flexDirection="row"
+          marginTop={1}
+          minWidth={0}
+          flexShrink={0}
+          onMouseDown={(event: MouseEvent) => {
+            event.stopPropagation()
+            down = event.button === 0 ? { x: event.x, y: event.y } : null
+          }}
+          onMouseUp={(event: MouseEvent) => {
+            event.stopPropagation()
+            if (
+              down &&
+              event.button === 0 &&
+              Math.abs(event.x - down.x) <= 1 &&
+              Math.abs(event.y - down.y) <= 1
+            ) {
+              setActivityOpen((open) => !open)
+            }
+            down = null
+          }}
+        >
+          <text fg={theme.muted} wrapMode="none" flexShrink={0}>
+            {`${activityOpen() ? "▾" : "▸"} activity · ${events().length} events`}
+          </text>
+        </box>
+        <Show when={activityOpen()}>
+          <box flexDirection="column" marginTop={1} minWidth={0} flexShrink={0}>
+            <ActorTimeline events={events()} width={timelineWidth()} />
+          </box>
+        </Show>
       </Show>
     </box>
   )
