@@ -32,6 +32,7 @@ import {
   relativeTime,
   windowStart,
 } from "../util"
+import { ActorTranscriptDialog } from "./ActorTranscriptDialog"
 import {
   checkpointCaption,
   checkpointForTurn,
@@ -593,6 +594,14 @@ export function DialogHost(
         return <MemoryDialog onClose={close} />
       case "history":
         return <HistoryDialog onClose={close} onPick={props.onHistory} />
+      case "actor-transcript":
+        return (
+          <ActorTranscriptDialog
+            sessionId={current.sessionId}
+            title={current.title}
+            onClose={close}
+          />
+        )
       default:
         return null
     }

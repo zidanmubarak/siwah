@@ -215,6 +215,7 @@ export type DialogState =
   | { type: "agents" }
   | { type: "context" }
   | { type: "summary" }
+  | { type: "actor-transcript"; sessionId: string; title?: string; status?: string }
 
 export type ToastTone = "info" | "success" | "warning" | "error"
 
@@ -1456,6 +1457,18 @@ export class TuiStore {
       this.notify(errorSuggestion(error), "error")
       return null
     }
+  }
+
+  async loadActorTranscript(
+    sessionId: string,
+  ): Promise<{ session: Session; messages: UiMessage[]; running: boolean }> {
+    if (!this.api) throw new Error("daemon unavailable")
+    const [session, messageList] = await Promise.all([
+      this.api.session(sessionId),
+      this.api.messages(sessionId),
+    ])
+    const running = session.status === "running"
+    return { session, messages: hydrateMessages(messageList.messages, running), running }
   }
 
   async switchSession(sessionId: string): Promise<void> {

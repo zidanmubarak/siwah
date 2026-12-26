@@ -1630,6 +1630,60 @@ test("subagent.end caps long reports and preserves 5k reports with truncation fl
   expect(mediumChild?.textTruncated).toBe(false)
 })
 
+test("loadActorTranscript hydrates a child without switching the active session", async () => {
+  const store = ready({
+    session: async (id: string) =>
+      id === "child" ? session("child", { status: "running", title: "Child review" }) : session(id),
+    messages: async (id: string) => ({
+      messages:
+        id !== "child"
+          ? []
+          : [
+              {
+                id: "u1",
+                seq: 1,
+                role: "user",
+                content: "Review the UI",
+                created_at: "2026-01-01T00:00:00Z",
+              },
+              {
+                id: "a1",
+                seq: 2,
+                role: "assistant",
+                content: "# Report\n\nFound an issue.",
+                created_at: "2026-01-01T00:00:01Z",
+                tool_calls: [
+                  {
+                    id: "call_read",
+                    name: "read_file",
+                    arguments: { path: "README.md" },
+                    arguments_valid: true,
+                  },
+                ],
+                tool_outcomes: {
+                  call_read: { status: "ok", error: null, duration_ms: 12 },
+                },
+                tool_outputs: { call_read: "README content" },
+              },
+            ],
+    }),
+  })
+  store.session(session("a"))
+  store.messages([])
+  const result = await store.loadActorTranscript("child")
+  expect(result.running).toBe(true)
+  expect(result.session.id).toBe("child")
+  expect(result.messages).toHaveLength(2)
+  expect(result.messages[1]?.toolCalls[0]).toMatchObject({
+    id: "call_read",
+    name: "read_file",
+    status: "ok",
+    output: "README content",
+  })
+  expect(store.session()?.id).toBe("a")
+  expect(store.messages()).toEqual([])
+})
+
 test("snapshot permission and question events replace child and background actor events", async () => {
   const linked = {
     task_call_id: "delegate",
