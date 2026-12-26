@@ -252,6 +252,53 @@ test("expanded child inspector renders structured events and keeps the detail no
   }
 })
 
+test("expanded child inspector opens the full transcript without collapsing", async () => {
+  const store = ready()
+  const child = {
+    id: "child-a",
+    seq: 1,
+    startSeq: 1,
+    name: "explore",
+    description: "Inspect parser",
+    status: "running" as const,
+    activity: "read_file",
+    trace: "legacy trace",
+    text: "# Report",
+    events: [{ kind: "message" as const, id: "report", text: "# Report", done: true }],
+  }
+  const tool: ToolView = {
+    id: "delegate",
+    name: "task",
+    summary: "Inspect",
+    status: "running",
+    output: "",
+    error: null,
+    durationMs: null,
+    children: [child],
+  }
+  const setup = await testRender(() => <ToolCard tool={tool} />, { width: 100, height: 25 })
+  try {
+    await setup.renderOnce()
+    const header = setup.renderer.root.findDescendantById("actor-header-delegate-child-a")
+    if (!header) throw new Error("Missing child inspector header")
+    await setup.mockMouse.click(header.x + 5, header.y)
+    await setup.renderOnce()
+    expect(setup.captureCharFrame()).toContain("open full transcript")
+    const action = setup.renderer.root.findDescendantById("actor-transcript-open-delegate-child-a")
+    if (!action) throw new Error("Missing full transcript action")
+    await setup.mockMouse.click(action.x + 2, action.y)
+    expect(store.dialog()).toEqual({
+      type: "actor-transcript",
+      sessionId: "child-a",
+      title: "explore · Inspect parser",
+      status: "running",
+    })
+    expect(setup.renderer.root.findDescendantById("actor-detail-delegate-child-a")).toBeDefined()
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
 test("legacy child inspector without events renders the trace fallback", async () => {
   ready()
   const child = {

@@ -1,11 +1,11 @@
 import type { BoxRenderable, MouseEvent } from "@opentui/core"
 import { TextAttributes } from "@opentui/core"
 import { createMemo, createSignal, Show } from "solid-js"
-import type { ActorEvent } from "../actorEvents"
+import { ACTOR_REPORT_LIMIT, type ActorEvent } from "../actorEvents"
 import { sanitizeTerminalText } from "../terminalText"
 import type { Theme } from "../theme"
 import { ActorTimeline } from "./ActorTimeline"
-import { useDimensions, useTheme } from "./context"
+import { useDimensions, useStore, useTheme } from "./context"
 import { MarkdownText } from "./MarkdownText"
 
 function statusColor(theme: Theme, status: string): string | undefined {
@@ -36,20 +36,35 @@ export function BackgroundResultCard(props: {
   title: string
   actorId?: string
   text: string
+  textTruncated?: boolean
   error?: string
   events?: ActorEvent[]
 }) {
+  const store = useStore()
   const theme = useTheme()
   const dimensions = useDimensions()
   const [activityOpen, setActivityOpen] = createSignal(false)
   const [measuredWidth, setMeasuredWidth] = createSignal(0)
   let root: BoxRenderable | undefined
   let down: { x: number; y: number } | null = null
+  let transcriptDown: { x: number; y: number } | null = null
   const kind = createMemo(() => sanitizeTerminalText(props.kind).trim())
   const status = createMemo(() => sanitizeTerminalText(props.status).trim())
   const title = createMemo(() => sanitizeTerminalText(props.title).trim())
   const actorId = createMemo(() => sanitizeTerminalText(props.actorId ?? "").trim())
-  const body = createMemo(() => sanitizeTerminalText(props.text))
+  const rawBody = createMemo(() => sanitizeTerminalText(props.text))
+  const body = createMemo(() => rawBody().slice(0, ACTOR_REPORT_LIMIT))
+  const truncated = () => props.textTruncated === true || rawBody().length > ACTOR_REPORT_LIMIT
+  const isSubagent = () => kind().toLowerCase() === "subagent"
+  const openTranscript = () => {
+    if (!isSubagent() || !actorId()) return
+    store.openDialog({
+      type: "actor-transcript",
+      sessionId: actorId(),
+      title: title(),
+      status: status(),
+    })
+  }
   const error = createMemo(() => sanitizeTerminalText(props.error ?? "").trim())
   const events = () => props.events ?? []
   const hasEvents = () => events().length > 0
@@ -120,6 +135,40 @@ export function BackgroundResultCard(props: {
               {`Error: ${error()}`}
             </text>
           </Show>
+          <Show when={truncated()}>
+            <text fg={theme.warning} wrapMode="word">
+              {isSubagent()
+                ? "report truncated · open full transcript for the complete report"
+                : "report truncated"}
+            </text>
+          </Show>
+        </box>
+      </Show>
+      <Show when={isSubagent() && actorId()}>
+        <box
+          id={`background-transcript-open-${actorId()}`}
+          flexShrink={0}
+          minWidth={0}
+          onMouseDown={(event: MouseEvent) => {
+            event.stopPropagation()
+            transcriptDown = event.button === 0 ? { x: event.x, y: event.y } : null
+          }}
+          onMouseUp={(event: MouseEvent) => {
+            event.stopPropagation()
+            if (
+              transcriptDown &&
+              event.button === 0 &&
+              Math.abs(event.x - transcriptDown.x) <= 1 &&
+              Math.abs(event.y - transcriptDown.y) <= 1
+            ) {
+              openTranscript()
+            }
+            transcriptDown = null
+          }}
+        >
+          <text fg={theme.accent} wrapMode="none">
+            {"▸ open full transcript"}
+          </text>
         </box>
       </Show>
       <Show when={hasEvents()}>

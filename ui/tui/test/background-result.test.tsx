@@ -5,6 +5,8 @@ import { parseBackgroundResult } from "../src/backgroundResult"
 import { hydrateMessages, TuiStore } from "../src/state"
 import { resolveTheme } from "../src/theme"
 import { App } from "../src/ui/App"
+import { BackgroundResultCard } from "../src/ui/BackgroundResultCard"
+import { setActiveStore, setActiveTheme } from "../src/ui/context"
 
 const active: Session = {
   id: "ses_background",
@@ -37,6 +39,8 @@ function ready() {
   store.theme(resolveTheme("siwah-dark", false))
   store.session(active)
   ;(store as unknown as Internals).startStream = () => {}
+  setActiveStore(store)
+  setActiveTheme(store.theme())
   return store
 }
 
@@ -71,6 +75,91 @@ test("parseBackgroundResult reads the model-facing envelope without instructions
   })
   expect(parseBackgroundResult("Background result: plain text")).toBeNull()
   expect(parseBackgroundResult(`${HEADER}\n${INSTRUCTION}\n{"kind":`)).toBeNull()
+})
+
+test("subagent background cards open the transcript while shell jobs do not", async () => {
+  const store = ready()
+  const subagent = await testRender(
+    () => (
+      <BackgroundResultCard
+        kind="subagent"
+        status="completed"
+        title="Explore parser"
+        actorId="ses_child"
+        text="Found the parser."
+      />
+    ),
+    { width: 90, height: 14 },
+  )
+  try {
+    await subagent.renderOnce()
+    expect(subagent.captureCharFrame()).toContain("open full transcript")
+    const action = subagent.renderer.root.findDescendantById("background-transcript-open-ses_child")
+    if (!action) throw new Error("Missing subagent transcript action")
+    await subagent.mockMouse.click(action.x + 2, action.y)
+    expect(store.dialog()).toEqual({
+      type: "actor-transcript",
+      sessionId: "ses_child",
+      title: "Explore parser",
+      status: "completed",
+    })
+  } finally {
+    subagent.renderer.destroy()
+  }
+
+  const jobStore = ready()
+  const job = await testRender(
+    () => (
+      <BackgroundResultCard
+        kind="job"
+        status="failed"
+        title="pytest"
+        actorId="job-123"
+        text="Command failed"
+      />
+    ),
+    { width: 90, height: 14 },
+  )
+  try {
+    await job.renderOnce()
+    expect(job.captureCharFrame()).not.toContain("open full transcript")
+    expect(
+      job.renderer.root.findDescendantById("background-transcript-open-job-123"),
+    ).toBeUndefined()
+    expect(jobStore.dialog()).toBeNull()
+  } finally {
+    job.renderer.destroy()
+  }
+})
+
+test("truncated background reports show a cue and still open the transcript", async () => {
+  const store = ready()
+  const setup = await testRender(
+    () => (
+      <BackgroundResultCard
+        kind="subagent"
+        status="completed"
+        title="Long review"
+        actorId="ses_long"
+        text="short body"
+        textTruncated
+      />
+    ),
+    { width: 90, height: 16 },
+  )
+  try {
+    await setup.renderOnce()
+    const frame = setup.captureCharFrame()
+    expect(frame).toContain("short body")
+    expect(frame).toContain("report truncated")
+    expect(frame).toContain("open full transcript")
+    const action = setup.renderer.root.findDescendantById("background-transcript-open-ses_long")
+    if (!action) throw new Error("Missing truncated transcript action")
+    await setup.mockMouse.click(action.x + 2, action.y)
+    expect(store.dialog()).toMatchObject({ type: "actor-transcript", sessionId: "ses_long" })
+  } finally {
+    setup.renderer.destroy()
+  }
 })
 
 test("live system message.start renders a readable background result card", async () => {

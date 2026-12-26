@@ -34,6 +34,7 @@ export function BackgroundCompletions() {
               title={actor.description || actor.name || "background task"}
               actorId={actor.id}
               text={actor.text ?? ""}
+              textTruncated={actor.textTruncated}
               error={actor.error}
               events={actor.events ?? []}
             />

@@ -301,6 +301,8 @@ export function ToolCard(props: { tool: ToolView; diff?: DiffBlock; alternate?: 
               .join(" · ")}
             status={child().status}
             detail={child().trace}
+            sessionId={child().id}
+            transcriptTitle={[child().name, child().description].filter(Boolean).join(" · ")}
             events={child().events}
             reportText={child().text}
             reportTruncated={child().textTruncated}
