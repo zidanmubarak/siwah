@@ -916,10 +916,12 @@ max_events = 2000
 
 ## TUI themes
 
-`/theme` lists the built-in palettes (including Obsidian Dark, Ivory Light,
-Classic Navy, and Terminal Native) and any JSON themes found in
-`~/.siwah/harness/themes/` or `<workspace>/.siwah/themes/`. A theme file uses a
-stable subset of the semantic colors:
+`/theme` lists the built-in palettes (`siwah-dark`, `siwah-light`,
+`obsidian-dark`, `ivory-light`, `classic-navy`, `tokyo-night`, `solarized`,
+`terminal-native`, and `mono`) and any JSON themes found in
+`~/.siwah/harness/themes/` or `<workspace>/.siwah/themes/`. `mono` is selected by
+`NO_COLOR`, and `obsidian-dark` is the document layout's default when no theme
+is configured. A theme file uses the stable semantic color tokens:
 
 ```json
 {
@@ -949,12 +951,20 @@ stable subset of the semantic colors:
 }
 ```
 
-Missing colors inherit from `siwah-dark` or `siwah-light` according to `dark`.
-Hex colors and `transparent` are accepted; invalid files are ignored. The
-selected name is stored in `~/.siwah/harness/tui.json`. `NO_COLOR` still selects
-the monochrome theme.
+Additional accepted tokens are `syntaxKeyword`, `syntaxString`, `syntaxNumber`,
+`syntaxFunction`, `syntaxType`, `syntaxComment`, `syntaxPunctuation`,
+`markdownHeading`, `markdownCode`, `markdownLink`, `markdownQuote`,
+`markdownMarker`, `diffHunkBg`, `diffHunkText`, `diffMetaText`, `onAccent`, and
+`onWarning`. Missing colors inherit from `siwah-dark` or `siwah-light` according
+to `dark`. Three- or six-digit hex colors and `transparent` are accepted; invalid
+files are ignored. Built-in palettes meet WCAG AA contrast for text, syntax,
+Markdown, diff, selection, and badge pairs. On 256- and 16-color terminals siwah
+maps colors to the nearest readable palette values while keeping diff and
+selection surfaces distinct, and preserves terminal-default (`undefined`) tokens
+used by `mono` and `terminal-native`. The selected name is stored in
+`~/.siwah/harness/tui.json`.
 
-The redesigned document layout is opt-in during the transition:
+The document layout is the default:
 
 ```json
 {
@@ -964,9 +974,9 @@ The redesigned document layout is opt-in during the transition:
 ```
 
 `SIWAH_TUI_LAYOUT=classic` overrides the file for one launch. The `next`
-document layout is the default: it removes the top bar and role labels, uses a
-single adaptive composer, and moves usage, context, and shortcuts into the
-footer. Set `"layout": "classic"` to return to the previous shell.
+document layout removes the top bar and role labels, uses a single adaptive
+composer, and moves usage, context, and shortcuts into the footer. Set
+`"layout": "classic"` to return to the previous shell.
 
 ## Environment variables
 
@@ -977,7 +987,7 @@ footer. Set `"layout": "classic"` to return to the previous shell.
 | `SIWAH_SERVER` / `SIWAH_TOKEN` | Daemon endpoint and token for the TUI or a client |
 | `SIWAH_SESSION` | Session to open at TUI startup |
 | `SIWAH_WORKSPACE` | Workspace for sessions created by the TUI |
-| `SIWAH_THEME` | Built-in or custom theme name (`siwah-dark`, `obsidian-dark`, …) |
+| `SIWAH_THEME` | Built-in or custom theme name (`siwah-dark`, `obsidian-dark`, …); document layout defaults to `obsidian-dark` |
 | `SIWAH_TUI_LAYOUT` | `classic` or `next` document layout |
 | `SIWAH_SKILLS_POLICY` | `all` (default) or `locked` project-skill trust policy |
 | `SIWAH_TRUST_PROJECT_PROMPT` | Set to `1` (or `true`/`yes`) to allow project `.siwah/SYSTEM.md`, `.siwah/APPEND_SYSTEM.md`, and `.siwah/RULES.md` into the prompt |

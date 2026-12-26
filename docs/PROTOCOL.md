@@ -201,8 +201,8 @@ uses the sequence number. `seq` is monotonic per session.
 | `tool.end` | `{message_id, tool_call_id, name, status, duration_ms, output, output_summary, output_handle, edited, error, error_kind}` |
 | `permission.request` | `{request_id, tool_call_id, kind, preview, patterns, choices}` |
 | `permission.resolved` | `{request_id, decision, reason?}` |
-| `question.request` | `{request_id, tool_call_id, header?, question, options: [{label, description?}], multiple, allow_custom}` |
-| `question.resolved` | `{request_id, reason}` with reason `answered`, `dismissed`, `cancelled`, or `timeout` |
+| `question.request` | `{request_id, tool_call_id, header?, question, options: [{label, description?}], multiple, allow_custom}`; child subagent requests also carry `subagent`, `session_id`, and optional `task_call_id` |
+| `question.resolved` | `{request_id, reason}` with reason `answered`, `dismissed`, `cancelled`, or `timeout`; child subagent questions also carry `subagent`, `session_id`, and optional `task_call_id` |
 | `background.result` | `{kind, actor_id, status, title, tool_call_id?}` for a completed subagent or shell job |
 | `diff` | `{path, patch, view_hint}` |
 | `todo.update` | `{items: [{id, content, status}]}` |
@@ -235,10 +235,14 @@ idempotently) and out-of-order reconnects. The server does not emit a delta afte
 The session detail response may include recent job and subagent progress in
 `metadata.tool_activity`. Each entry has `seq`, `type`, and a compact `data`
 payload for the tool card. Shell job events and snapshots can include a recent
-output excerpt of up to 8,000 characters after redaction. Completed subagent
-snapshots can include a bounded result or error. The snapshot can restore
-progress after events leave the SSE replay window. It lives in the daemon's
-memory and expires when the daemon restarts.
+output excerpt of up to 8,000 characters after redaction. Subagent snapshots
+include `description`, `start_seq`, and a bounded `trace` (up to 8,000
+characters) of nested activity, alongside a bounded result or error when
+complete. Linked subagents are keyed by task call and child session ID; unlinked
+subagents are keyed by child session ID. Updates keep first-seen ordering and
+extend the trace in place. The snapshot can restore progress after events leave
+the SSE replay window. It lives in the daemon's memory and expires when the
+daemon restarts.
 
 ### Background results
 
@@ -262,6 +266,9 @@ tool error to the model. Cancelling the run cancels the question.
 On reconnect, the client can retrieve the current question from
 `GET /v1/sessions/{session_id}/question`. Use `request_id` to match replies and
 resolution events. The resolution event does not broadcast the answer text.
+Live `question.request` and `question.resolved` events from a child subagent
+carry `subagent`, `session_id`, and optional `task_call_id` for attribution;
+the pending-question endpoint returns the base question fields.
 
 ### Tool permissions
 

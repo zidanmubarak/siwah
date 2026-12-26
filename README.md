@@ -100,8 +100,11 @@ left rule and expandable output, and permission requests appear inline.
   separate two-line footer.
 - `Ctrl+P` opens the command palette; `/tree` shows conversation branches
   and fork lineage, and `/summary` summarizes the active branch.
-- `/theme` switches between Obsidian Dark (default), Ivory Light, Classic Navy,
-  Terminal Native, and custom JSON themes.
+- `/theme` switches between nine built-in palettes (Obsidian Dark is the
+  document-layout default; also Ivory Light, Classic Navy, Terminal Native,
+  Tokyo Night, Solarized, Siwah Dark, Siwah Light, and NO_COLOR mono) and custom
+  JSON themes. Built-in palettes meet WCAG AA contrast, and 256/16-color
+  terminals get readable palette-approximated colors.
 - `SIWAH_TUI_LAYOUT=classic` or `"layout": "classic"` in
   `~/.siwah/harness/tui.json` restores the previous shell.
 - Fenced `mermaid` blocks render as Unicode terminal art when they fit.

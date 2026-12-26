@@ -13,6 +13,9 @@ Changelog, and the project uses semantic versioning.
 - Record non-sensitive prompt observability metadata (prompt hash, section names/sources/sizes/token estimates, tool names/tokens/count) and use it for `/context` breakdowns with legacy fallback.
 - Add central tool argument validation returning `invalid_arguments` with field paths; add tool capability metadata (`concurrency_safe`, `plan_mode`) for parallel scheduling and plan-mode filtering; persist bounded file states (hashes and metadata only) across turns; enforce read-before-edit and full-read requirements for whole-file replacement, return unchanged-read stubs, invalidate hidden reads after pruning or compaction, and track notebook read/edit state.
 - Add an advisory verification reminder when a todo plan with at least three items is fully done or blocked without mentioning verification and no verifier report exists.
+- Add accessible TUI theme tokens for syntax, Markdown, diff hunk/meta rows, and badge foregrounds, with WCAG AA built-in palettes, hue-preserving 256/16-color degradation that keeps diff and selection surfaces distinct and foregrounds readable, three-digit hex custom theme colors, and improved truecolor detection.
+- Render TUI Markdown with a safe inline parser (nested emphasis, code spans, escapes, identifier-safe underscores, links, and images), hierarchical headings, width-bounded tables that stack when narrow, concise fence labels, and tokenized Mermaid art with width-bounded source fallback; expand cross-line syntax highlighting across common languages.
+- Link TUI subagent activity to its originating `task` or `team` call with child descriptions, bounded traces, and hydrated `tool_activity` entries carrying `description`, `start_seq`, and `trace`; retain unlinked background actors, attribute live child permission and question events, render structured background-result cards, and show active background work in the idle activity bar.
 
 ### Changed
 
@@ -20,6 +23,9 @@ Changelog, and the project uses semantic versioning.
 - Keep operational runtime reminders ephemeral in memory and audit them as redacted `runtime_notice` trajectory events instead of storing durable system messages; public events and payloads are unchanged.
 - Authorize team board mutations as `write` and serialize board read-modify-write with a cross-process file lock; require network permission before MCP discovery actions contact a server; make `execute_code` refuse to run while a command sandbox is active.
 - Expand verifier auto-detection with lockfile-aware JavaScript runners (`bun`, `pnpm`, `yarn`, `npm`) and PHP (`composer` scripts or `vendor/bin/phpunit`), preserve early failure lines in bounded output, and unify automatic and manual verdict handling so a passing manual verify clears stale failure state and pre-existing failures are recognized consistently.
+- Humanize tool-call argument summaries across TUI and plain/ACP events for built-in, task, todo, team, jobs, ask_user, primary-field, and unknown tools without exposing raw JSON or task prompts; pretty-print and sanitize tool output (ANSI/OSC/CSI stripping, bounded live progress, distinct status glyphs) with copyable JSON code blocks.
+- Clarify TUI diffs with a clickable auto/unified/split mode label, aligned split headers and wrapped continuations, full-row hunk/meta styling, per-file headers, hunk navigation, displayed-row counts, and a 600-row truncation notice.
+- Make TUI footers and task docks width-aware and consistent: keep mode and permission visible, fit optional connection/context/effort/plan/evolution fields, show plan and evolution notices in both layouts, round context percentages consistently across summary, pulse, cost dialog, and footers, and add a clickable todo dock header with an overflow cue.
 
 ### Fixed
 
@@ -29,6 +35,9 @@ Changelog, and the project uses semantic versioning.
 - Block project instruction `@import` expansion from reading trust-gated `.siwah/SYSTEM.md`, `.siwah/APPEND_SYSTEM.md`, and `.siwah/RULES.md` without `SIWAH_TRUST_PROJECT_PROMPT`.
 - Classify custom subagents that allow `lsp_rename`, `profile_write`, `lesson_write`, or `execute_code` correctly in `task` launch authorization; evaluate callable `concurrency_safe` tools per argument; accept documented todo status aliases through registry validation; ignore stubbed failed file-change results in working memory; and reuse legacy four-element pinned prompt keys on resume.
 - Correct stale ACP capability notes in the SDK guide and workspace-root instruction and trust wording in the getting-started guide.
+- Stabilize TUI question and permission panels: windowed option lists with counters and wheel scrolling, preview PageUp/PageDown and overflow cues, submitting state and repeat-action guards, effective cancel-key labels, child attribution, and in-bounds wrapped previews.
+- Repair TUI dialogs and resource states: visible modal borders, wheel-scrollable windowed lists with range cues, consistent header/Esc close and nested back navigation, retryable resource errors instead of indefinite loading, compact scrollable `/connect` with clickable accounts, provider error feedback, and a clickable update badge.
+- Preserve TUI drafts and state: Esc dismisses inline pickers without clearing the draft, double-Esc rewind requires an open session and no active picker/draft/dialog, image-chip removal preserves surrounding whitespace, expanded tools survive same-session resync, hydrated running tools keep start time, cancel/abort/error settles running background work visually, duplicate SSE error toasts are removed, and subagent detail traces are sanitized.
 
 ## [1.6.3] — 2026-12-25
 
