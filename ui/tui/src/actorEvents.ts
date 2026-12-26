@@ -29,6 +29,7 @@ export type ActorEvent =
   | { kind: "notice"; tone: "info" | "warning" | "error"; text: string }
 
 export const ACTOR_EVENT_LIMIT = 80
+export const ACTOR_REPORT_LIMIT = 32_000
 
 const ACTOR_MESSAGE_LIMIT = 12_000
 const ACTOR_TOOL_OUTPUT_LIMIT = 4_000
@@ -139,22 +140,26 @@ export function pruneActorEvents(events: readonly ActorEvent[]): ActorEvent[] {
   for (let index = 0; index < next.length; index += 1) {
     if (next[index]?.kind === "message") lastMessage = index
   }
-  const protectedIndexes = new Set<number>()
-  if (lastMessage >= 0) protectedIndexes.add(lastMessage)
+  const active = new Set<number>()
   for (let index = 0; index < next.length; index += 1) {
     const event = next[index]
     if ((event?.kind === "tool" || event?.kind === "job") && ACTIVE_STATUSES.has(event.status)) {
-      protectedIndexes.add(index)
+      active.add(index)
     }
   }
   const excess = next.length - ACTOR_EVENT_LIMIT
   const dropped = new Set<number>()
-  for (let index = 0; index < next.length && dropped.size < excess; index += 1) {
-    if (!protectedIndexes.has(index)) dropped.add(index)
+  const dropOldest = (predicate: (index: number, event: ActorEvent) => boolean) => {
+    for (let index = 0; index < next.length && dropped.size < excess; index += 1) {
+      const event = next[index]
+      if (!event || dropped.has(index) || !predicate(index, event)) continue
+      dropped.add(index)
+    }
   }
-  for (let index = 0; index < next.length && dropped.size < excess; index += 1) {
-    dropped.add(index)
-  }
+  // Keep Markdown messages ahead of old tool/job/diff/notice rows.
+  dropOldest((index, event) => !active.has(index) && event.kind !== "message")
+  dropOldest((index) => index !== lastMessage)
+  dropOldest(() => true)
   return next.filter((_, index) => !dropped.has(index))
 }
 

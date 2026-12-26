@@ -104,6 +104,45 @@ test("pruning keeps latest message and running work", () => {
   expect(pruned.some((event) => event.kind === "tool" && event.id === "t99")).toBe(true)
 })
 
+test("pruning keeps all messages ahead of old tool events", () => {
+  const events: ActorEvent[] = [
+    ...["m0", "m1", "m2", "m3"].map(
+      (id): ActorEvent => ({ kind: "message", id, text: `report ${id}`, done: true }),
+    ),
+    ...Array.from({ length: 100 }, (_, i) => ({
+      kind: "tool" as const,
+      id: `t${i}`,
+      name: "grep",
+      summary: String(i),
+      status: i === 99 ? ("running" as const) : ("ok" as const),
+    })),
+  ]
+  const pruned = pruneActorEvents(events)
+  expect(pruned.length).toBeLessThanOrEqual(80)
+  expect(pruned.filter((event) => event.kind === "message").map((event) => event.id)).toEqual([
+    "m0",
+    "m1",
+    "m2",
+    "m3",
+  ])
+  expect(pruned.some((event) => event.kind === "tool" && event.id === "t99")).toBe(true)
+  expect(pruned.some((event) => event.kind === "tool" && event.id === "t0")).toBe(false)
+})
+
+test("pruning keeps the newest messages when messages alone exceed the cap", () => {
+  const events: ActorEvent[] = Array.from({ length: 85 }, (_, i) => ({
+    kind: "message",
+    id: `m${i}`,
+    text: String(i),
+    done: true,
+  }))
+  const pruned = pruneActorEvents(events)
+  expect(pruned.length).toBeLessThanOrEqual(80)
+  const messageIds = pruned.filter((event) => event.kind === "message").map((event) => event.id)
+  expect(messageIds.at(-1)).toBe("m84")
+  expect(messageIds).not.toContain("m0")
+})
+
 test("unknown event types leave the actor timeline unchanged", () => {
   const events: ActorEvent[] = [{ kind: "notice", tone: "info", text: "keep" }]
   expect(applyActorEvent(events, "unknown.event", { anything: true })).toEqual(events)

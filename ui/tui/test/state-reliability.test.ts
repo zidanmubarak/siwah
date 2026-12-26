@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { ACTOR_TRACE_LIMIT } from "../src/actorActivity"
+import { ACTOR_REPORT_LIMIT } from "../src/actorEvents"
 import { ApiError, type EventEnvelope, type Session, type Usage } from "../src/api/client"
 import { hydrateMessages, TuiStore } from "../src/state"
 
@@ -662,10 +663,11 @@ test("unlinked background actor results are sanitized and bounded", () => {
     subagent: "review",
     status: "error",
     error: "\u001b[31mboom\u001b[0m".padEnd(2_000, "!"),
-    text: `\u001b[32m${"x".repeat(5_000)}`,
+    text: `\u001b[32m${"x".repeat(ACTOR_REPORT_LIMIT + 5_000)}`,
   })
   const actor = store.backgroundActors()[0]
-  expect(actor?.text?.length).toBeLessThanOrEqual(4_000)
+  expect(actor?.text?.length).toBeLessThanOrEqual(ACTOR_REPORT_LIMIT)
+  expect(actor?.textTruncated).toBe(true)
   expect(actor?.error?.length).toBeLessThanOrEqual(1_000)
   expect(actor?.text?.startsWith("x")).toBe(true)
   expect(actor?.error?.startsWith("boom")).toBe(true)
@@ -1586,6 +1588,46 @@ test("subagent.end captures child text and error while keeping the legacy trace"
   })
   expect(child()?.trace).toContain("[error] boom")
   expect(child()?.trace).toContain("partial summary")
+})
+
+test("subagent.end caps long reports and preserves 5k reports with truncation flag", () => {
+  const longStore = ready()
+  event(longStore, 1, "message.start", { message_id: "m", role: "assistant" })
+  event(longStore, 2, "tool.start", { message_id: "m", tool_call_id: "delegate", name: "task" })
+  event(longStore, 3, "subagent.start", {
+    task_call_id: "delegate",
+    session_id: "child-a",
+    subagent: "review",
+  })
+  event(longStore, 4, "subagent.end", {
+    task_call_id: "delegate",
+    session_id: "child-a",
+    subagent: "review",
+    status: "completed",
+    text: "x".repeat(ACTOR_REPORT_LIMIT + 50),
+  })
+  const longChild = longStore.messages()[0]?.toolCalls[0]?.children?.[0]
+  expect(longChild?.text).toHaveLength(ACTOR_REPORT_LIMIT)
+  expect(longChild?.textTruncated).toBe(true)
+
+  const mediumStore = ready()
+  event(mediumStore, 1, "message.start", { message_id: "m", role: "assistant" })
+  event(mediumStore, 2, "tool.start", { message_id: "m", tool_call_id: "delegate", name: "task" })
+  event(mediumStore, 3, "subagent.start", {
+    task_call_id: "delegate",
+    session_id: "child-b",
+    subagent: "review",
+  })
+  event(mediumStore, 4, "subagent.end", {
+    task_call_id: "delegate",
+    session_id: "child-b",
+    subagent: "review",
+    status: "completed",
+    text: "y".repeat(5_000),
+  })
+  const mediumChild = mediumStore.messages()[0]?.toolCalls[0]?.children?.[0]
+  expect(mediumChild?.text).toHaveLength(5_000)
+  expect(mediumChild?.textTruncated).toBe(false)
 })
 
 test("snapshot permission and question events replace child and background actor events", async () => {

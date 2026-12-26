@@ -15,6 +15,7 @@ export function ActorDetail(props: {
   width: number
   events?: ActorEvent[]
   reportText?: string
+  reportTruncated?: boolean
   error?: string
 }) {
   const theme = useTheme()
@@ -104,6 +105,7 @@ export function ActorDetail(props: {
               width={Math.max(1, props.width - 3)}
               legacyText={props.detail}
               reportText={props.reportText}
+              reportTruncated={props.reportTruncated}
               error={props.error}
             />
           </Show>

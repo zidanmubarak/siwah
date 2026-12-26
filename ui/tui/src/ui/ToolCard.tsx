@@ -303,6 +303,7 @@ export function ToolCard(props: { tool: ToolView; diff?: DiffBlock; alternate?: 
             detail={child().trace}
             events={child().events}
             reportText={child().text}
+            reportTruncated={child().textTruncated}
             error={child().error}
             width={bodyWidth()}
           />

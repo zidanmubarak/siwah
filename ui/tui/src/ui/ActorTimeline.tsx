@@ -382,6 +382,7 @@ export function ActorTimeline(props: {
   width: number
   legacyText?: string
   reportText?: string
+  reportTruncated?: boolean
   error?: string
 }) {
   const theme = useTheme()
@@ -394,11 +395,25 @@ export function ActorTimeline(props: {
       return next
     })
   }
+  const report = createMemo(() => sanitizeTerminalText(props.reportText ?? "").trim())
+  const displayEvents = createMemo(() => {
+    const reportText = report()
+    if (!reportText || props.events.length === 0) return props.events
+    let lastMessage = -1
+    for (let index = 0; index < props.events.length; index += 1) {
+      if (props.events[index]?.kind === "message") lastMessage = index
+    }
+    const event = lastMessage >= 0 ? props.events[lastMessage] : undefined
+    if (event?.kind !== "message") return props.events
+    const prefix = sanitizeTerminalText(event.text).trim()
+    if (!prefix || !reportText.startsWith(prefix)) return props.events
+    return props.events.filter((_, index) => index !== lastMessage)
+  })
   const indexed = createMemo(() => {
     const keys: string[] = []
     const events = new Map<string, ActorEvent>()
     const occurrences = new Map<string, number>()
-    props.events.forEach((event, index) => {
+    displayEvents().forEach((event, index) => {
       const base = eventBaseKey(event, index)
       const seen = occurrences.get(base) ?? 0
       occurrences.set(base, seen + 1)
@@ -412,8 +427,7 @@ export function ActorTimeline(props: {
   const toggleEvent = (event: ActorEvent) => {
     if (event.kind === "tool") toggleTool(event.id)
   }
-  const report = createMemo(() => sanitizeTerminalText(props.reportText ?? "").trim())
-  const showReport = () => report().length > 0 && !reportMatchesMessage(report(), props.events)
+  const showReport = () => report().length > 0 && !reportMatchesMessage(report(), displayEvents())
   const legacy = createMemo(() => sanitizeTerminalText(props.legacyText ?? ""))
   const legacyLines = createMemo(() => {
     const output = legacy()
@@ -457,6 +471,11 @@ export function ActorTimeline(props: {
       <Show when={showReport()}>
         <box flexDirection="column" width="100%" minWidth={0} flexShrink={0}>
           <MarkdownText content={report()} streaming={false} />
+          <Show when={props.reportTruncated}>
+            <text fg={theme.warning} wrapMode="word">
+              report truncated · open full transcript for the complete report
+            </text>
+          </Show>
         </box>
       </Show>
       <Show when={props.events.length === 0 && legacy().trim().length > 0}>

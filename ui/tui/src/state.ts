@@ -7,6 +7,7 @@
 import { createSignal } from "solid-js"
 import { actorText, appendActorTrace, boundedActorText, childTrace } from "./actorActivity"
 import {
+  ACTOR_REPORT_LIMIT,
   type ActorEvent,
   applyActorEvent,
   normalizeActorEvents,
@@ -77,6 +78,7 @@ type ChildProgress = {
   activity: string
   trace?: string
   text?: string
+  textTruncated?: boolean
   error?: string
   events?: ActorEvent[]
 }
@@ -90,6 +92,7 @@ export type BackgroundActor = {
   activity: string
   trace?: string
   text?: string
+  textTruncated?: boolean
   error?: string
   events?: ActorEvent[]
 }
@@ -310,7 +313,7 @@ function liveBackground(
   }
 }
 
-const MAX_BACKGROUND_ACTOR_RESULT = 4_000
+const MAX_BACKGROUND_ACTOR_RESULT = ACTOR_REPORT_LIMIT
 const MAX_BACKGROUND_ACTOR_ERROR = 1_000
 const MAX_BACKGROUND_JOB_COMMAND = 500
 const MAX_COMPLETED_BACKGROUND_ACTORS = 4
@@ -318,6 +321,25 @@ const MAX_COMPLETED_BACKGROUND_ACTORS = 4
 function boundedBackgroundActorText(value: unknown, maxChars: number): string | undefined {
   const clean = sanitizeTerminalText(text(value)).trim()
   return clean ? clean.slice(0, maxChars) : undefined
+}
+
+function actorResultFields(
+  rawText: unknown,
+  rawTruncated: unknown,
+  existing?: { text?: string; textTruncated?: boolean },
+): { text?: string; textTruncated?: boolean } {
+  const resultText = boundedBackgroundActorText(rawText, MAX_BACKGROUND_ACTOR_RESULT)
+  if (resultText) {
+    const overLimit = typeof rawText === "string" && rawText.length > MAX_BACKGROUND_ACTOR_RESULT
+    return { text: resultText, textTruncated: rawTruncated === true || overLimit }
+  }
+  if (existing?.text) {
+    return {
+      text: existing.text,
+      ...(existing.textTruncated !== undefined ? { textTruncated: existing.textTruncated } : {}),
+    }
+  }
+  return {}
 }
 
 function trimCompletedBackgroundActors(actors: BackgroundActor[]): BackgroundActor[] {
@@ -3476,7 +3498,6 @@ export class TuiStore {
         }
         return terminal && next ? settleActorEvents(next, status) : next
       }
-      const resultText = boundedBackgroundActorText(data.text, MAX_BACKGROUND_ACTOR_RESULT)
       const resultError = boundedBackgroundActorText(data.error, MAX_BACKGROUND_ACTOR_ERROR)
       if (!taskId) {
         this.backgroundActors((current) => {
@@ -3484,6 +3505,7 @@ export class TuiStore {
           if (existing && existing.status !== "running") return current
           const actorDescription = description || existing?.description
           const actorEvents = eventsFor(existing?.events)
+          const resultFields = actorResultFields(data.text, data.text_truncated, existing)
           const nextActor: BackgroundActor = {
             id: childId,
             startSeq: snapshotStart ?? existing?.startSeq ?? seq,
@@ -3493,7 +3515,7 @@ export class TuiStore {
             activity: sanitizeTerminalText(activity || existing?.activity || "Working"),
             trace: nextTrace(existing?.trace),
             ...(actorEvents ? { events: actorEvents } : {}),
-            ...(resultText ? { text: resultText } : existing?.text ? { text: existing.text } : {}),
+            ...resultFields,
             ...(resultError
               ? { error: resultError }
               : existing?.error
@@ -3513,6 +3535,7 @@ export class TuiStore {
         if (current && (current.seq >= seq || current.status !== "running")) return call
         const childDescription = description || current?.description
         const childEvents = eventsFor(current?.events)
+        const resultFields = actorResultFields(data.text, data.text_truncated, current)
         const next: ChildProgress = {
           id: childId,
           seq,
@@ -3523,7 +3546,7 @@ export class TuiStore {
           activity: sanitizeTerminalText(activity || current?.activity || "Working"),
           trace: nextTrace(current?.trace),
           ...(childEvents ? { events: childEvents } : {}),
-          ...(resultText ? { text: resultText } : current?.text ? { text: current.text } : {}),
+          ...resultFields,
           ...(resultError
             ? { error: resultError }
             : current?.error
@@ -3627,7 +3650,6 @@ export class TuiStore {
       rawStatus === "completed" || rawStatus === "cancelled" || rawStatus === "error"
         ? rawStatus
         : "running"
-    const resultText = boundedBackgroundActorText(data.text, MAX_BACKGROUND_ACTOR_RESULT)
     const resultError = boundedBackgroundActorText(data.error, MAX_BACKGROUND_ACTOR_ERROR)
     const snapshotEvents = Array.isArray(data.events) ? normalizeActorEvents(data.events) : null
     const eventsFor = (previous?: ActorEvent[]): ActorEvent[] | undefined => {
@@ -3639,6 +3661,7 @@ export class TuiStore {
       this.backgroundActors((current) => {
         const existing = current.find((actor) => actor.id === childId)
         const existingEvents = eventsFor(existing?.events)
+        const resultFields = actorResultFields(data.text, data.text_truncated, existing)
         const nextActor: BackgroundActor = {
           id: childId,
           startSeq: snapshotStart ?? existing?.startSeq ?? seq,
@@ -3649,7 +3672,7 @@ export class TuiStore {
           status: existing && existing.status !== "running" ? existing.status : status,
           activity: activity || existing?.activity || "Working",
           ...(trace ? { trace } : existing?.trace ? { trace: existing.trace } : {}),
-          ...(resultText ? { text: resultText } : existing?.text ? { text: existing.text } : {}),
+          ...resultFields,
           ...(resultError
             ? { error: resultError }
             : existing?.error
@@ -3669,6 +3692,7 @@ export class TuiStore {
       const current = children.find((child) => child.id === childId)
       if (current && (current.seq >= seq || current.status !== "running")) return call
       const currentEvents = eventsFor(current?.events)
+      const resultFields = actorResultFields(data.text, data.text_truncated, current)
       const next: ChildProgress = {
         id: childId,
         seq,
@@ -3680,7 +3704,7 @@ export class TuiStore {
         status: current?.status === "running" ? "running" : status,
         activity: activity || current?.activity || "Working",
         ...(trace ? { trace } : current?.trace ? { trace: current.trace } : {}),
-        ...(resultText ? { text: resultText } : current?.text ? { text: current.text } : {}),
+        ...resultFields,
         ...(resultError ? { error: resultError } : current?.error ? { error: current.error } : {}),
         ...(currentEvents ? { events: currentEvents } : {}),
       }
