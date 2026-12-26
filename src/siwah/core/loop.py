@@ -30,7 +30,7 @@ from ..core.context import (
     ContextState,
     effective_context_window,
     estimate_tokens,
-    summarize_text,
+    is_stub,
     write_tool_output,
 )
 from ..core.questions import AskUser
@@ -72,6 +72,7 @@ from ..tools.base import (
     ToolContext,
     ToolRegistry,
     ToolResult,
+    bound_offloaded_preview,
 )
 from ..tools.filestate import FileStateCache, sync_file_read_visibility
 from .background import BackgroundResult, BackgroundSink
@@ -183,53 +184,88 @@ class _ReadSignatureTracker:
         return repeated
 
 
+def _parsed_read_lines(output: str) -> list[tuple[int, str]]:
+    return [
+        (int(match.group(1)), match.group(2))
+        for match in (_READ_LINE.match(line) for line in output.splitlines())
+        if match is not None
+    ]
+
+
 class _EvidenceTracker:
-    """Track whether inspection steps add evidence the model has not already seen."""
+    """Track inspection evidence, sources, and redundant duplicate results."""
 
     def __init__(self) -> None:
-        self._seen: set[tuple[object, ...]] = set()
+        self._seen: dict[tuple[object, ...], str] = {}
         self._lines: dict[str, dict[int, str]] = {}
+        self._line_sources: dict[str, dict[int, str]] = {}
+        self._live_ids: set[str] = set()
+        self._evidence = False
+
+    @property
+    def has_evidence(self) -> bool:
+        return self._evidence
+
+    def set_live_tool_ids(self, messages: list[Message]) -> None:
+        self._live_ids = {
+            message.tool_call_id
+            for message in messages
+            if message.role == "tool" and message.tool_call_id and not is_stub(message.content)
+        }
 
     def reset(self) -> None:
         self._seen.clear()
         self._lines.clear()
+        self._line_sources.clear()
 
-    def _remember(self, signature: tuple[object, ...]) -> bool:
-        if signature in self._seen:
+    def _remember(self, signature: tuple[object, ...], source_id: str) -> bool:
+        existing = self._seen.get(signature)
+        if existing is not None and existing in self._live_ids:
             return False
-        self._seen.add(signature)
+        self._seen[signature] = source_id
+        self._evidence = True
         return True
 
     def _read_evidence(self, call: ToolCall, result: ToolResult) -> bool:
         arguments = call.arguments if isinstance(call.arguments, dict) else {}
         data = result.data if isinstance(result.data, dict) else {}
         output = result.output or ""
+        if data.get("duplicate") is True:
+            return False
         # A visible unchanged-read stub is progress on first sight; exact repeats
         # are handled by the existing read-signature guard.
         if data.get("unchanged") is True:
+            self._evidence = True
             return True
         path = str(arguments.get("path", ""))
-        parsed = [
-            (int(match.group(1)), match.group(2))
-            for match in (_READ_LINE.match(line) for line in output.splitlines())
-            if match is not None
-        ]
+        parsed = _parsed_read_lines(output)
         if parsed:
             covered = self._lines.setdefault(path, {})
-            fresh = [number for number, text in parsed if covered.get(number) != text]
+            sources = self._line_sources.setdefault(path, {})
+            fresh = [
+                number
+                for number, text in parsed
+                if covered.get(number) != text or sources.get(number) not in self._live_ids
+            ]
             if not fresh:
                 return False
             for number, text in parsed:
                 covered[number] = text
+                sources[number] = call.id
+            self._evidence = True
             return True
-        return self._remember(("read_file", path, hashlib.sha256(output.encode()).hexdigest()))
+        return self._remember(
+            ("read_file", path, hashlib.sha256(output.encode()).hexdigest()), call.id
+        )
 
-    def _inspection_evidence(self, call: ToolCall, result: ToolResult) -> bool:
+    def _inspection_signature(
+        self, call: ToolCall, result: ToolResult
+    ) -> tuple[object, ...] | None:
         arguments = call.arguments if isinstance(call.arguments, dict) else {}
         data = result.data if isinstance(result.data, dict) else {}
         output = result.output or ""
         if data.get("count") == 0 or output.strip() in _NO_MATCH_RESULTS:
-            return False
+            return None
         name = call.name
         if name in {"grep", "refs"}:
             core: tuple[object, ...] = (
@@ -248,7 +284,65 @@ class _EvidenceTracker:
             core = (name, str(arguments.get("handle", "")))
         else:
             core = (name, json.dumps(arguments, sort_keys=True, default=str))
-        return self._remember((core, hashlib.sha256(output.encode()).hexdigest()))
+        return (core, hashlib.sha256(output.encode()).hexdigest())
+
+    def _inspection_evidence(self, call: ToolCall, result: ToolResult) -> bool:
+        data = result.data if isinstance(result.data, dict) else {}
+        if data.get("duplicate") is True:
+            return False
+        signature = self._inspection_signature(call, result)
+        if signature is None:
+            return False
+        return self._remember(signature, call.id)
+
+    def deduplicate(self, call: ToolCall, result: ToolResult) -> ToolResult:
+        if not result.ok:
+            return result
+        data = result.data if isinstance(result.data, dict) else {}
+        if data.get("duplicate") is True or data.get("unchanged") is True:
+            return result
+        arguments = call.arguments if isinstance(call.arguments, dict) else {}
+        if call.name == "read_file":
+            parsed = _parsed_read_lines(result.output or "")
+            if not parsed:
+                return result
+            path = str(arguments.get("path", ""))
+            covered = self._lines.get(path)
+            source_map = self._line_sources.get(path, {})
+            if not covered or any(
+                covered.get(number) != text or source_map.get(number) not in self._live_ids
+                for number, text in parsed
+            ):
+                return result
+            sources: list[str] = []
+            for number, _text in parsed:
+                source = source_map.get(number)
+                if source and source not in sources:
+                    sources.append(source)
+            if not sources:
+                return result
+            first, last = parsed[0][0], parsed[-1][0]
+            source_list = ", ".join(sources[:3])
+            return ToolResult.success(
+                f"[duplicate read omitted: lines {first}-{last} of {path} were already "
+                f"inspected in {source_list}. Use that earlier result; if it was pruned, "
+                f'call tool_output(handle="{sources[0]}", offset=0, max_chars=20000).]',
+                data={"duplicate": True, "duplicate_of": sources[0], "path": path},
+            )
+        if call.name in _INSPECTION_TOOLS:
+            signature = self._inspection_signature(call, result)
+            if signature is None:
+                return result
+            source = self._seen.get(signature)
+            if not source or source not in self._live_ids:
+                return result
+            return ToolResult.success(
+                f"[duplicate {call.name} omitted: the same result was already returned by "
+                f"{source}. Use that earlier result; if it was pruned, call "
+                f'tool_output(handle="{source}", offset=0, max_chars=20000).]',
+                data={"duplicate": True, "duplicate_of": source},
+            )
+        return result
 
     def new_evidence(self, calls: list[ToolCall], results: list[ToolResult]) -> bool:
         progress = False
@@ -273,6 +367,7 @@ class _EvidenceTracker:
     ) -> bool:
         if step_changed_files:
             self.reset()
+            self._evidence = True
             return True
         if not step_succeeded:
             return False
@@ -1295,6 +1390,7 @@ class AgentLoop:
                     )
                     if compacted is not None:
                         messages, state = compacted
+                evidence_tracker.set_live_tool_ids(messages)
                 if allowance_exhausted():
                     return await self._allowance_stop(
                         session, context, steps, emit, task_budget=task_budget
@@ -1785,6 +1881,7 @@ class AgentLoop:
                     assistant_id,
                     steering_waiting,
                     task_budget=task_budget,
+                    transform_result=evidence_tracker.deduplicate,
                 )
                 pending_calls = []
                 pending_assistant_id = None
@@ -1842,11 +1939,18 @@ class AgentLoop:
                     session,
                     context,
                     emit,
+                    messages=messages,
                     enabled=extend_budget,
                     steps=steps,
                     unproductive_steps=unproductive_steps,
                     stall_limit=stall_limit,
                     final_text=final_text,
+                    role=role,
+                    model_override=model_override,
+                    effort=effort,
+                    prompt=prompt,
+                    task_budget=task_budget,
+                    can_finalize=evidence_tracker.has_evidence,
                 )
                 if stall_result is not None:
                     return stall_result
@@ -2400,6 +2504,7 @@ class AgentLoop:
         steering_waiting: Callable[[], bool] | None,
         *,
         task_budget: TaskBudget | None = None,
+        transform_result: Callable[[ToolCall, ToolResult], ToolResult] | None = None,
     ) -> list[ToolResult]:
         hooks = context.hooks
         can_parallelize = hooks is None or (
@@ -2478,6 +2583,8 @@ class AgentLoop:
                         ]
                     for call, task, read_context in zip(chunk, tasks, read_contexts, strict=True):
                         result, ms = task.result()
+                        if transform_result is not None:
+                            result = transform_result(call, result)
                         context.read_hashes.update(read_context.read_hashes)
                         context.file_states.merge(read_context.file_states)
                         await self._record_tool_call(
@@ -2504,6 +2611,8 @@ class AgentLoop:
                     defer_verification=defer,
                     pending_file_verification=pending,
                 )
+                if transform_result is not None:
+                    result = transform_result(call, result)
                 pending = defer and (pending or result.ok)
                 await self._record_tool_call(
                     session, call, result, ms, messages, emit, assistant_message_id, context
@@ -2773,14 +2882,14 @@ class AgentLoop:
         data = result.data if isinstance(result.data, dict) else {}
         limit = min(context.agent_config.tool_output_limit, MAX_INLINE_TOOL_OUTPUT_CHARS)
         if len(content) > limit:
-            handle = str(data.get("handle") or call.id)
-            if not data.get("handle") and context.session_id:
-                write_tool_output(context.session_id, handle, content)
-                data = {**data, "handle": handle}
-            content = (
-                summarize_text(content, min(limit, 6_000))
-                + f"\n... handle={handle} (call tool_output to reopen)"
-            )
+            if call.name == "tool_output":
+                content = content[:limit]
+            else:
+                handle = str(data.get("handle") or call.id)
+                if not data.get("handle") and context.session_id:
+                    write_tool_output(context.session_id, handle, content)
+                    data = {**data, "handle": handle}
+                content = bound_offloaded_preview(content, limit, handle)
         tool_message = Message(role="tool", content=redact_secrets(content), tool_call_id=call.id)
         self.store.append_message(session.id, tool_message)
         messages.append(tool_message)
@@ -2915,14 +3024,37 @@ class AgentLoop:
         context: ToolContext,
         emit: EventSink,
         *,
+        messages: list[Message],
         enabled: bool,
         steps: int,
         unproductive_steps: int,
         stall_limit: int,
         final_text: str,
+        role: str,
+        model_override: str | None,
+        effort: str | None,
+        prompt: str | None,
+        task_budget: TaskBudget | None,
+        can_finalize: bool,
     ) -> RunResult | None:
         if not enabled or unproductive_steps < stall_limit:
             return None
+        if can_finalize:
+            finalized = await self._finalize_stalled_run(
+                session,
+                context,
+                messages,
+                emit,
+                role=role,
+                model_override=model_override,
+                effort=effort,
+                prompt=prompt,
+                task_budget=task_budget,
+                steps=steps,
+                unproductive_steps=unproductive_steps,
+            )
+            if finalized is not None:
+                return finalized
         await self._sync_todos(session, context, emit)
         await self._persist_file_states(session, context)
         await self._session_hooks(context, "SessionEnd", "stalled")
@@ -2947,6 +3079,143 @@ class AgentLoop:
             steps=steps,
             usage=self.store.usage_totals(session.id),
             error="stalled",
+        )
+
+    async def _finalize_stalled_run(
+        self,
+        session: Session,
+        context: ToolContext,
+        messages: list[Message],
+        emit: EventSink,
+        *,
+        role: str,
+        model_override: str | None,
+        effort: str | None,
+        prompt: str | None,
+        task_budget: TaskBudget | None,
+        steps: int,
+        unproductive_steps: int,
+    ) -> RunResult | None:
+        final_steps = steps + 1
+        step_id = f"step_{final_steps}"
+        await self._runtime_notice(
+            session,
+            messages,
+            emit,
+            kind="stall_finalize",
+            content=(
+                f"No new evidence was added for {unproductive_steps} consecutive steps. "
+                "Tools are disabled for this final response. Do not request tools; return "
+                "your final answer or report now using the evidence already gathered, and "
+                "state any gaps or unverified items plainly."
+            ),
+            event_type="completion.check",
+            event_data={
+                "status": "stall_finalize",
+                "steps": steps,
+                "unproductive_steps": unproductive_steps,
+            },
+        )
+        assistant_id = f"msg_{uuid.uuid4().hex}"
+        await emit(
+            "message.start",
+            {"message_id": assistant_id, "role": "assistant", "step_id": step_id},
+        )
+
+        async def provider_emit(event: ProviderEvent) -> None:
+            if event.type == "text.delta" and event.text:
+                await emit(
+                    "message.delta",
+                    {"message_id": assistant_id, "step_id": step_id, "text": event.text},
+                )
+            elif event.type == "reasoning.delta" and event.text:
+                await emit(
+                    "reasoning.delta",
+                    {"message_id": assistant_id, "step_id": step_id, "text": event.text},
+                )
+            elif event.type == "usage" and event.usage is not None and task_budget is not None:
+                task_budget.observe_usage(event.usage)
+            elif event.type == "retry" and event.retry is not None:
+                await emit("provider.retry", event.retry.model_dump(mode="json"))
+            elif event.type == "reset":
+                await emit("message.reset", {"message_id": assistant_id})
+
+        try:
+            outcome = await budgeted_stream(
+                task_budget,
+                partial(
+                    self.router.stream,
+                    role,
+                    messages=messages,
+                    tools=[],
+                    session_id=session.id,
+                    emit=provider_emit,
+                    model_override=model_override,
+                    temperature=0.0,
+                    effort=effort,
+                ),
+            )
+        except (ProviderError, TaskBudgetExceeded):
+            await emit(
+                "message.end",
+                {"message_id": assistant_id, "step_id": step_id, "finish_reason": "error"},
+            )
+            return None
+        text = (outcome.text or "").strip()
+        await emit(
+            "message.end",
+            {
+                "message_id": assistant_id,
+                "step_id": step_id,
+                "finish_reason": outcome.finish_reason,
+            },
+        )
+        await emit(
+            "usage",
+            {
+                "step_id": step_id,
+                "model": f"{outcome.provider}/{outcome.model}",
+                **outcome.usage.model_dump(mode="json", exclude={"raw"}),
+                "session_allowance": self.store.usage_totals(session.id).allowance,
+            },
+        )
+        self.store.record_usage(
+            session_id=session.id,
+            step_id=step_id,
+            provider=outcome.provider,
+            model=outcome.model,
+            usage=outcome.usage,
+        )
+        if not text:
+            return None
+        assistant_message = Message(
+            role="assistant",
+            content=text,
+            reasoning=outcome.reasoning or None,
+        )
+        self.store.update_session(session.id, model=f"{outcome.provider}/{outcome.model}")
+        self.store.append_message(session.id, assistant_message, message_id=assistant_id)
+        self.store.append_trajectory(
+            session.id,
+            {
+                "type": "assistant",
+                "message_id": assistant_id,
+                "step_id": step_id,
+                "text": text,
+                "tool_calls": [],
+                "usage": outcome.usage.model_dump(mode="json"),
+                "finish_reason": outcome.finish_reason,
+            },
+        )
+        messages.append(assistant_message)
+        return await self._complete(
+            session,
+            context,
+            text,
+            final_steps,
+            emit,
+            prompt=prompt,
+            messages=messages,
         )
 
     async def _maybe_stall_nudge(

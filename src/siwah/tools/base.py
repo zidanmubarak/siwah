@@ -355,8 +355,8 @@ class ToolRegistry:
             if context.emit is not None:
                 await context.emit("security.taint", event)
         limit = min(context.agent_config.tool_output_limit, MAX_INLINE_TOOL_OUTPUT_CHARS)
-        if len(result.output) > limit:
-            from ..core.context import summarize_text, write_tool_output
+        if name != "tool_output" and len(result.output) > limit:
+            from ..core.context import write_tool_output
 
             full = result.output
             handle = context.tool_call_id
@@ -366,8 +366,7 @@ class ToolRegistry:
                 data["handle"] = handle
                 data["full_output"] = full
                 data["output_path"] = str(output_path)
-                summary = summarize_text(full, min(limit, 6_000))
-                summary += f"\n... handle={handle} (call tool_output to reopen)"
+                summary = bound_offloaded_preview(full, limit, handle)
             else:
                 summary = full[:limit] + f"\n... truncated {len(full) - limit} characters"
             result = result.model_copy(update={"output": summary, "data": data})
@@ -375,6 +374,23 @@ class ToolRegistry:
 
 
 MAX_INLINE_TOOL_OUTPUT_CHARS = 24_000
+
+
+def bound_offloaded_preview(full: str, limit: int, handle: str) -> str:
+    """Return a bounded inline preview that still points at the output handle."""
+
+    if len(full) <= limit:
+        return full
+    note = f"\n... handle={handle} (call tool_output(handle, offset, max_chars) to reopen)"
+    if len(note) >= limit:
+        minimal = f" handle={handle}"
+        if len(minimal) >= limit:
+            return full[:limit]
+        return f"{full[: limit - len(minimal)]}{minimal}"
+    truncation = f"\n... truncated {len(full)} characters"
+    budget = max(1, limit - len(note) - len(truncation))
+    preview = f"{full[:budget]}{truncation}{note}"
+    return preview[:limit] if len(preview) > limit else preview
 
 
 def object_schema(properties: dict[str, Any], required: list[str] | None = None) -> dict[str, Any]:

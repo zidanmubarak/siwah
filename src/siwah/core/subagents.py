@@ -189,8 +189,11 @@ DEFAULT_SUBAGENTS: tuple[SubagentSpec, ...] = (
             "were found in the reviewed scope. Work in one bounded pass: inspect each scoped "
             "file once, keep concise findings as you go, and do not re-read unchanged files "
             "or repeat searches with different globs or limits. Use tool_output for pruned "
-            "results. Return the report as soon as the reviewed scope is covered. Do not "
-            "modify the workspace or run shell commands."
+            "results. Return the report as soon as the reviewed scope is covered. Keep the "
+            "final report concise (at most about 600 words unless the task explicitly asks "
+            "for more); do not exhaustively read every test or re-verify every detail, and "
+            "note anything you did not inspect instead. Do not modify the workspace or run "
+            "shell commands."
         ),
     ),
     SubagentSpec(
@@ -472,8 +475,10 @@ class SubagentManager:
             f"Workspace: {self.parent_session.cwd}\n"
             f"Parent goal: {parent_goal}\n\n"
             f"Task:\n{prompt}\n\n"
-            "Return a concise result with evidence and verification. Treat the parent goal "
-            "as context, not as permission to widen the task."
+            "Return a concise result with evidence and verification. Keep the report concise "
+            "(about 600 words unless the task asks for more), return it as soon as the "
+            "requested scope is covered, and note unexamined areas instead of looping. Treat "
+            "the parent goal as context, not as permission to widen the task."
         )
 
         child_identity = {

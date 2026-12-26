@@ -117,9 +117,58 @@ def test_large_output_is_bounded_inline_even_with_large_config(tmp_path: Path):
     context.agent_config = context.agent_config.model_copy(update={"tool_output_limit": 100_000})
     result = asyncio.run(ToolRegistry([HugeOutputTool()]).execute("huge_output", context, {}))
     assert result.ok
-    assert len(result.output) < 10_000
+    assert len(result.output) <= 24_000
+    assert len(result.output) > 20_000
     assert "handle=call_huge" in result.output
     assert result.data and result.data.get("full_output") == "x" * 30_000
+    store.close()
+
+
+def test_tool_output_reopens_in_pages_without_reoffloading(tmp_path: Path):
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    store = Store(tmp_path / "state.db")
+    content = "".join(f"{index % 10}" for index in range(30_000))
+    store.record_tool_call(
+        session_id="ses_context",
+        tool_call_id="call_big",
+        message_id=None,
+        name="read_file",
+        arguments={"path": "big.txt"},
+        result={"ok": True, "output": content},
+        status="ok",
+    )
+    context = _context(workspace, store=store, tool_call_id="call_reopen")
+    context.agent_config = context.agent_config.model_copy(update={"tool_output_limit": 100_000})
+    tool = ToolOutputTool()
+    registry = ToolRegistry([tool])
+    first = asyncio.run(
+        registry.execute("tool_output", context, {"handle": "call_big", "max_chars": 100_000})
+    )
+    assert first.ok
+    assert len(first.output) <= 24_000
+    assert first.output.startswith(content[:1000])
+    assert first.data is not None
+    assert first.data.get("handle") == "call_big"
+    assert first.data.get("full_output") is None
+    assert "handle=call_reopen" not in first.output
+    next_offset = first.data.get("next_offset")
+    assert isinstance(next_offset, int) and 0 < next_offset < len(content)
+    assert f"offset={next_offset}" in first.output
+
+    second = asyncio.run(
+        registry.execute(
+            "tool_output",
+            context,
+            {"handle": "call_big", "offset": next_offset, "max_chars": 100_000},
+        )
+    )
+    assert second.ok
+    assert len(second.output) <= 24_000
+    assert second.data is not None
+    assert second.data.get("handle") == "call_big"
+    assert second.data.get("offset") == next_offset
+    assert second.output.startswith(content[next_offset : next_offset + 1000])
     store.close()
 
 

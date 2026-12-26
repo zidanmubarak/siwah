@@ -575,9 +575,9 @@ web_timeout_s = 30
 | `interactive_max_spend` | unset | Optional per-task cap on provider-reported allowance or cost. |
 | `step_extension` | `50` | Steps added when an interactive run keeps making progress. |
 | `max_steps_ceiling` | `300` | Upper bound for progress-based extensions. |
-| `stall_limit` | `8` | Consecutive unproductive steps before the stall guard stops a run. Failed calls, empty search results, repeated search results, and reads adding no unseen lines count as unproductive; the stall nudge fires halfway through. |
+| `stall_limit` | `8` | Consecutive unproductive steps before the stall guard stops a run. Failed calls, empty search results, repeated/duplicate search results, and reads adding no unseen lines count as unproductive; the stall nudge fires halfway through. When evidence was already gathered, the guard makes one tools-disabled final response request and only reports `stalled` if no answer is produced. |
 | `max_completion_nudges` | `2` | Completion nudges for memory cues and final checks. |
-| `tool_output_limit` | `100000` | Configured ceiling for tool output; inline results are capped at 24,000 characters before offloading to a file handle. |
+| `tool_output_limit` | `100000` | Configured ceiling for tool output; inline results are capped at 24,000 characters and use the full cap as preview before offloading to a file handle. Reopening with `tool_output` is paginated and never re-offloaded. |
 | `bash_timeout_s` | `300` | Default shell command timeout in seconds; the bash tool caps it at 600. |
 | `web_timeout_s` | `30` | Default web fetch timeout. |
 | `effort` | unset | Default reasoning effort: `minimal`, `low`, `medium`, `high`, `xhigh`, or `max`. |
@@ -711,12 +711,16 @@ enabled = true
   status.
 - The default system prompt includes working-memory guidance for long tasks:
   inspect large files with targeted ranges and search tools instead of loading
-  everything, keep a todo list, use `tool_output` instead of repeating pruned
-  reads, and start producing the deliverable after roughly 10-15 inspection
-  steps. New inspection without edits earns a runtime reminder rather than a
-  hard exploration cap, while repeated reads of already-inspected lines,
-  repeated search results, and empty searches add no evidence and can trip the
-  stall guard. The todo tool updates or appends items by id and refuses a
+  everything, keep a todo list, page offloaded output with
+  `tool_output(handle, offset, max_chars)` instead of repeating pruned reads,
+  keep compact notes on large projects, and start producing the deliverable
+  after roughly 10-15 inspection steps. New inspection without edits earns a
+  runtime reminder rather than a hard exploration cap, while repeated reads of
+  already-inspected lines, duplicate search results, and empty searches add no
+  evidence and can trip the stall guard. Duplicate inspection calls return a
+  compact stub naming the earlier call id/handle while that earlier result is
+  live in context, instead of repeating the same output. The todo tool updates
+  or appends items by id and refuses a
   full-list replacement that would drop pending or in-progress items; restored
   todo lists include the item contents, and unfinished items are not silently
   marked done when a run ends.

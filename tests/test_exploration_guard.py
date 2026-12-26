@@ -193,6 +193,91 @@ async def test_edit_resets_exploration_reminders(config, store: Store, sample_re
     assert not any("Still no file changes" in notice for notice in stored_notices)
 
 
+@pytest.mark.asyncio
+async def test_duplicate_inspection_results_are_omitted_with_original_handle(
+    config, store: Store, sample_repo: Path
+):
+    target = sample_repo / "notes.txt"
+    target.write_text(
+        "\n".join(f"line {index} needle" for index in range(1, 13)) + "\n", encoding="utf-8"
+    )
+    cfg = config.model_copy(
+        update={
+            "agent": config.agent.model_copy(
+                update={"max_steps": 20, "interactive_max_steps": 0, "stall_limit": 8}
+            )
+        }
+    )
+    adapter = ScriptedAdapter(
+        [
+            outcome(
+                tool_calls=[
+                    tool_call(
+                        "read_file",
+                        {"path": "notes.txt", "offset": 1, "limit": 10},
+                        "read_1",
+                    )
+                ]
+            ),
+            outcome(
+                tool_calls=[
+                    tool_call(
+                        "read_file",
+                        {"path": "notes.txt", "offset": 2, "limit": 5},
+                        "read_2",
+                    )
+                ]
+            ),
+            outcome(
+                tool_calls=[
+                    tool_call(
+                        "grep",
+                        {"pattern": "needle", "path": "notes.txt", "max_results": 5},
+                        "grep_1",
+                    )
+                ]
+            ),
+            outcome(
+                tool_calls=[
+                    tool_call(
+                        "grep",
+                        {
+                            "pattern": "needle",
+                            "path": "notes.txt",
+                            "max_results": 5,
+                            "glob": "*.txt",
+                        },
+                        "grep_2",
+                    )
+                ]
+            ),
+            outcome(text="Done."),
+        ],
+        cfg.providers["mock"],
+    )
+    loop = make_loop(cfg, store, adapter)
+    session = store.create_session(cwd=str(sample_repo), model="mock/model-a")
+
+    async def emit(_event_type: str, _data: dict) -> None:
+        return None
+
+    result = await loop.run(session, "Inspect notes", emit=emit, extend_budget=True)
+    assert result.error is None
+    calls = store.get_tool_calls(session.id)
+    assert [call["name"] for call in calls] == ["read_file", "read_file", "grep", "grep"]
+    first_read, duplicate_read, first_grep, duplicate_grep = calls
+    assert "line 1 needle" in first_read["result"]["output"]
+    assert "line 10 needle" in first_read["result"]["output"]
+    assert duplicate_read["result"]["data"]["duplicate"] is True
+    assert duplicate_read["result"]["data"]["duplicate_of"] == first_read["id"]
+    assert "duplicate read omitted" in duplicate_read["result"]["output"]
+    assert first_read["id"] in duplicate_read["result"]["output"]
+    assert first_grep["result"]["output"].count("needle") >= 5
+    assert duplicate_grep["result"]["data"]["duplicate"] is True
+    assert duplicate_grep["result"]["data"]["duplicate_of"] == first_grep["id"]
+    assert "duplicate grep omitted" in duplicate_grep["result"]["output"]
+
+
 def _stall_config(config, *, stall_limit: int = 4):
     return config.model_copy(
         update={
@@ -206,6 +291,49 @@ def _stall_config(config, *, stall_limit: int = 4):
             )
         }
     )
+
+
+@pytest.mark.asyncio
+async def test_stall_with_evidence_finalizes_without_tools(config, store: Store, sample_repo: Path):
+    cfg = _stall_config(config, stall_limit=2)
+    target = sample_repo / "work.txt"
+    target.write_text("\n".join(f"line {index}" for index in range(1, 21)) + "\n", encoding="utf-8")
+    repeated = outcome(
+        tool_calls=[
+            tool_call(
+                "read_file",
+                {"path": "work.txt", "offset": 1, "limit": 10},
+                "read_repeat",
+            )
+        ]
+    )
+    adapter = ScriptedAdapter(
+        [repeated, repeated, repeated, repeated, outcome(text="FINAL REPORT")],
+        cfg.providers["mock"],
+    )
+    loop = make_loop(cfg, store, adapter)
+    session = store.create_session(cwd=str(sample_repo), model="mock/model-a")
+    events: list[tuple[str, dict]] = []
+
+    async def emit(event_type: str, data: dict) -> None:
+        events.append((event_type, data))
+
+    result = await loop.run(session, "Review work.txt", emit=emit, extend_budget=True)
+
+    assert result.error is None
+    assert result.text == "FINAL REPORT"
+    assert result.steps == 5
+    assert adapter.requests[-1].tools == []
+    final_notice = adapter.requests[-1].messages[-1]
+    assert final_notice.role == "system"
+    assert "tools are disabled" in (final_notice.content or "").lower()
+    assert any(
+        event_type == "completion.check" and data.get("status") == "stall_finalize"
+        for event_type, data in events
+    )
+    stored_session = store.get_session(session.id)
+    assert stored_session is not None
+    assert stored_session.status == "idle"
 
 
 @pytest.mark.asyncio
@@ -252,10 +380,10 @@ async def test_empty_feature_searches_trigger_stall_guard(config, store: Store, 
 
 
 @pytest.mark.asyncio
-async def test_repeated_matching_searches_with_new_limits_trigger_stall_guard(
+async def test_repeated_matching_searches_with_new_limits_finalize_when_stalled(
     config, store: Store, sample_repo: Path
 ):
-    """Changing only max_results returns the same evidence and must not count as progress."""
+    """Changing only max_results returns the same evidence and triggers finalization."""
     cfg = _stall_config(config)
     target = sample_repo / "notes.txt"
     target.write_text("needle one\nneedle two\n", encoding="utf-8")
@@ -273,9 +401,9 @@ async def test_repeated_matching_searches_with_new_limits_trigger_stall_guard(
                 )
             ]
         )
-        for index in range(20)
+        for index in range(5)
     ]
-    calls.append(outcome(text="Done."))
+    calls.append(outcome(text="Final search report"))
     adapter = ScriptedAdapter(calls, cfg.providers["mock"])
     loop = make_loop(cfg, store, adapter)
     session = store.create_session(cwd=str(sample_repo), model="mock/model-a")
@@ -285,12 +413,14 @@ async def test_repeated_matching_searches_with_new_limits_trigger_stall_guard(
 
     result = await loop.run(session, "Read the notes", emit=emit, extend_budget=True)
 
-    assert result.error == "stalled"
-    assert result.steps == 5
+    assert result.error is None
+    assert result.text == "Final search report"
+    assert result.steps == 6
+    assert adapter.requests[-1].tools == []
 
 
 @pytest.mark.asyncio
-async def test_overlapping_rereads_of_seen_lines_trigger_stall_guard(
+async def test_overlapping_rereads_of_seen_lines_finalize_when_stalled(
     config, store: Store, sample_repo: Path
 ):
     """Re-reading subsets of lines already inspected is not new evidence."""
@@ -307,9 +437,9 @@ async def test_overlapping_rereads_of_seen_lines_trigger_stall_guard(
                 )
             ]
         )
-        for limit in range(20, 0, -1)
+        for limit in range(20, 15, -1)
     ]
-    calls.append(outcome(text="Done."))
+    calls.append(outcome(text="Final review report"))
     adapter = ScriptedAdapter(calls, cfg.providers["mock"])
     loop = make_loop(cfg, store, adapter)
     session = store.create_session(cwd=str(sample_repo), model="mock/model-a")
@@ -319,5 +449,7 @@ async def test_overlapping_rereads_of_seen_lines_trigger_stall_guard(
 
     result = await loop.run(session, "Review work.txt", emit=emit, extend_budget=True)
 
-    assert result.error == "stalled"
-    assert result.steps == 5
+    assert result.error is None
+    assert result.text == "Final review report"
+    assert result.steps == 6
+    assert adapter.requests[-1].tools == []

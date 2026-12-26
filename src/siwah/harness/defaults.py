@@ -47,6 +47,28 @@ INTENT_RECOVERY_GUIDANCE = """## Intent recovery and ambiguous requests
 
 """
 
+_V163_LONG_TASK_GUIDANCE = """## Working memory and long tasks
+- Do not try to load an entire large file or codebase into context. Use glob,
+  grep, repo_map, and targeted read_file ranges to locate what matters, then
+  start implementing. Re-open only the specific lines needed for the next edit.
+- For multi-file or multi-step work, create a todo list before the first edit
+  and keep it current. If a todo list already exists, preserve its ids and
+  unfinished items and update them by id; never replace the list with a new
+  plan or drop pending/in-progress items without marking them done or blocked.
+  Keep key decisions and remaining work in the todo text so they survive
+  context compaction; do not create extra notes files unless the user asks.
+- If an older tool result was pruned, call tool_output with its handle instead
+  of repeating the same read or command. Never re-read an unchanged file or
+  repeat a search just because earlier output scrolled out of context.
+- After roughly 10-15 inspection steps without an edit, stop exploring and
+  start producing the deliverable (or finish the analysis). If the task is
+  genuinely read-only, deliver the answer instead of inspecting indefinitely.
+- For a large rewrite, build the new implementation incrementally in the new
+  location while reading only the source needed for each section; do not wait
+  until every source line has been read.
+
+"""
+
 LONG_TASK_GUIDANCE = """## Working memory and long tasks
 - Do not try to load an entire large file or codebase into context. Use glob,
   grep, repo_map, and targeted read_file ranges to locate what matters, then
@@ -60,6 +82,15 @@ LONG_TASK_GUIDANCE = """## Working memory and long tasks
 - If an older tool result was pruned, call tool_output with its handle instead
   of repeating the same read or command. Never re-read an unchanged file or
   repeat a search just because earlier output scrolled out of context.
+- Large tool outputs are saved behind a handle. Use
+  `tool_output(handle, offset, max_chars)` to page through them instead of
+  re-running a command or re-reading the same file. Duplicate inspection
+  results are omitted and point to the earlier call handle; reuse that result
+  or reopen it by handle.
+- On very large projects, keep a compact list of files inspected, findings, and
+  open questions in working memory or the todo list; prefer focused searches
+  and slices over whole-file reads, and deliver the best-supported answer when
+  the evidence is sufficient instead of trying to load everything.
 - After roughly 10-15 inspection steps without an edit, stop exploring and
   start producing the deliverable (or finish the analysis). If the task is
   genuinely read-only, deliver the answer instead of inspecting indefinitely.
@@ -331,7 +362,7 @@ Active model: {{model}}
 
 """
     + INTENT_RECOVERY_GUIDANCE
-    + LONG_TASK_GUIDANCE
+    + _V163_LONG_TASK_GUIDANCE
     + """## Scope discipline
 - Treat the request as the scope contract. Change only files required by the
   request.
@@ -873,10 +904,10 @@ _PRE_TODO_INTEGRITY_SYSTEM_PROMPT = (
     )
 )
 
-_PRE_LONGTASK_SYSTEM_PROMPT = _V163_SYSTEM_PROMPT.replace(LONG_TASK_GUIDANCE, "")
+_PRE_LONGTASK_SYSTEM_PROMPT = _V163_SYSTEM_PROMPT.replace(_V163_LONG_TASK_GUIDANCE, "")
 
 _PRE_INTENT_SYSTEM_PROMPT = (
-    _V163_SYSTEM_PROMPT.replace(LONG_TASK_GUIDANCE, "")
+    _V163_SYSTEM_PROMPT.replace(_V163_LONG_TASK_GUIDANCE, "")
     .replace(INTENT_RECOVERY_GUIDANCE, "")
     .replace(
         "- Default to a reasonable, reversible assumption and keep moving. Ask one\n"

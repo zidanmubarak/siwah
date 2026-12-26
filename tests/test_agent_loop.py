@@ -969,16 +969,19 @@ async def test_alternating_successful_reads_trigger_stall_guard(config, store, s
     cfg = config.model_copy(update={"agent": config.agent.model_copy(update={"stall_limit": 3})})
     adapter = ScriptedAdapter(
         [
-            outcome(
-                tool_calls=[
-                    tool_call(
-                        "read_file",
-                        {"path": "README.md" if index % 2 == 0 else "math_utils.py"},
-                        f"read_{index}",
-                    )
-                ]
-            )
-            for index in range(7)
+            *[
+                outcome(
+                    tool_calls=[
+                        tool_call(
+                            "read_file",
+                            {"path": "README.md" if index % 2 == 0 else "math_utils.py"},
+                            f"read_{index}",
+                        )
+                    ]
+                )
+                for index in range(7)
+            ],
+            outcome(text="Final project review"),
         ],
         cfg.providers["mock"],
     )
@@ -991,10 +994,14 @@ async def test_alternating_successful_reads_trigger_stall_guard(config, store, s
     result = await make_loop(cfg, store, adapter).run(
         session, "Read the project", emit=emit, extend_budget=True
     )
-    assert result.error == "stalled"
-    assert result.steps == 7
+    assert result.error is None
+    assert result.text == "Final project review"
+    assert result.steps == 8
     assert all(call["status"] == "ok" for call in store.get_tool_calls(session.id))
-    assert any(event == "completion.check" and data["status"] == "stall" for event, data in events)
+    assert adapter.requests[-1].tools == []
+    assert any(
+        event == "completion.check" and data["status"] == "stall_finalize" for event, data in events
+    )
 
 
 @pytest.mark.asyncio

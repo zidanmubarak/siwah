@@ -222,7 +222,7 @@ uses the sequence number. `seq` is monotonic per session.
 | `steering.dropped` | `{message_id, content}` |
 | `budget.warning` | `{kind, message, reported_spend, limit, unreported_responses}` |
 | `budget.extended` | `{previous_limit, new_limit, ceiling, steps}` |
-| `completion.check` | `{status, reason?, attempt?, unfinished?, steps?}` |
+| `completion.check` | `{status, reason?, attempt?, unfinished?, steps?, unproductive_steps?}`; status includes `stall_finalize` when a stalled run with evidence requests a tools-disabled final response |
 | `escalation` | `{from, to, reason, failures}` |
 | `queue.changed` | `{items}` for legacy queued prompts |
 

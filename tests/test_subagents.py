@@ -170,6 +170,11 @@ async def test_agent_loop_runs_a_child_session(
     )
     assert child_events[-1][0] == "subagent.end"
     assert child_events[-1][1]["status"] == "completed"
+    child_request = adapter.requests[1]
+    child_prompt = "\n".join(
+        message.content or "" for message in child_request.messages if message.role == "user"
+    )
+    assert "about 600 words unless the task" in child_prompt
     parent_results = [
         message.content for message in adapter.requests[-1].messages if message.role == "tool"
     ]
@@ -314,6 +319,8 @@ def test_builtin_agents_include_verification_specialist(store: Store):
     review_body = specs["review"].body.lower()
     assert "do not re-read" in review_body
     assert "return the report" in review_body
+    assert "600 words" in review_body
+    assert "do not exhaustively" in review_body
 
 
 def test_read_only_specs_keep_strict_tools_and_never_gain_shell(tmp_path: Path):
