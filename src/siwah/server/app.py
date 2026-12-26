@@ -210,7 +210,7 @@ def create_app(
     def session_response(session: Session, *, include_queue: bool = False) -> SessionResponse:
         data = session.model_dump()
         if runtime is not None:
-            running = runtime.is_running(session.id)
+            running = runtime.is_running(session.id) or runtime.is_child_running(session.id)
             # A daemon restart loses in-memory tasks but persisted session rows
             # may still say "running". Never let that stale status block the UI.
             if data.get("status") == "running" and not running:

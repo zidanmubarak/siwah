@@ -176,6 +176,52 @@ async def test_agent_loop_runs_a_child_session(
     assert parent_results == ["child found the README"]
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("report", "expected_len", "truncated"),
+    [("x" * 120, 50, True), ("short report", 12, False)],
+)
+async def test_subagent_end_bounds_report_text(
+    config,
+    store: Store,
+    sample_repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    report: str,
+    expected_len: int,
+    truncated: bool,
+):
+    import siwah.core.subagents as subagents
+
+    monkeypatch.setattr(subagents, "REPORT_TEXT_LIMIT", 50)
+    adapter = ScriptedAdapter(
+        [
+            outcome(
+                tool_calls=[
+                    tool_call(
+                        "task",
+                        {"subagent_type": "explore", "prompt": "inspect README"},
+                    )
+                ]
+            ),
+            outcome(text=report),
+            outcome(text="parent done"),
+        ],
+        config.providers["mock"],
+    )
+    loop = make_loop(config, store, adapter)
+    session = store.create_session(cwd=str(sample_repo), model="mock/model-a")
+    events: list[tuple[str, dict[str, Any]]] = []
+
+    async def emit(event: str, data: dict) -> None:
+        events.append((event, data))
+
+    result = await loop.run(session, "delegate", emit=emit, max_steps=5)
+    assert result.text == "parent done"
+    end = next(data for name, data in events if name == "subagent.end")
+    assert len(end["text"]) == expected_len
+    assert end["text_truncated"] is truncated
+
+
 async def test_aborting_parent_reports_cancelled_child(config, store: Store, sample_repo: Path):
     class BlockingAdapter(ScriptedAdapter):
         async def stream_chat(self, request, *, session_id, emit):

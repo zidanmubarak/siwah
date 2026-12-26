@@ -57,6 +57,32 @@ async def make_runtime(config, store: Store, sample_repo: Path) -> DaemonRuntime
 
 
 @pytest.mark.asyncio
+async def test_active_child_session_is_reported_running_then_stale_idle(
+    config, store: Store, sample_repo: Path
+):
+    runtime = await make_runtime(config, store, sample_repo)
+    app = create_app(config, runtime=runtime, token="test-token")
+    transport = ASGITransport(app=app)
+    parent = store.create_session(cwd=str(sample_repo), model="mock/model-a")
+    child = store.create_session(cwd=str(sample_repo), model="mock/model-a", title="child")
+    store.update_session(
+        child.id,
+        status="running",
+        metadata={"parent_session_id": parent.id, "subagent": "explore"},
+    )
+    headers = {"Authorization": "Bearer test-token"}
+    runtime._active_children.add(child.id)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        active = await client.get(f"/v1/sessions/{child.id}", headers=headers)
+        assert active.status_code == 200
+        assert active.json()["status"] == "running"
+
+        runtime._active_children.discard(child.id)
+        stale = await client.get(f"/v1/sessions/{child.id}", headers=headers)
+        assert stale.status_code == 200
+        assert stale.json()["status"] == "idle"
+
+
 @pytest.mark.asyncio
 async def test_stale_running_session_is_reported_idle(config, store: Store, sample_repo: Path):
     runtime = await make_runtime(config, store, sample_repo)

@@ -322,6 +322,104 @@ async def test_tool_activity_snapshot_resets_retried_message_and_bounds_events()
     assert message["done"] is False
 
 
+async def test_tool_activity_snapshot_keeps_messages_ahead_of_tool_events():
+    bus = EventBus("session")
+    child = {"task_call_id": "task", "session_id": "child", "subagent": "review"}
+    for index in range(3):
+        message_id = f"m{index}"
+        await bus.publish(
+            "subagent.event",
+            {
+                **child,
+                "event": "message.start",
+                "data": {"message_id": message_id, "role": "assistant"},
+            },
+        )
+        await bus.publish(
+            "subagent.event",
+            {
+                **child,
+                "event": "message.delta",
+                "data": {"message_id": message_id, "text": f"report {index}"},
+            },
+        )
+        await bus.publish(
+            "subagent.event",
+            {
+                **child,
+                "event": "message.end",
+                "data": {"message_id": message_id},
+            },
+        )
+    for index in range(100):
+        await bus.publish(
+            "subagent.event",
+            {
+                **child,
+                "event": "tool.end",
+                "data": {
+                    "tool_call_id": f"t{index}",
+                    "name": "grep",
+                    "status": "ok",
+                },
+            },
+        )
+    await bus.publish(
+        "subagent.event",
+        {
+            **child,
+            "event": "tool.start",
+            "data": {
+                "tool_call_id": "active",
+                "name": "read_file",
+                "arguments_summary": "README.md",
+            },
+        },
+    )
+    snap = next(item for item in bus.tool_activity() if item["data"]["session_id"] == "child")[
+        "data"
+    ]
+    assert len(snap["events"]) <= 80
+    messages = [event for event in snap["events"] if event["kind"] == "message"]
+    assert [event["id"] for event in messages] == ["m0", "m1", "m2"]
+    assert any(event["id"] == "active" and event["status"] == "running" for event in snap["events"])
+    assert any(event["id"] == "t99" for event in snap["events"])
+    assert not any(event["id"] == "t0" for event in snap["events"])
+
+
+async def test_tool_activity_snapshot_bounds_long_subagent_report_with_flag():
+    bus = EventBus("session")
+    child = {"task_call_id": "task", "session_id": "child", "subagent": "review"}
+    await bus.publish(
+        "subagent.end",
+        {**child, "status": "completed", "text": "x" * 32_010},
+    )
+    long_snap = next(item for item in bus.tool_activity() if item["data"]["session_id"] == "child")[
+        "data"
+    ]
+    assert len(long_snap["text"]) == 32_000
+    assert long_snap["text_truncated"] is True
+
+    short = {"task_call_id": "task2", "session_id": "short-child", "subagent": "explore"}
+    await bus.publish("subagent.end", {**short, "status": "completed", "text": "short"})
+    short_snap = next(
+        item for item in bus.tool_activity() if item["data"]["session_id"] == "short-child"
+    )["data"]
+    assert short_snap["text"] == "short"
+    assert short_snap["text_truncated"] is False
+
+    marked = {"task_call_id": "task3", "session_id": "marked-child", "subagent": "explore"}
+    await bus.publish(
+        "subagent.end",
+        {**marked, "status": "completed", "text": "cut", "text_truncated": True},
+    )
+    marked_snap = next(
+        item for item in bus.tool_activity() if item["data"]["session_id"] == "marked-child"
+    )["data"]
+    assert marked_snap["text"] == "cut"
+    assert marked_snap["text_truncated"] is True
+
+
 async def test_job_snapshot_carries_bounded_events_and_command():
     bus = EventBus("session")
     await bus.publish(

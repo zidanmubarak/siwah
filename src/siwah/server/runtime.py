@@ -169,6 +169,7 @@ class DaemonRuntime:
         self._closing = False
         self._steering: dict[str, dict[str, str]] = {}
         self._active_run_ids: dict[str, str] = {}
+        self._active_children: set[str] = set()
         self._waiters: dict[str, asyncio.Future[Approval]] = {}
         self._waiter_sessions: dict[str, str] = {}
         self._questions: dict[str, tuple[QuestionRequest, asyncio.Future[str | None]]] = {}
@@ -205,6 +206,9 @@ class DaemonRuntime:
     def is_running(self, session_id: str) -> bool:
         task = self._tasks.get(session_id)
         return task is not None and not task.done()
+
+    def is_child_running(self, session_id: str) -> bool:
+        return session_id in self._active_children
 
     def is_waiting_permission(self, session_id: str) -> bool:
         return session_id in self._waiter_sessions.values()
@@ -504,6 +508,11 @@ class DaemonRuntime:
 
         async def emit(event_type: str, data: dict[str, Any]) -> None:
             nonlocal ended
+            child_id = data.get("session_id")
+            if event_type == "subagent.start" and isinstance(child_id, str) and child_id:
+                self._active_children.add(child_id)
+            elif event_type == "subagent.end" and isinstance(child_id, str) and child_id:
+                self._active_children.discard(child_id)
             if event_type == "run.end":
                 await self._publish_unapplied(
                     session.id, run_id, self._save_unapplied(session.id, run_id)

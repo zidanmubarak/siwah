@@ -10,6 +10,7 @@ from collections.abc import AsyncGenerator
 from datetime import UTC, datetime
 from typing import Any
 
+from ..core.subagents import REPORT_TEXT_LIMIT
 from ..kernel.secrets import redact_data
 from .schema import EventEnvelope
 
@@ -78,22 +79,26 @@ def _prune_actor_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
         (index for index, event in enumerate(events) if event.get("kind") == "message"),
         default=-1,
     )
-    protected = {last_message} if last_message >= 0 else set()
-    for index, event in enumerate(events):
-        if event.get("kind") in {"tool", "job"} and event.get("status") in _ACTOR_ACTIVE_STATUSES:
-            protected.add(index)
+    active = {
+        index
+        for index, event in enumerate(events)
+        if event.get("kind") in {"tool", "job"} and event.get("status") in _ACTOR_ACTIVE_STATUSES
+    }
     excess = len(events) - _ACTOR_EVENT_LIMIT
     dropped: set[int] = set()
-    for index in range(len(events)):
-        if len(dropped) >= excess:
-            break
-        if index not in protected:
-            dropped.add(index)
-    if len(dropped) < excess:
-        for index in range(len(events)):
+
+    def drop_oldest(predicate: Any) -> None:
+        for index, event in enumerate(events):
             if len(dropped) >= excess:
-                break
-            dropped.add(index)
+                return
+            if index not in dropped and predicate(index, event):
+                dropped.add(index)
+
+    # Drop old tool/job/diff/notice rows before losing Markdown messages.
+    drop_oldest(lambda index, event: index not in active and event.get("kind") != "message")
+    # If messages alone exceed the cap, retain the newest ones and the last message.
+    drop_oldest(lambda index, _event: index != last_message)
+    drop_oldest(lambda _index, _event: True)
     return [event for index, event in enumerate(events) if index not in dropped]
 
 
@@ -603,7 +608,11 @@ class EventBus:
                 if isinstance(data.get("error"), str):
                     snapshot["error"] = data["error"][:1_000]
                 if isinstance(data.get("text"), str):
-                    snapshot["text"] = data["text"][:2_000]
+                    raw_text = data["text"]
+                    snapshot["text"] = _bounded_actor_text(raw_text, REPORT_TEXT_LIMIT)
+                    snapshot["text_truncated"] = bool(data.get("text_truncated")) or (
+                        len(raw_text) > REPORT_TEXT_LIMIT
+                    )
                 snapshot["trace"] = _subagent_trace(event_type, data, trace)
         elif event_type in {
             "permission.request",

@@ -25,6 +25,7 @@ from .task_budget import TaskBudget
 PermissionResolver = Callable[[PermissionRequest, str], Awaitable[Approval]]
 EventSink = Callable[[str, dict[str, Any]], Awaitable[None]]
 BackgroundTracker = Callable[[asyncio.Task[Any]], None]
+REPORT_TEXT_LIMIT = 32_000
 # Runtime question callbacks emit on the parent stream; carry child identity
 # across that callback so question events stay attributable.
 question_attribution: ContextVar[dict[str, str] | None] = ContextVar(
@@ -549,11 +550,13 @@ class SubagentManager:
                 final = SubagentResult(spec.name, "", child.id, None, str(exc))
             else:
                 error = result.error
+                text_truncated = len(result.text) > REPORT_TEXT_LIMIT
                 await self.emit(
                     "subagent.end",
                     {
                         **child_identity,
-                        "text": result.text[:2_000],
+                        "text": result.text[:REPORT_TEXT_LIMIT],
+                        "text_truncated": text_truncated,
                         "allowance": result.usage.allowance,
                         "status": "error" if error else "completed",
                         "error": error,
@@ -606,6 +609,7 @@ __all__ = [
     "DEFAULT_GENERAL_TOOLS",
     "MUTATING_TOOLS",
     "READ_ONLY_TOOLS",
+    "REPORT_TEXT_LIMIT",
     "SHELL_TOOLS",
     "VERIFICATION_TOOLS",
     "SubagentManager",
