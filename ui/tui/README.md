@@ -145,12 +145,20 @@ Environment:
   `task` or `team` call, labeled with the child description, and keeps a bounded
   trace (nested tools, messages, jobs, progress, errors, and permission/question
   events). Hydrated `tool_activity` snapshots restore descriptions, start order,
-  traces, and child permission/question attribution. Unlinked background actors
-  are tracked separately; completed ones (such as background review) render
+  traces, structured event timelines, and child permission/question attribution.
+  Expanded tool cards render the structured timeline for linked subagents and
+  background jobs: child assistant messages and completion reports render as
+  Markdown, tool entries show summarized calls with expandable output (up to 200
+  lines), errors, and duration, job entries show the command, status, line
+  count, exit code, and output tail, diffs render embedded, and errors, budget
+  notices, and permission/question events render as info, warning, or error
+  notices. When a snapshot has no structured events, the card falls back to the
+  bounded legacy trace (up to 200 recent lines). Unlinked background actors are
+  tracked separately; completed ones (such as background review) render
   transient sanitized completion cards in the transcript without adding a
-  persisted transcript message. Persisted background results render as
-  structured cards, and the activity bar shows a summary of active background
-  work while idle.
+  persisted transcript message, and their completion cards can expand the same
+  activity timeline. Persisted background results render as structured cards,
+  and the activity bar shows a summary of active background work while idle.
 
 `/skills` lists harness skills and opens their full body; `/memory` shows user,
 project, and quick memory; `/init` creates `<repo>/.siwah/project.md`; and `#`

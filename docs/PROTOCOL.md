@@ -234,18 +234,38 @@ idempotently) and out-of-order reconnects. The server does not emit a delta afte
 
 The session detail response may include recent job and subagent progress in
 `metadata.tool_activity`. Each entry has `seq`, `type`, and a compact `data`
-payload for the tool card. Shell job events and snapshots can include a recent
-output excerpt of up to 8,000 characters after redaction. Subagent snapshots
-include `description`, `start_seq`, and a bounded `trace` (up to 8,000
-characters) of nested activity, alongside a bounded result or error when
-complete. Child-attributed `permission.request`/`permission.resolved` and
+payload for the tool card. Snapshots are transient state from the daemon's
+memory; they expire when the daemon restarts and bounded storage evicts
+terminal entries first. Shell job events and snapshots can include a recent
+output excerpt of up to 8,000 characters after redaction, and job snapshots keep
+the last non-empty `command` (up to 500 characters). Subagent snapshots include
+`description`, `start_seq`, and a bounded `trace` (up to 8,000 characters) of
+nested activity, alongside a bounded result or error when complete. The legacy
+`trace` is retained for compatibility and clients that predate structured
+events. Child-attributed `permission.request`/`permission.resolved` and
 `question.request`/`question.resolved` events append `[waiting]`/`[resolved]`
-entries to that trace and record the latest `activity` label, so reconnects do
-not lose child interaction history. Linked subagents are keyed by task call and
-child session ID; unlinked subagents are keyed by child session ID. Updates keep
-first-seen ordering and extend the trace in place. The snapshot can restore
-progress after events leave the SSE replay window. It lives in the daemon's
-memory and expires when the daemon restarts.
+entries to that trace, add a structured notice, and record the latest `activity`
+label, so reconnects do not lose child interaction history. Linked subagents are
+keyed by task call and child session ID; unlinked subagents are keyed by child
+session ID. Updates keep first-seen ordering and extend the trace in place. The
+snapshot can restore progress after events leave the SSE replay window.
+
+Subagent and job snapshots also include an additive, bounded `events` array of
+structured activity entries (at most 80 entries). Entry shapes:
+
+| Kind | Fields |
+|---|---|
+| `message` | `{kind, id, text, done}` — assistant message text (up to 12,000 characters); `message.start`/`message.delta` populate it, `message.end` sets `done`, and `message.reset` clears `text` and `done` |
+| `tool` | `{kind, id, name, summary, status, output?, error?, duration_ms?, edited?}` — `tool.start` sets `running`, `tool.progress` appends bounded output, and `tool.end` records the terminal status, output/error (each up to 4,000 characters), duration, and edit flag; `summary` is bounded to 500 characters |
+| `job` | `{kind, id, status, lines, command?, returncode?, output_tail?}` — `command` (up to 500 characters), `lines` (from `lines_read`), `returncode`, and `output_tail` (up to 4,000 characters) follow the latest job event; `job.completed` defaults status to `completed` |
+| `diff` | `{kind, path, patch}` — recorded from nested `diff` events; `path` up to 500 characters and `patch` up to 12,000 characters |
+| `notice` | `{kind, tone, text}` — `tone` is `info`, `warning`, or `error`; `text` is bounded to 2,000 characters, and notices record nested `error`, `budget.extended`, and child permission/question request/resolved events |
+
+`message`, `tool`, and `job` entries with the same `kind` and `id` are
+coalesced in place; `diff` and `notice` entries are appended. When the list
+exceeds 80 entries, the oldest entries are dropped while keeping the latest
+message and any active (`running` or `pending`) tool or job entries. All text
+fields in snapshots remain bounded after redaction.
 
 ### Background results
 

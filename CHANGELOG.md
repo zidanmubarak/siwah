@@ -16,6 +16,7 @@ Changelog, and the project uses semantic versioning.
 - Add accessible TUI theme tokens for syntax, Markdown, diff hunk/meta rows, and badge foregrounds, with WCAG AA built-in palettes, hue-preserving 256/16-color degradation that keeps diff and selection surfaces distinct and foregrounds readable, three-digit hex custom theme colors, and improved truecolor detection.
 - Render TUI Markdown with a safe inline parser (nested emphasis, code spans, escapes, identifier-safe underscores, links, and images), hierarchical headings, width-bounded tables that stack when narrow, concise fence labels, and tokenized Mermaid art with width-bounded source fallback; expand cross-line syntax highlighting across common languages.
 - Link TUI subagent activity to its originating `task` or `team` call with child descriptions, bounded traces, and hydrated `tool_activity` entries carrying `description`, `start_seq`, and `trace`; retain unlinked background actors, attribute live child permission and question events, render structured background-result cards, and show active background work in the idle activity bar.
+- Render structured actor timelines in expanded TUI tool cards for linked subagents and background jobs, with Markdown child reports, tool/job/diff/notice entries, expandable activity on unlinked background completion cards, bounded `tool_activity` snapshot `events`, and a legacy trace fallback; the backend snapshots bounded structured actor events and job commands.
 
 ### Changed
 
@@ -30,6 +31,7 @@ Changelog, and the project uses semantic versioning.
 ### Fixed
 
 - Require reading an existing file before editing or overwriting it; reject stale, unread, or partial-read whole-file replacements with clear errors, and prevent pruned or compacted reads from returning misleading unchanged stubs.
+- Stop the completion memory nudge from matching routine task wording such as `never` and from firing in read-only subagents without `memory_write`, preserving subagent reports.
 - Prevent team board concurrent writes from losing updates, MCP discovery from contacting servers without network authorization, and `execute_code` from spawning when a command sandbox is configured.
 - Make the verification specialist's `verify` tool run the configured verifier while keeping automatic post-edit verification disabled for children, and preserve the user's verifier settings in child sessions.
 - Block project instruction `@import` expansion from reading trust-gated `.siwah/SYSTEM.md`, `.siwah/APPEND_SYSTEM.md`, and `.siwah/RULES.md` without `SIWAH_TRUST_PROJECT_PROMPT`.
