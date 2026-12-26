@@ -4,6 +4,7 @@ import {
   applyActorEvent,
   normalizeActorEvents,
   pruneActorEvents,
+  settleActorEvents,
 } from "../src/actorEvents"
 
 test("message deltas coalesce, reset clears, end marks done", () => {
@@ -145,6 +146,33 @@ test("diff, notices, and attribution events append bounded structured entries", 
   })
   expect(events[6]).toEqual({ kind: "notice", tone: "info", text: "Question resolved · answered" })
   expect(events).toHaveLength(7)
+})
+
+test("terminal status settles open messages and active tool/job entries", () => {
+  const events: ActorEvent[] = [
+    { kind: "message", id: "m1", text: "partial", done: false },
+    { kind: "message", id: "m2", text: "done", done: true },
+    { kind: "tool", id: "t1", name: "bash", summary: "pytest", status: "running" },
+    { kind: "tool", id: "t2", name: "read_file", summary: "a", status: "ok" },
+    { kind: "job", id: "j1", status: "running", lines: 2 },
+    { kind: "job", id: "j2", status: "completed", lines: 4 },
+  ]
+  const cancelled = settleActorEvents(events, "cancelled")
+  expect(cancelled[0]).toEqual({ kind: "message", id: "m1", text: "partial", done: true })
+  expect(cancelled[1]).toEqual({ kind: "message", id: "m2", text: "done", done: true })
+  expect(cancelled[2]).toMatchObject({ kind: "tool", status: "cancelled" })
+  expect(cancelled[3]).toMatchObject({ kind: "tool", status: "ok" })
+  expect(cancelled[4]).toMatchObject({ kind: "job", status: "cancelled" })
+  expect(cancelled[5]).toMatchObject({ kind: "job", status: "completed" })
+
+  const errored = settleActorEvents(events, "error")
+  expect(errored[0]).toMatchObject({ kind: "message", done: true })
+  expect(errored[2]).toMatchObject({ kind: "tool", status: "error" })
+  expect(errored[4]).toMatchObject({ kind: "job", status: "failed" })
+
+  const completed = settleActorEvents(events, "completed")
+  expect(completed[2]).toMatchObject({ kind: "tool", status: "ok" })
+  expect(completed[4]).toMatchObject({ kind: "job", status: "completed" })
 })
 
 test("normalization ignores malformed entries and accepts camelCase fields", () => {

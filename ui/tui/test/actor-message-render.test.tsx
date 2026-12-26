@@ -252,6 +252,45 @@ test("expanded child inspector renders structured events and keeps the detail no
   }
 })
 
+test("legacy child inspector without events renders the trace fallback", async () => {
+  ready()
+  const child = {
+    id: "legacy-child",
+    seq: 1,
+    startSeq: 1,
+    name: "explore",
+    description: "Inspect parser",
+    status: "running" as const,
+    activity: "Waiting for answer",
+    trace: "[start] Inspect parser\n[waiting] question: Confirm · Proceed?",
+  }
+  const tool: ToolView = {
+    id: "delegate-legacy",
+    name: "task",
+    summary: "Inspect",
+    status: "running",
+    output: "",
+    error: null,
+    durationMs: null,
+    children: [child],
+  }
+  const setup = await testRender(() => <ToolCard tool={tool} />, { width: 100, height: 25 })
+  try {
+    await setup.renderOnce()
+    const header = setup.renderer.root.findDescendantById(
+      "actor-header-delegate-legacy-legacy-child",
+    )
+    if (!header) throw new Error("Missing legacy child inspector header")
+    await setup.mockMouse.click(header.x + 5, header.y)
+    await setup.renderOnce()
+    const frame = setup.captureCharFrame()
+    expect(frame).toContain("[waiting] question: Confirm · Proceed?")
+    expect(frame).not.toContain("Question requested:")
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
 test("background job inspector renders structured job events", async () => {
   ready()
   const tool: ToolView = {
@@ -291,7 +330,7 @@ test("background job inspector renders structured job events", async () => {
     await setup.mockMouse.click(header.x + 5, header.y)
     await setup.renderOnce()
     const frame = setup.captureCharFrame()
-    expect(frame).toMatch(/●\s+job\s+pytest -q/)
+    expect(frame).toMatch(/● job pytest -q/)
     expect(frame).toContain("3 passed")
     expect(frame).toContain("copy")
   } finally {

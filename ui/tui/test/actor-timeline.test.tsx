@@ -176,7 +176,7 @@ test("job events show a status row and shell output code block", async () => {
   try {
     await setup.renderOnce()
     const frame = setup.captureCharFrame()
-    expect(frame).toMatch(/●\s+job\s+pytest -q/)
+    expect(frame).toMatch(/● job pytest -q/)
     expect(frame).toContain("3 passed")
     expect(frame).toContain("exit 0")
     expect(frame).toContain("copy")
@@ -218,6 +218,40 @@ test("error notices render in the theme error color", async () => {
     const spans = setup.captureSpans().lines.flatMap((line) => line.spans)
     const noticeSpan = spans.find((span) => span.text.includes("failed to parse"))
     expect(noticeSpan?.fg.equals(RGBA.fromHex(concrete(theme.error, "error")))).toBe(true)
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
+test("trailing error row is suppressed when an error notice already contains it", async () => {
+  ready()
+  const events: ActorEvent[] = [{ kind: "notice", tone: "error", text: "subagent error: boom" }]
+  const setup = await testRender(() => <ActorTimeline events={events} width={70} error="boom" />, {
+    width: 70,
+    height: 6,
+  })
+  try {
+    await setup.renderOnce()
+    const frame = setup.captureCharFrame()
+    expect(frame.match(/boom/g)?.length ?? 0).toBe(1)
+    expect(frame).not.toContain("Error: boom")
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
+test("trailing error row remains when it differs from error notices", async () => {
+  ready()
+  const events: ActorEvent[] = [{ kind: "notice", tone: "error", text: "boom" }]
+  const setup = await testRender(
+    () => <ActorTimeline events={events} width={70} error="later failure" />,
+    { width: 70, height: 6 },
+  )
+  try {
+    await setup.renderOnce()
+    const frame = setup.captureCharFrame()
+    expect(frame).toContain("boom")
+    expect(frame).toContain("Error: later failure")
   } finally {
     setup.renderer.destroy()
   }

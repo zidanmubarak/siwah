@@ -910,24 +910,78 @@ test("cancellation settles running child, job, and background actor display stat
     subagent: "explore",
     description: "Inspect",
   })
-  event(store, 4, "tool.start", { message_id: "m", tool_call_id: "shell", name: "bash" })
-  event(store, 5, "job.started", {
+  event(store, 4, "subagent.event", {
+    task_call_id: "delegate",
+    session_id: "child",
+    event: "message.start",
+    data: { message_id: "cm", role: "assistant" },
+  })
+  event(store, 5, "subagent.event", {
+    task_call_id: "delegate",
+    session_id: "child",
+    event: "message.delta",
+    data: { message_id: "cm", text: "working" },
+  })
+  event(store, 6, "subagent.event", {
+    task_call_id: "delegate",
+    session_id: "child",
+    event: "tool.start",
+    data: { tool_call_id: "c1", name: "read_file", arguments_summary: "src/a.ts" },
+  })
+  event(store, 7, "tool.start", { message_id: "m", tool_call_id: "shell", name: "bash" })
+  event(store, 8, "job.started", {
     tool_call_id: "shell",
     id: "job",
     status: "running",
     lines_read: 1,
   })
-  event(store, 6, "subagent.start", {
+  event(store, 9, "subagent.start", {
     task_call_id: null,
     session_id: "review",
     subagent: "review",
     description: "background review",
   })
-  event(store, 7, "cancelled", {})
+  event(store, 10, "subagent.event", {
+    task_call_id: null,
+    session_id: "review",
+    event: "message.start",
+    data: { message_id: "am", role: "assistant" },
+  })
+  event(store, 11, "subagent.event", {
+    task_call_id: null,
+    session_id: "review",
+    event: "message.delta",
+    data: { message_id: "am", text: "reviewing" },
+  })
+  event(store, 12, "subagent.event", {
+    task_call_id: null,
+    session_id: "review",
+    event: "tool.start",
+    data: { tool_call_id: "r1", name: "grep", arguments_summary: "TODO" },
+  })
+  event(store, 13, "cancelled", {})
   const toolCalls = store.messages()[0]?.toolCalls ?? []
-  expect(toolCalls.find((tool) => tool.id === "delegate")?.children?.[0]?.status).toBe("cancelled")
-  expect(toolCalls.find((tool) => tool.id === "shell")?.backgroundJob?.status).toBe("cancelled")
-  expect(store.backgroundActors()[0]?.status).toBe("cancelled")
+  const child = toolCalls.find((tool) => tool.id === "delegate")?.children?.[0]
+  expect(child?.status).toBe("cancelled")
+  expect(child?.events).toEqual([
+    { kind: "message", id: "cm", text: "working", done: true },
+    {
+      kind: "tool",
+      id: "c1",
+      name: "read_file",
+      summary: "src/a.ts",
+      status: "cancelled",
+    },
+  ])
+  const job = toolCalls.find((tool) => tool.id === "shell")?.backgroundJob
+  expect(job?.status).toBe("cancelled")
+  expect(job?.events?.[0]).toMatchObject({ kind: "job", status: "cancelled" })
+  const actor = store.backgroundActors()[0]
+  expect(actor?.status).toBe("cancelled")
+  expect(actor?.events).toEqual([
+    { kind: "message", id: "am", text: "reviewing", done: true },
+    { kind: "tool", id: "r1", name: "grep", summary: "TODO", status: "cancelled" },
+  ])
 })
 
 test("completed run.end leaves running background work active", () => {
@@ -1715,5 +1769,299 @@ test("live permission and question events append notices to actor events", () =>
       text: "Question requested: Confirm · Proceed?",
     },
     { kind: "notice", tone: "info", text: "Question resolved · answered" },
+  ])
+})
+
+test("legacy hydration snapshots without events keep traces and do not synthesize events", async () => {
+  const linked = { task_call_id: "delegate", subagent: "explore" }
+  const unlinked = { task_call_id: null, subagent: "review" }
+  const store = ready({
+    session: async () =>
+      session("a", {
+        metadata: {
+          tool_activity: [
+            {
+              seq: 1,
+              type: "subagent.event",
+              data: {
+                ...linked,
+                session_id: "child-event",
+                description: "Inspect parser",
+                start_seq: 2,
+                event: "tool.start",
+                data: {
+                  tool_call_id: "read",
+                  name: "read_file",
+                  arguments_summary: "src/state.ts",
+                },
+                trace: "[start] Inspect parser\n[tool] read_file src/state.ts\n",
+              },
+            },
+            {
+              seq: 2,
+              type: "question.request",
+              data: {
+                ...linked,
+                session_id: "child-question",
+                description: "Ask user",
+                start_seq: 3,
+                activity: "Waiting for answer",
+                trace: "[start] Ask user\n[waiting] question: Confirm · Proceed?\n",
+              },
+            },
+            {
+              seq: 3,
+              type: "permission.request",
+              data: {
+                ...unlinked,
+                session_id: "review-child",
+                description: "background review",
+                start_seq: 1,
+                activity: "Waiting for permission",
+                trace: "[start] background review\n[waiting] permission: bash · pytest -q\n",
+              },
+            },
+            {
+              seq: 4,
+              type: "job.progress",
+              data: {
+                tool_call_id: "shell",
+                id: "job",
+                status: "running",
+                lines_read: 2,
+                output_tail: "running job",
+              },
+            },
+          ],
+        },
+      }),
+    messages: async () => ({
+      messages: [
+        {
+          id: "answer",
+          role: "assistant",
+          content: "",
+          created_at: "",
+          tool_calls: [
+            { id: "delegate", name: "task", arguments: {} },
+            { id: "shell", name: "bash", arguments: {} },
+          ],
+          tool_outputs: { delegate: "delegated", shell: "started" },
+        },
+      ],
+    }),
+  })
+  await store.openSession("a")
+  const toolCalls = store.messages()[0]?.toolCalls ?? []
+  const children = toolCalls.find((tool) => tool.id === "delegate")?.children ?? []
+  const eventChild = children.find((child) => child.id === "child-event")
+  expect(eventChild?.events).toBeUndefined()
+  expect(eventChild?.trace).toBe("[start] Inspect parser\n[tool] read_file src/state.ts\n")
+  const questionChild = children.find((child) => child.id === "child-question")
+  expect(questionChild?.events).toBeUndefined()
+  expect(questionChild?.trace).toContain("[waiting] question: Confirm · Proceed?")
+  const actor = store.backgroundActors().find((item) => item.id === "review-child")
+  expect(actor?.events).toBeUndefined()
+  expect(actor?.trace).toContain("[waiting] permission: bash · pytest -q")
+  const job = toolCalls.find((tool) => tool.id === "shell")?.backgroundJob
+  expect(job?.events).toBeUndefined()
+  expect(job).toMatchObject({ status: "running", lines: 2, outputTail: "running job" })
+})
+
+test("terminal subagent.end settles linked child events for error, cancellation, and completion", () => {
+  const store = ready()
+  event(store, 1, "message.start", { message_id: "m", role: "assistant" })
+  event(store, 2, "tool.start", { message_id: "m", tool_call_id: "delegate", name: "task" })
+  event(store, 3, "subagent.start", {
+    task_call_id: "delegate",
+    session_id: "child",
+    subagent: "explore",
+    description: "Inspect",
+  })
+  event(store, 4, "subagent.event", {
+    task_call_id: "delegate",
+    session_id: "child",
+    event: "message.start",
+    data: { message_id: "cm", role: "assistant" },
+  })
+  event(store, 5, "subagent.event", {
+    task_call_id: "delegate",
+    session_id: "child",
+    event: "message.delta",
+    data: { message_id: "cm", text: "partial" },
+  })
+  event(store, 6, "subagent.event", {
+    task_call_id: "delegate",
+    session_id: "child",
+    event: "tool.start",
+    data: { tool_call_id: "tool", name: "bash", arguments_summary: "pytest" },
+  })
+  event(store, 7, "subagent.event", {
+    task_call_id: "delegate",
+    session_id: "child",
+    event: "job.started",
+    data: { id: "job", tool_call_id: "shell", status: "running", lines_read: 1 },
+  })
+  event(store, 8, "subagent.end", {
+    task_call_id: "delegate",
+    session_id: "child",
+    subagent: "explore",
+    status: "error",
+    error: "boom",
+  })
+  const errored = store.messages()[0]?.toolCalls[0]?.children?.[0]
+  expect(errored?.status).toBe("error")
+  expect(errored?.events).toEqual([
+    { kind: "message", id: "cm", text: "partial", done: true },
+    { kind: "tool", id: "tool", name: "bash", summary: "pytest", status: "error" },
+    { kind: "job", id: "job", status: "failed", lines: 1 },
+  ])
+
+  event(store, 9, "subagent.start", {
+    task_call_id: "delegate",
+    session_id: "cancelled-child",
+    subagent: "explore",
+    description: "Inspect more",
+  })
+  event(store, 10, "subagent.event", {
+    task_call_id: "delegate",
+    session_id: "cancelled-child",
+    event: "message.start",
+    data: { message_id: "cm2", role: "assistant" },
+  })
+  event(store, 11, "subagent.event", {
+    task_call_id: "delegate",
+    session_id: "cancelled-child",
+    event: "tool.start",
+    data: { tool_call_id: "tool2", name: "grep", arguments_summary: "TODO" },
+  })
+  event(store, 12, "subagent.end", {
+    task_call_id: "delegate",
+    session_id: "cancelled-child",
+    subagent: "explore",
+    status: "cancelled",
+  })
+  const cancelled = store.messages()[0]?.toolCalls[0]?.children?.[1]
+  expect(cancelled?.status).toBe("cancelled")
+  expect(cancelled?.events).toEqual([
+    { kind: "message", id: "cm2", text: "", done: true },
+    { kind: "tool", id: "tool2", name: "grep", summary: "TODO", status: "cancelled" },
+  ])
+
+  event(store, 13, "subagent.start", {
+    task_call_id: "delegate",
+    session_id: "done-child",
+    subagent: "explore",
+    description: "Inspect final",
+  })
+  event(store, 14, "subagent.event", {
+    task_call_id: "delegate",
+    session_id: "done-child",
+    event: "message.start",
+    data: { message_id: "cm3", role: "assistant" },
+  })
+  event(store, 15, "subagent.event", {
+    task_call_id: "delegate",
+    session_id: "done-child",
+    event: "tool.start",
+    data: { tool_call_id: "tool3", name: "read_file", arguments_summary: "README.md" },
+  })
+  event(store, 16, "subagent.event", {
+    task_call_id: "delegate",
+    session_id: "done-child",
+    event: "job.started",
+    data: { id: "job3", tool_call_id: "shell3", status: "running", lines_read: 0 },
+  })
+  event(store, 17, "subagent.end", {
+    task_call_id: "delegate",
+    session_id: "done-child",
+    subagent: "explore",
+    status: "completed",
+    text: "finished",
+  })
+  const completed = store.messages()[0]?.toolCalls[0]?.children?.[2]
+  expect(completed?.status).toBe("completed")
+  expect(completed?.events).toEqual([
+    { kind: "message", id: "cm3", text: "", done: true },
+    {
+      kind: "tool",
+      id: "tool3",
+      name: "read_file",
+      summary: "README.md",
+      status: "ok",
+    },
+    { kind: "job", id: "job3", status: "completed", lines: 0 },
+  ])
+})
+
+test("terminal subagent.end settles unlinked actor events for error and cancellation", () => {
+  const store = ready()
+  event(store, 1, "subagent.start", {
+    task_call_id: null,
+    session_id: "review-child",
+    subagent: "review",
+    description: "background review",
+  })
+  event(store, 2, "subagent.event", {
+    task_call_id: null,
+    session_id: "review-child",
+    event: "message.start",
+    data: { message_id: "am", role: "assistant" },
+  })
+  event(store, 3, "subagent.event", {
+    task_call_id: null,
+    session_id: "review-child",
+    event: "message.delta",
+    data: { message_id: "am", text: "reviewing" },
+  })
+  event(store, 4, "subagent.event", {
+    task_call_id: null,
+    session_id: "review-child",
+    event: "tool.start",
+    data: { tool_call_id: "r1", name: "grep", arguments_summary: "TODO" },
+  })
+  event(store, 5, "subagent.end", {
+    task_call_id: null,
+    session_id: "review-child",
+    subagent: "review",
+    status: "error",
+    error: "boom",
+  })
+  const errored = store.backgroundActors().find((actor) => actor.id === "review-child")
+  expect(errored?.status).toBe("error")
+  expect(errored?.events).toEqual([
+    { kind: "message", id: "am", text: "reviewing", done: true },
+    { kind: "tool", id: "r1", name: "grep", summary: "TODO", status: "error" },
+  ])
+
+  event(store, 6, "subagent.start", {
+    task_call_id: null,
+    session_id: "cancel-child",
+    subagent: "review",
+    description: "background cancel",
+  })
+  event(store, 7, "subagent.event", {
+    task_call_id: null,
+    session_id: "cancel-child",
+    event: "job.started",
+    data: { id: "job", tool_call_id: "shell", status: "running", lines_read: 1 },
+  })
+  event(store, 8, "subagent.event", {
+    task_call_id: null,
+    session_id: "cancel-child",
+    event: "message.start",
+    data: { message_id: "bm", role: "assistant" },
+  })
+  event(store, 9, "subagent.end", {
+    task_call_id: null,
+    session_id: "cancel-child",
+    subagent: "review",
+    status: "cancelled",
+  })
+  const cancelled = store.backgroundActors().find((actor) => actor.id === "cancel-child")
+  expect(cancelled?.status).toBe("cancelled")
+  expect(cancelled?.events).toEqual([
+    { kind: "job", id: "job", status: "cancelled", lines: 1 },
+    { kind: "message", id: "bm", text: "", done: true },
   ])
 })

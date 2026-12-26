@@ -97,6 +97,29 @@ def _prune_actor_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [event for index, event in enumerate(events) if index not in dropped]
 
 
+def _settle_actor_events(events: list[dict[str, Any]], status: str) -> list[dict[str, Any]]:
+    if status in {"cancelled", "canceled", "killed"}:
+        tool_status, job_status = "cancelled", "cancelled"
+    elif status in {"error", "failed"}:
+        tool_status, job_status = "error", "failed"
+    elif status in {"completed", "ok", "done", "finished"}:
+        tool_status, job_status = "ok", "completed"
+    else:
+        return events
+    settled: list[dict[str, Any]] = []
+    for event in events:
+        item = dict(event)
+        kind = item.get("kind")
+        if kind == "message":
+            item["done"] = True
+        elif kind == "tool" and item.get("status") in _ACTOR_ACTIVE_STATUSES:
+            item["status"] = tool_status
+        elif kind == "job" and item.get("status") in _ACTOR_ACTIVE_STATUSES:
+            item["status"] = job_status
+        settled.append(item)
+    return settled
+
+
 def _find_actor_event(events: list[dict[str, Any]], kind: str, event_id: str) -> int:
     for index, event in enumerate(events):
         if event.get("kind") == kind and event.get("id") == event_id:
@@ -471,7 +494,7 @@ class EventBus:
         self, event_type: str, data: dict[str, Any], *, turn_id: str | None = None
     ) -> EventEnvelope:
         if event_type == "diff" or event_type.startswith(
-            ("tool.", "job.", "permission.", "subagent.")
+            ("tool.", "job.", "permission.", "question.", "subagent.")
         ):
             data = redact_data(data)
         async with self._lock:
@@ -574,9 +597,9 @@ class EventBus:
             elif event_type == "subagent.start":
                 snapshot["trace"] = _subagent_trace(event_type, data, "")
             else:
-                snapshot["status"] = data.get("status") or (
-                    "error" if data.get("error") else "completed"
-                )
+                status = str(data.get("status") or ("error" if data.get("error") else "completed"))
+                snapshot["status"] = status
+                snapshot["events"] = _settle_actor_events(events, status)
                 if isinstance(data.get("error"), str):
                     snapshot["error"] = data["error"][:1_000]
                 if isinstance(data.get("text"), str):

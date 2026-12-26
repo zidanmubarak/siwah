@@ -455,6 +455,115 @@ async def test_subagent_tool_activity_trace_is_bounded():
     assert "[earlier activity omitted]" in trace
 
 
+async def test_question_events_and_snapshots_are_redacted():
+    bus = EventBus("parent", retention=20)
+    child = {"task_call_id": "task", "session_id": "child", "subagent": "explore"}
+    secret = "sk-" + "a" * 24
+    await bus.publish("subagent.start", {**child, "description": "Inspect parser"})
+    envelope = await bus.publish(
+        "question.request",
+        {
+            **child,
+            "request_id": "qst-1",
+            "header": f"Confirm {secret}",
+            "question": f"Proceed with api_key={secret}?",
+            "options": [],
+            "multiple": False,
+            "allow_custom": True,
+        },
+    )
+    assert secret not in envelope.data["header"]
+    assert secret not in envelope.data["question"]
+    assert "[REDACTED]" in envelope.data["header"]
+    assert "[REDACTED]" in envelope.data["question"]
+    snap = next(item for item in bus.tool_activity() if item["data"]["session_id"] == "child")[
+        "data"
+    ]
+    assert secret not in snap["trace"]
+    assert secret not in str(snap["events"])
+    assert "[REDACTED]" in snap["trace"]
+
+    resolved = await bus.publish(
+        "question.resolved",
+        {"request_id": "qst-1", "reason": f"password={secret}"},
+    )
+    assert secret not in resolved.data["reason"]
+    assert "[REDACTED]" in resolved.data["reason"]
+
+
+async def test_tool_activity_subagent_end_settles_structured_events():
+    bus = EventBus("session")
+    child = {"task_call_id": "task", "session_id": "child", "subagent": "explore"}
+    await bus.publish("subagent.start", {**child, "description": "Inspect"})
+    await bus.publish(
+        "subagent.event",
+        {**child, "event": "message.start", "data": {"message_id": "m1", "role": "assistant"}},
+    )
+    await bus.publish(
+        "subagent.event",
+        {**child, "event": "message.delta", "data": {"message_id": "m1", "text": "partial"}},
+    )
+    await bus.publish(
+        "subagent.event",
+        {
+            **child,
+            "event": "tool.start",
+            "data": {"tool_call_id": "t1", "name": "bash", "arguments_summary": "pytest"},
+        },
+    )
+    await bus.publish(
+        "subagent.event",
+        {
+            **child,
+            "event": "job.started",
+            "data": {"id": "j1", "tool_call_id": "shell", "status": "running", "lines_read": 1},
+        },
+    )
+    await bus.publish("subagent.end", {**child, "status": "error", "error": "boom"})
+    snap = next(item for item in bus.tool_activity() if item["data"]["session_id"] == "child")[
+        "data"
+    ]
+    message = next(event for event in snap["events"] if event["kind"] == "message")
+    tool = next(event for event in snap["events"] if event["kind"] == "tool")
+    job = next(event for event in snap["events"] if event["kind"] == "job")
+    assert message["done"] is True
+    assert tool["status"] == "error"
+    assert job["status"] == "failed"
+
+    cancelled = {"task_call_id": "task2", "session_id": "child-cancel", "subagent": "review"}
+    await bus.publish("subagent.start", {**cancelled, "description": "Inspect"})
+    await bus.publish(
+        "subagent.event",
+        {**cancelled, "event": "message.start", "data": {"message_id": "m2", "role": "assistant"}},
+    )
+    await bus.publish(
+        "subagent.event",
+        {
+            **cancelled,
+            "event": "tool.start",
+            "data": {"tool_call_id": "t2", "name": "grep", "arguments_summary": "TODO"},
+        },
+    )
+    await bus.publish(
+        "subagent.event",
+        {
+            **cancelled,
+            "event": "job.started",
+            "data": {"id": "j2", "tool_call_id": "shell2", "status": "running", "lines_read": 2},
+        },
+    )
+    await bus.publish("subagent.end", {**cancelled, "status": "cancelled"})
+    snap = next(
+        item for item in bus.tool_activity() if item["data"]["session_id"] == "child-cancel"
+    )["data"]
+    message = next(event for event in snap["events"] if event["kind"] == "message")
+    tool = next(event for event in snap["events"] if event["kind"] == "tool")
+    job = next(event for event in snap["events"] if event["kind"] == "job")
+    assert message["done"] is True
+    assert tool["status"] == "cancelled"
+    assert job["status"] == "cancelled"
+
+
 @pytest.mark.asyncio
 async def test_protocol_mismatch_rejected_before_session_creation(config, store, sample_repo):
     runtime = await make_runtime(config, store, sample_repo)

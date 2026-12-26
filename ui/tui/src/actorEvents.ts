@@ -158,6 +158,48 @@ export function pruneActorEvents(events: readonly ActorEvent[]): ActorEvent[] {
   return next.filter((_, index) => !dropped.has(index))
 }
 
+export function settleActorEvents(events: readonly ActorEvent[], status: string): ActorEvent[] {
+  let toolStatus: ActorToolStatus | null = null
+  let jobStatus: string | null = null
+  if (status === "cancelled" || status === "canceled" || status === "killed") {
+    toolStatus = "cancelled"
+    jobStatus = "cancelled"
+  } else if (status === "error" || status === "failed") {
+    toolStatus = "error"
+    jobStatus = "failed"
+  } else if (
+    status === "completed" ||
+    status === "ok" ||
+    status === "done" ||
+    status === "finished"
+  ) {
+    toolStatus = "ok"
+    jobStatus = "completed"
+  } else {
+    return events.slice()
+  }
+  let changed = false
+  const settled = events.map((event) => {
+    if (event.kind === "message") {
+      if (event.done) return event
+      changed = true
+      return { ...event, done: true }
+    }
+    if (event.kind === "tool") {
+      if (!toolStatus || !ACTIVE_STATUSES.has(event.status)) return event
+      changed = true
+      return { ...event, status: toolStatus }
+    }
+    if (event.kind === "job") {
+      if (!jobStatus || !ACTIVE_STATUSES.has(event.status)) return event
+      changed = true
+      return { ...event, status: jobStatus }
+    }
+    return event
+  })
+  return changed ? settled : events.slice()
+}
+
 function normalizeMessage(raw: Record<string, unknown>): MessageEvent | null {
   const id = cleanString(raw.id ?? raw.message_id)
   if (!id) return null

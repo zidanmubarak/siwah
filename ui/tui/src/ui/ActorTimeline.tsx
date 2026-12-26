@@ -287,7 +287,7 @@ function JobEventView(props: { event: Extract<ActorEvent, { kind: "job" }>; widt
           {Bun.stringWidth(status().symbol) === 1 ? status().symbol : "."}
         </text>
         <text fg={theme.muted} bg={theme.panelAlt} flexShrink={0} wrapMode="none">
-          {" job "}
+          {"job"}
         </text>
         <text fg={theme.text} flexGrow={1} flexShrink={1} minWidth={0} wrapMode="word">
           {command() || "background job"}
@@ -425,6 +425,16 @@ export function ActorTimeline(props: {
       : output
   })
   const error = createMemo(() => sanitizeTerminalText(props.error ?? "").trim())
+  const showError = () => {
+    const text = error()
+    if (!text) return false
+    return !props.events.some(
+      (event) =>
+        event.kind === "notice" &&
+        event.tone === "error" &&
+        sanitizeTerminalText(event.text).trim().includes(text),
+    )
+  }
   return (
     <box flexDirection="column" width="100%" minWidth={0} flexShrink={0}>
       <For each={indexed().keys}>
@@ -463,7 +473,7 @@ export function ActorTimeline(props: {
           </Index>
         </box>
       </Show>
-      <Show when={error().length > 0}>
+      <Show when={showError()}>
         <box flexDirection="row" gap={1} width="100%" minWidth={0} flexShrink={0}>
           <text fg={theme.error} width={1} flexShrink={0} wrapMode="none">
             {"×"}

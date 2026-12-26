@@ -6,7 +6,12 @@
 
 import { createSignal } from "solid-js"
 import { actorText, appendActorTrace, boundedActorText, childTrace } from "./actorActivity"
-import { type ActorEvent, applyActorEvent, normalizeActorEvents } from "./actorEvents"
+import {
+  type ActorEvent,
+  applyActorEvent,
+  normalizeActorEvents,
+  settleActorEvents,
+} from "./actorEvents"
 import {
   ApiError,
   type AuthStatus,
@@ -1517,7 +1522,9 @@ export class TuiStore {
         for (const item of toolActivity) {
           const activity = record(item)
           if (typeof activity.seq === "number") {
-            this.applyToolActivity(text(activity.type), record(activity.data), activity.seq)
+            this.applyToolActivity(text(activity.type), record(activity.data), activity.seq, {
+              hydrated: true,
+            })
           }
         }
       }
@@ -2129,12 +2136,25 @@ export class TuiStore {
             if (settleActors) {
               const children = next.children?.map((child) =>
                 child.status === "running"
-                  ? { ...child, status: "cancelled" as const, activity: "Cancelled" }
+                  ? {
+                      ...child,
+                      status: "cancelled" as const,
+                      activity: "Cancelled",
+                      ...(child.events
+                        ? { events: settleActorEvents(child.events, "cancelled") }
+                        : {}),
+                    }
                   : child,
               )
               const backgroundJob =
                 next.backgroundJob?.status === "running"
-                  ? { ...next.backgroundJob, status: "cancelled" as const }
+                  ? {
+                      ...next.backgroundJob,
+                      status: "cancelled" as const,
+                      ...(next.backgroundJob.events
+                        ? { events: settleActorEvents(next.backgroundJob.events, "cancelled") }
+                        : {}),
+                    }
                   : next.backgroundJob
               if (children !== next.children || backgroundJob !== next.backgroundJob) {
                 next = { ...next, children, backgroundJob }
@@ -2149,7 +2169,12 @@ export class TuiStore {
       this.backgroundActors((current) =>
         current.map((actor) =>
           actor.status === "running"
-            ? { ...actor, status: "cancelled" as const, activity: "Cancelled" }
+            ? {
+                ...actor,
+                status: "cancelled" as const,
+                activity: "Cancelled",
+                ...(actor.events ? { events: settleActorEvents(actor.events, "cancelled") } : {}),
+              }
             : actor,
         ),
       )
@@ -3372,7 +3397,13 @@ export class TuiStore {
     }
   }
 
-  private applyToolActivity(type: string, data: Record<string, unknown>, seq: number): void {
+  private applyToolActivity(
+    type: string,
+    data: Record<string, unknown>,
+    seq: number,
+    options: { hydrated?: boolean } = {},
+  ): void {
+    const hydrated = options.hydrated === true
     if (type === "subagent.start" || type === "subagent.event" || type === "subagent.end") {
       const taskId = text(data.task_call_id)
       const childId = text(data.session_id)
@@ -3433,11 +3464,17 @@ export class TuiStore {
         snapshotTrace
           ? boundedActorText(actorText(snapshotTrace))
           : childTrace(previous ?? "", eventType, eventPayload)
+      const terminal = type === "subagent.end"
       const snapshotEvents = Array.isArray(data.events) ? normalizeActorEvents(data.events) : null
       const eventsFor = (previous?: ActorEvent[]): ActorEvent[] | undefined => {
-        if (snapshotEvents !== null) return snapshotEvents
-        const applied = applyActorEvent(previous ?? [], eventType, eventPayload)
-        return previous === undefined && applied.length === 0 ? undefined : applied
+        let next: ActorEvent[] | undefined
+        if (snapshotEvents !== null) next = snapshotEvents
+        else if (hydrated) next = previous
+        else {
+          const applied = applyActorEvent(previous ?? [], eventType, eventPayload)
+          next = previous === undefined && applied.length === 0 ? undefined : applied
+        }
+        return terminal && next ? settleActorEvents(next, status) : next
       }
       const resultText = boundedBackgroundActorText(data.text, MAX_BACKGROUND_ACTOR_RESULT)
       const resultError = boundedBackgroundActorText(data.error, MAX_BACKGROUND_ACTOR_ERROR)
@@ -3512,7 +3549,7 @@ export class TuiStore {
       type === "question.request" ||
       type === "question.resolved"
     ) {
-      this.applyAttributionSnapshot(type, data, seq)
+      this.applyAttributionSnapshot(type, data, seq, hydrated)
     } else if (type === "job.started" || type === "job.progress" || type === "job.completed") {
       const callId = text(data.tool_call_id)
       const jobId = text(data.id)
@@ -3530,10 +3567,10 @@ export class TuiStore {
         if (previous && previous.seq >= seq) return call
         const sameJob = previous?.id === jobId
         const snapshotEvents = Array.isArray(data.events) ? normalizeActorEvents(data.events) : null
-        const events =
-          snapshotEvents !== null
-            ? snapshotEvents
-            : applyActorEvent(sameJob ? (previous?.events ?? []) : [], type, data)
+        let events: ActorEvent[] | undefined
+        if (snapshotEvents !== null) events = snapshotEvents
+        else if (hydrated) events = sameJob ? previous?.events : undefined
+        else events = applyActorEvent(sameJob ? (previous?.events ?? []) : [], type, data)
         const snapshotCommand =
           typeof data.command === "string"
             ? sanitizeTerminalText(data.command).slice(0, MAX_BACKGROUND_JOB_COMMAND)
@@ -3554,14 +3591,19 @@ export class TuiStore {
                   ? previous?.outputTail
                   : undefined,
             ...(command ? { command } : {}),
-            events,
+            ...(events ? { events } : {}),
           },
         }
       })
     }
   }
 
-  private applyAttributionSnapshot(type: string, data: Record<string, unknown>, seq: number): void {
+  private applyAttributionSnapshot(
+    type: string,
+    data: Record<string, unknown>,
+    seq: number,
+    hydrated = false,
+  ): void {
     const childId = text(data.session_id)
     if (!childId) return
     const taskId = text(data.task_call_id)
@@ -3588,11 +3630,15 @@ export class TuiStore {
     const resultText = boundedBackgroundActorText(data.text, MAX_BACKGROUND_ACTOR_RESULT)
     const resultError = boundedBackgroundActorText(data.error, MAX_BACKGROUND_ACTOR_ERROR)
     const snapshotEvents = Array.isArray(data.events) ? normalizeActorEvents(data.events) : null
-    const eventsFor = (previous?: ActorEvent[]): ActorEvent[] =>
-      snapshotEvents !== null ? snapshotEvents : applyActorEvent(previous ?? [], type, data)
+    const eventsFor = (previous?: ActorEvent[]): ActorEvent[] | undefined => {
+      if (snapshotEvents !== null) return snapshotEvents
+      if (hydrated) return previous
+      return applyActorEvent(previous ?? [], type, data)
+    }
     if (!taskId) {
       this.backgroundActors((current) => {
         const existing = current.find((actor) => actor.id === childId)
+        const existingEvents = eventsFor(existing?.events)
         const nextActor: BackgroundActor = {
           id: childId,
           startSeq: snapshotStart ?? existing?.startSeq ?? seq,
@@ -3609,7 +3655,7 @@ export class TuiStore {
             : existing?.error
               ? { error: existing.error }
               : {}),
-          events: eventsFor(existing?.events),
+          ...(existingEvents ? { events: existingEvents } : {}),
         }
         const next = existing
           ? current.map((actor) => (actor.id === childId ? nextActor : actor))
@@ -3622,6 +3668,7 @@ export class TuiStore {
       const children = call.children ?? []
       const current = children.find((child) => child.id === childId)
       if (current && (current.seq >= seq || current.status !== "running")) return call
+      const currentEvents = eventsFor(current?.events)
       const next: ChildProgress = {
         id: childId,
         seq,
@@ -3635,7 +3682,7 @@ export class TuiStore {
         ...(trace ? { trace } : current?.trace ? { trace: current.trace } : {}),
         ...(resultText ? { text: resultText } : current?.text ? { text: current.text } : {}),
         ...(resultError ? { error: resultError } : current?.error ? { error: current.error } : {}),
-        events: eventsFor(current?.events),
+        ...(currentEvents ? { events: currentEvents } : {}),
       }
       const replaced = current
         ? children.map((child) => (child.id === childId ? next : child))
