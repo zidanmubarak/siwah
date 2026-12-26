@@ -37,3 +37,6 @@ config.local.toml
 Thumbs.db
 .idea/
 .vscode/
+
+# Local planning documents
+docs/superpowers/
