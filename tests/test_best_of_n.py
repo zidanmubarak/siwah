@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from siwah.adapt.best_of_n import BestOfN
+from siwah.core.best_of_n import BestOfN
 
 
 def _repo(tmp_path: Path) -> Path:

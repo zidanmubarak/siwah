@@ -1,4 +1,4 @@
-"""siwah: self-improving coding agent harness."""
+"""siwah: local-first terminal coding agent."""
 
 from .version import __version__
 

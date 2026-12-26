@@ -731,8 +731,9 @@ under `~/.siwah/harness/`.
 
 DEFAULT_HARNESS_README = """# siwah harness data
 
-This directory is the editable Level 0-1 harness. It is safe for the agent to
-change (except the repository kernel and evals, which live outside this folder).
+This directory holds editable harness data (prompts, skills, commands,
+subagents, profiles, and themes). It is safe for the agent to change; the
+repository's protected kernel code lives outside this folder and is read-only.
 
 - `prompts/system.md` - base system prompt; supports `{{workspace}}`, `{{model}}`,
   `{{memory}}`, `{{profile}}`, `{{lessons}}`, `{{skills}}`, `{{tool_guidance}}`,
@@ -764,7 +765,7 @@ the next session; skill, command, and subagent files are discovered per use.
 
 Private memory and learned lessons live outside this directory under
 `~/.siwah/memory/` (and `<project>/.siwah/` for project data). Keep them out of
-the harness so evolution and rollback never touch private knowledge.
+the harness so rollback never touches private knowledge.
 """
 
 

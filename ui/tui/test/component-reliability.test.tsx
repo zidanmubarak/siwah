@@ -57,7 +57,6 @@ function readyStore(): TuiStore {
       },
     ],
   })
-  store.evolution({ tag: "evo-0", status: "idle", events: [] })
   store.session({
     id: "ses_demo",
     title: "Test",
@@ -508,27 +507,6 @@ test("palette and history accept an interactive filter", async () => {
     setup.mockInput.pressEnter()
     await settle()
     expect(store.promptText()).toBe("find the needle in this history")
-  } finally {
-    setup.renderer.destroy()
-  }
-})
-
-test("evolution toggle resumes a paused idle engine", async () => {
-  const store = readyStore()
-  store.evolution({ tag: "evo-0", status: "idle", paused: true, events: [] })
-  const requests: boolean[] = []
-  store.pauseEvolution = async (paused) => {
-    requests.push(paused ?? true)
-  }
-  store.openDialog({ type: "evolution" })
-  const setup = await testRender(() => <App store={store} initialize={false} />, {
-    width: 100,
-    height: 32,
-  })
-  try {
-    await setup.renderOnce()
-    setup.mockInput.typeText("p")
-    expect(requests).toEqual([false])
   } finally {
     setup.renderer.destroy()
   }
@@ -1191,7 +1169,7 @@ test("failed learning, skill, and memory loads render error states with retry", 
       dialog: { type: "learned" },
       apiKey: "learning",
       error: "learning load failed",
-      success: { evolution_status: "idle", evolution_tag: "evo-0", skills: [], lessons: [] },
+      success: { skills: [], lessons: [] },
       afterRetry: "0 skills",
     },
     {

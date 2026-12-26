@@ -14,9 +14,8 @@ from siwah.kernel.manifest import (
 def _repo(tmp_path: Path) -> Path:
     repo = tmp_path / "repo"
     (repo / "src" / "siwah" / "kernel").mkdir(parents=True)
-    (repo / "evals" / "golden").mkdir(parents=True)
     (repo / "src" / "siwah" / "kernel" / "guard.py").write_text("x = 1\n", encoding="utf-8")
-    (repo / "evals" / "golden" / "task.json").write_text("{}\n", encoding="utf-8")
+    (repo / "src" / "siwah" / "sandbox.py").write_text("y = 1\n", encoding="utf-8")
     return repo
 
 
@@ -30,8 +29,8 @@ def test_manifest_round_trip_and_ignores_cache(tmp_path: Path):
     assert path == manifest_path(repo)
     assert manifest["version"] == 1
     assert sorted(manifest["files"]) == [
-        "evals/golden/task.json",
         "src/siwah/kernel/guard.py",
+        "src/siwah/sandbox.py",
     ]
     status = verify_manifest(repo)
     assert status.present and status.ok and not status.changed
@@ -47,13 +46,13 @@ def test_manifest_detects_changed_missing_and_extra_files(tmp_path: Path):
     assert not changed.ok
     assert changed.changed == ["src/siwah/kernel/guard.py"]
 
-    (repo / "evals" / "golden" / "task.json").unlink()
+    (repo / "src" / "siwah" / "sandbox.py").unlink()
     missing = verify_manifest(repo)
-    assert "evals/golden/task.json" in missing.missing
+    assert "src/siwah/sandbox.py" in missing.missing
 
-    (repo / "evals" / "new.txt").write_text("extra\n", encoding="utf-8")
+    (repo / "src" / "siwah" / "kernel" / "new.py").write_text("extra\n", encoding="utf-8")
     extra = verify_manifest(repo)
-    assert "evals/new.txt" in extra.extra
+    assert "src/siwah/kernel/new.py" in extra.extra
 
 
 def test_manifest_rejects_corrupt_tree_hash(tmp_path: Path):

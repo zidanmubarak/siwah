@@ -72,7 +72,8 @@ max_cycles_per_day = 4
     assert config.agent.effort == "max"
     assert config.agent.max_steps == 7
     assert config.agent.interactive_max_steps == 0
-    assert config.budget.max_cycles_per_day == 4
+    assert not hasattr(config, "budget")
+    assert "[budget]" in path.read_text(encoding="utf-8")
 
     update_agent_effort("off", path)
     assert load_config(path).agent.effort is None
@@ -143,6 +144,8 @@ def test_permission_path_guard(tmp_path: Path):
     workspace.mkdir()
     (workspace / ".env").write_text("TOKEN=secret\n")
     (workspace / "src" / "siwah" / "kernel").mkdir(parents=True)
+    (workspace / "src" / "siwah" / "kernel" / "guard.py").write_text("", encoding="utf-8")
+    (workspace / "kernel.manifest.json").write_text("{}\n", encoding="utf-8")
     policy = PermissionPolicy(workspace, PermissionsConfig())
     assert policy.resolve("README.md").name == "README.md"
     with pytest.raises(PathGuardError):
@@ -278,3 +281,69 @@ def test_first_run_creates_default_provider_catalog(
     assert netra.models_url == "https://api.netraruntime.com/v1/models"
     assert netra.auth.env == "NETRA_API_KEY"
     assert (tmp_path / "home" / "harness" / "config.toml").exists()
+
+
+def test_legacy_evolution_config_loads_and_is_preserved(tmp_path: Path):
+    path = tmp_path / "config.toml"
+    legacy = (
+        """
+[agent]
+max_steps = 12
+
+[evolution]
+enabled = true
+auto_promote = true
+
+[gate]
+require_holdout = true
+
+[canary]
+percent = 20
+
+[budget]
+max_cycles_per_day = 3
+
+[roles.reflector]
+model = "openai/gpt-5"
+
+[roles.eval_screen]
+model = "openai/gpt-5"
+""".strip()
+        + "\n"
+    )
+    path.write_text(legacy, encoding="utf-8")
+
+    config = load_config(path)
+    assert config.agent.max_steps == 12
+    assert not hasattr(config, "evolution")
+    assert not hasattr(config, "gate")
+    assert not hasattr(config, "canary")
+    assert not hasattr(config, "budget")
+    assert not hasattr(config.roles, "reflector")
+    assert not hasattr(config.roles, "eval_screen")
+
+    update_agent_effort("high", path)
+    updated = path.read_text(encoding="utf-8")
+    for removed in ("[evolution]", "[gate]", "[canary]", "[budget]", "[roles.reflector]"):
+        assert removed in updated
+    assert load_config(path).agent.effort == "high"
+
+
+def test_add_default_providers_preserves_legacy_sections(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setenv("SIWAH_HOME", str(tmp_path / "home"))
+    monkeypatch.delenv("SIWAH_CONFIG", raising=False)
+    path = tmp_path / "home" / "harness" / "config.toml"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        "[evolution]\nenabled = true\n\n[budget]\nmax_cycles_per_day = 2\n",
+        encoding="utf-8",
+    )
+
+    config = add_default_providers()
+    assert "netra" in config.providers
+    text = path.read_text(encoding="utf-8")
+    assert "[evolution]" in text
+    assert "[budget]" in text
+    assert load_config(path).providers["netra"].base_url == "https://api.netraruntime.com/v1"

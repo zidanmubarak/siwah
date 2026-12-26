@@ -5,7 +5,7 @@ from pathlib import Path
 
 from typer.testing import CliRunner
 
-from siwah.cli.main import _profile_max_output, app
+from siwah.cli.main import app
 from siwah.providers.profiles import (
     ModelProfile,
     PrivacyProfile,
@@ -35,7 +35,7 @@ def test_merge_privacy_preserves_a_human_assertion():
     assert merged.privacy.retention_days == 7
 
 
-def test_profile_max_output_reads_the_model_ceiling(tmp_path: Path, monkeypatch):
+def test_profile_max_output_round_trips(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("SIWAH_HOME", str(tmp_path))
     save_profile(
         ModelProfile(
@@ -46,9 +46,7 @@ def test_profile_max_output_reads_the_model_ceiling(tmp_path: Path, monkeypatch)
         )
     )
 
-    assert _profile_max_output("mock/model-a") == 384_000
-    assert _profile_max_output("mock/missing") is None
-    assert _profile_max_output(None) is None
+    assert load_profile("mock", "model-a").max_output == 384_000
 
 
 def test_set_privacy_round_trips(tmp_path: Path):

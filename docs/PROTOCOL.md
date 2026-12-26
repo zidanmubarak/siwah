@@ -100,7 +100,7 @@ supervisor and the request carries `X-Siwah-Challenge`, the response includes
 | `GET` | `/v1/harness/skills` | Skill names and descriptions |
 | `GET` | `/v1/harness/skills/{name}` | Full skill body |
 | `GET` | `/v1/harness/memory` | User, project, and quick memory |
-| `GET` | `/v1/harness/learning` | Skill usage, lessons, and evolution state |
+| `GET` | `/v1/harness/learning` | Skill usage and lessons |
 | `POST` | `/v1/harness/init` | Create project memory and an `AGENTS.md` scan |
 | `POST` | `/v1/harness/note` | Append a quick note |
 | `GET` | `/v1/permissions/mode` | Current daemon permission mode |
@@ -115,10 +115,6 @@ supervisor and the request carries `X-Siwah-Challenge`, the response includes
 | `POST` | `/v1/providers/defaults` | Add missing built-in provider presets and reload |
 | `GET` | `/v1/mcp` | MCP server status |
 | `POST` | `/v1/mcp/{name}/restart` | Restart one MCP server |
-| `GET` | `/v1/evolution` | Evolution timeline and status |
-| `GET` | `/v1/evolution/diff` | Diff for an evolution tag or the current revision |
-| `POST` | `/v1/evolution/pause` | Pause or resume evolution |
-| `POST` | `/v1/evolution/rollback` | Roll back a tag or the previous harness revision |
 | `GET` | `/v1/update` | Check the latest release tag; `refresh=true` bypasses the cache |
 | `POST` | `/v1/update` | Fast-forward a source checkout and rebuild the TUI |
 
@@ -214,7 +210,6 @@ uses the sequence number. `seq` is monotonic per session.
 | `extension.error` | `{name, error}` when an installed extension fails to load or handshake |
 | `verifier` | `{status, verdict?, summary?, attempt?, new_failures?}` |
 | `plan` | `{path, content}` |
-| `evolution.event` | `{kind, tag?, reason?, ok?, reasons?, sessions?, error?}` with kind `triggered`, `canary`, `canary_rollback`, or `canary_error` |
 | `error` | `{code, message, retryable, details?}` |
 | `run.end` | `{reason, error?}` |
 | `heartbeat` | `{state: "heartbeat"}` |

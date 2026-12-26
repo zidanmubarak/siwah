@@ -1,8 +1,8 @@
 # Architecture
 
-siwah is split so that an agent can improve its harness and, under a strict gate,
-its core code, without being able to edit the mechanism that evaluates or rolls
-it back.
+siwah is split so that the daemon owns sessions, tools, provider calls,
+permissions, checkpoints, and accounting while clients talk to it over local
+HTTP + SSE.
 
 ## Process model
 
@@ -18,8 +18,7 @@ siwah (launcher)
   └─ siwah daemon (FastAPI, loopback HTTP + SSE)
        ├─ session and run ownership
        ├─ tools, permissions, provider calls, accounting
-       ├─ checkpoints, verifier, memory, skills, MCP, jobs
-       └─ evolution actors
+       └─ checkpoints, verifier, memory, skills, MCP, jobs
             ▲
             │ HTTP + SSE, local bearer token
             │
@@ -42,16 +41,15 @@ three times.
 
 | Layer | Contents | Who may change it |
 |---|---|---|
-| **Kernel** | `src/siwah/kernel/`, `src/siwah/eval/`, `src/siwah/cli/`, protected `src/siwah/adapt/` modules, `evals/`, `tests/kernel/`, `kernel.manifest.json`, `pyproject.toml`, and the bootstrap/config/auth/profile loaders listed in `src/siwah/kernel/boundary.py` | Humans only; protected from agent writes |
-| **Core** | The rest of `src/siwah/` | Evolution Level 2, through a worktree and the full gate |
-| **Harness data** | `~/.siwah/harness/` (a git repository) | The agent and the user, through Level 0–1 evolution or direct editing |
+| **Kernel** | `src/siwah/kernel/`, `src/siwah/permissions/`, `src/siwah/auth.py`, `src/siwah/config.py`, `src/siwah/paths.py`, `src/siwah/process.py`, `src/siwah/redaction.py`, `src/siwah/sandbox.py`, `src/siwah/taint.py` (see `src/siwah/kernel/boundary.py`), and `kernel.manifest.json` | Humans only; protected from agent writes |
+| **Core** | The rest of `src/siwah/` | The agent and the user, through normal editing |
+| **Harness data** | `~/.siwah/harness/` (a git repository) | The agent and the user, through direct editing |
 
-The trust rule is simple: an agent that can edit its evaluator, its permissions,
-or its rollback mechanism has no guarantee. The kernel therefore owns the path
-guard, manifest, audit chain, snapshot/rollback, budget governor, gate,
-supervisor, and evolution orchestration. Candidate code runs in a separate
-interpreter, and promotion requires a one-use kernel approval bound to the
-checked candidate and HEAD.
+The trust rule is simple: an agent that can edit its permission checks, secret
+handling, or rollback mechanism has no guarantee. The kernel therefore owns the
+path guard, boundary inventory, manifest, audit chain, snapshot/rollback, and
+supervisor. Protected paths are denied to agent writes while ordinary source and
+harness data remain editable.
 
 These are application-level controls, not an OS sandbox. A deliberately
 malicious shell command can still escape the workspace unless the opt-in command
@@ -72,10 +70,11 @@ descriptions, and tool results remain untrusted data.
 siwah/
 ├─ pyproject.toml
 ├─ src/siwah/
-│  ├─ kernel/        protected guard, manifest, gate, audit, snapshot,
-│  │                 budget, supervisor, canary, evolution
+│  ├─ kernel/        protected guard, boundary, manifest, audit, snapshot,
+│  │                 supervisor
 │  ├─ core/          agent loop, sessions, checkpoints, context, compaction,
-│  │                 working memory, verifier, plan mode, subagents, trajectories
+│  │                 working memory, verifier, plan mode, subagents, workflows,
+│  │                 worktrees, trajectories
 │  ├─ providers/     OpenAI-compatible adapter, streaming, accounting,
 │  │                 profiles, repair, fixtures
 │  ├─ tools/         read/edit/search/bash/todo/web, file state, memory, skills,
@@ -83,9 +82,6 @@ siwah/
 │  ├─ repo/          file index, tree-sitter symbols, repo map, git, LSP
 │  ├─ permissions/   path guard and permission rules
 │  ├─ server/        FastAPI app, schemas, SSE bus, runtime
-│  ├─ adapt/         compatibility exports into protected evolution code,
-│  │                 best-of-N, observer, proposer, synthetic fixtures
-│  ├─ eval/          protected fixture loader and compatibility exports
 │  ├─ harness/       bootstrap, prompt composition, memory, skills,
 │  │                 skill source install and provenance lockfile
 │  ├─ mcp/           stdio and HTTP JSON-RPC, generic OAuth 2.1
@@ -97,7 +93,6 @@ siwah/
 │  ├─ commands.py    custom slash-command loader
 │  └─ plugins.py     declarative plugin bundle loader
 ├─ ui/tui/           OpenTUI + Solid interface and generated API types
-├─ evals/            protected golden, heldout, traps, baseline
 └─ tests/
 ```
 
@@ -177,6 +172,46 @@ reads are always partial and targeted notebook edits preserve the prior
 full-read flag. ACP-backed reads/writes use the client-visible digest and a
 remote marker; see known gaps for remote limitations.
 
+## Multi-agent orchestration
+
+Subagents, the team board, background work, and workflows share one lifecycle
+built on ordinary child sessions and the normal permission policy:
+
+1. **Launch.** The lead session starts a child through `task` or a `team`
+   `spawn`. Launch authorization matches the child's effective tools (`read`,
+   `bash`, or `write`). Read-only tasks can run together in a `tasks` batch;
+   `team` spawn is available from the lead session only.
+2. **Child session.** Each child is a session row with `parent_session_id`,
+   `subagent`, and `depth = 1`, its own tool allowlist, checkpoints and nested
+   subagents disabled, `[subagents]` step and allowance limits, and the
+   parent's task budget. Children cannot launch further children.
+3. **Shared controls.** Child tool calls go through the same path guard,
+   permission policy, secret handling, and sandbox as the parent. Child
+   permission and question events are forwarded to the parent stream with
+   `subagent`, `session_id`, and optional `task_call_id` attribution; linked
+   `task` calls drive the TUI activity cards and full transcript viewer.
+4. **Completion.** A finished child emits `subagent.end` with a report bounded
+   to 32,000 characters (`text_truncated` when cut). Foreground results return
+   as the `task` result. Background subagents, team teammates, and shell jobs
+   deliver one `BackgroundResult` to the parent: the daemon records a delimited,
+   untrusted system message, publishes `background.result`, and starts a
+   continuation when the parent is idle.
+5. **Team coordination.** `team` keeps a shared JSON board per root session
+   under `~/.siwah/harness/teams/` with tasks, members, and messages. Board
+   writes authorize as `write`, and read-modify-write is serialized with a
+   cross-process file lock.
+6. **Batch workflows.** `siwah workflow` runs declarative DAG steps in
+   dependency layers with per-step `read_only` or `worktree` isolation, roles,
+   and limits. It is a CLI batch runner over the same `AgentLoop` and session
+   store, not a second runtime.
+
+Built-in subagents are `explore`, `plan`, `review`, and `verification`
+(read-only; `verification` also has `verify` and `bash` under the normal
+permission and sandbox policy), plus `general` for implementation. Custom
+subagents load from `~/.siwah/harness/subagents/`, project
+`.siwah/subagents/`, and plugins; project entries override global entries with
+the same name.
+
 ## Provider layer
 
 Providers are configuration, not code. The implemented adapter families are
@@ -209,9 +244,7 @@ Design rules:
 | `~/.siwah/checkpoints/<session-id>/` | Shadow git snapshots per session |
 | `~/.siwah/tool_outputs/<session>/` | Offloaded tool output |
 | `~/.siwah/harness/` | Git-backed editable harness |
-| `~/.siwah/eval/` | Reports and baseline cache |
 | `~/.siwah/audit.jsonl` | Hash-chained audit events |
-| `~/.siwah/budget-state.json` | Evolution cycle and allowance counters |
 | `~/.siwah/runtime.json` | Current daemon endpoint and token |
 | `~/.siwah/logs/daemon.log` | Daemon and supervisor logs |
 
@@ -243,8 +276,8 @@ supplied header returns `409`.
 A tool request is checked in this order:
 
 1. The path guard resolves and confines any path. Reads and writes must stay
-   inside the workspace or `~/.siwah/harness/`; writes may also use explicitly
-   granted evolution worktrees. Protected and secret-like paths are denied.
+   inside the workspace or `~/.siwah/harness/`; protected and secret-like paths
+   are denied.
 2. Catastrophic shell commands are denied, even in `yolo`.
 3. Configured permission rules are evaluated from last to first. A matching
    rule returns `allow`, `ask`, or `deny`.
@@ -270,8 +303,6 @@ The kernel owns:
 - the SHA-256 kernel manifest (CRLF/LF stable);
 - the hash-chained audit log;
 - snapshot and rollback primitives;
-- the allowance budget governor;
-- the evolution gate and promotion authority;
 - the supervisor.
 
 A healthy boot creates an annotated `kernel-healthy-<hash12>` tag signed with an
@@ -287,33 +318,6 @@ and stops the failed daemon so a stale process cannot hold the port.
 `siwah kernel manifest --write` is a human-only operation. It is not available to
 the agent and should only run after a deliberate, reviewed change to protected
 code.
-
-## Evolution
-
-The evolution loop is Propose → Probe → Compose → Promote, with a separate
-low-priority process and a hard allowance governor.
-
-- **Observe** recent sessions after redaction.
-- **Reflect** with a model whose profile says it does not train on the data.
-- **Propose** a typed candidate: level, kind, scope, target paths, diff,
-  rationale, expected metric, and risk.
-- **Probe** in tiers: T0 structure, T1 small screening subset, T2 relevant tasks,
-  T3 full golden plus heldout for Level 2 or final promotion.
-- **Compose** non-conflicting passing candidates.
-- **Promote** with a git commit and a tag. Level 0–1 activates on the next
-  session; Level 2 restarts through the supervisor.
-- **Canary** the first configured sessions and record error, correction, and
-  allowance signals.
-
-Level 2 candidates are reviewed in an isolated git worktree. The gate rejects
-protected paths, UI changes, kernel tests, removed test lines, credentials, and
-guard relaxation; limits a candidate to five files and 200 changed lines; and
-runs tests, lint, type checks, a CLI smoke boot, and T0–T3 evaluation.
-
-Daemon runs against an active canary tag feed the monitor, and a threshold
-breach rolls the harness repository back automatically. Headless `siwah run`
-sessions and Level 2 cycles do not feed the monitor. See
-[Evolution](EVOLUTION.md).
 
 ## TUI
 
@@ -342,7 +346,7 @@ If no binary and no Bun source are available, `siwah` exits with a clear message
 - **Append-only events.** SSE deltas are not rewritten; clients tolerate
   duplicate IDs and reconnects.
 - **Safe defaults.** `ask` permissions, loopback binding, no network in the
-  sandbox, dirty-repository refusal for promotion and updates.
+  sandbox, dirty-repository refusal for updates and worktree runs.
 - **Honest limits.** Application-level guards are documented as such.
 
 ## Known architectural gaps
@@ -350,9 +354,6 @@ If no binary and no Bun source are available, `siwah` exits with a clear message
 - Bedrock SigV4 signing and provider families beyond the five documented adapters
   are not implemented.
 - The daemon speaks loopback TCP; unix sockets are not implemented.
-- Canary sampling covers daemon sessions for Level 0/1 promotions; headless
-  `siwah run` sessions and Level 2 cycles do not feed it.
-- Level 2 recovery from a delayed daemon boot failure is not fully journaled.
 - ACP remote file-state checks rely on the digest and content returned by the
   client backend; siwah cannot independently verify remote file existence or
   freshness, and a remote read that fills the requested limit is treated as
@@ -365,7 +366,9 @@ If no binary and no Bun source are available, `siwah` exits with a clear message
 - Declarative parallel workflows remain CLI batch workflows (`siwah workflow`);
   this architecture does not add an interactive workflow runtime or change
   workflow semantics.
-- Workspace reservations are in-process; there is no cross-process evolution
-  idle lease.
+- A persistent companion persona (“Buddy”) is a later enhancement and is not
+  implemented. If added, it should be an ordinary session or subagent profile
+  using the existing daemon session architecture and permission policy, not a
+  second runtime.
 - State is not encrypted at rest. Use full-disk encryption and appropriate file
   permissions if that matters for your threat model.

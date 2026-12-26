@@ -18,7 +18,8 @@ Security fixes target the latest 1.0.x release. Pre-1.0 builds are not supported
 - Your source code and workspace files.
 - Provider API keys and auth tokens.
 - Session history, prompts, tool output, and memory.
-- The integrity of the agent's evaluator, permissions, and rollback mechanism.
+- The integrity of the agent's permissions, protected source, and rollback
+  mechanism.
 - The integrity of the machine outside the workspace.
 
 ### Adversaries and failure modes
@@ -30,14 +31,14 @@ Security fixes target the latest 1.0.x release. Pre-1.0 builds are not supported
 | **Model mistakes** | The model proposes a destructive command or edits the wrong path |
 | **Malicious MCP server** | A server returns misleading tool descriptions or hostile results |
 | **Compromised provider** | A provider endpoint returns crafted tool calls or usage data |
-| **Malicious evolution candidate** | A candidate weakens the verifier or edits the gate |
+| **Tampered protected path** | A plugin, hook, or edit tries to weaken the guard or manifest |
 | **Local attacker** | Another process on the same account reads local state or the daemon token |
 | **Accidental exposure** | The daemon is bound to a public interface, or a secret is pasted into an issue |
 
 siwah is not designed to resist a local attacker with the same OS account and
 full filesystem access. It is designed to keep an ordinary coding agent inside
-the workspace, make risky actions visible, and prevent an evolved candidate from
-silently disabling its own checks.
+the workspace, make risky actions visible, and keep security-critical code from
+being silently disabled.
 
 ## Trust boundaries
 
@@ -46,14 +47,15 @@ untrusted data                  trusted code                 operator
 ──────────────                  ────────────                 ────────
 files, web pages,      →     agent loop and tools      →   approval
 MCP results, model     →     path guard, permissions   →   config
-output, task prompts   →     kernel, gate, supervisor  →   audit review
+output, task prompts   →     kernel, boundary,         →   audit review
+                             supervisor
 ```
 
 Model output is not trusted to enforce policy. The path guard, permission
-decisions, gate, and rollback live in code outside the model's control.
-Repository content, web content, MCP descriptions, and tool results are treated
-as data, not instructions. The prompt includes injection warnings, but no
-warning system is perfect.
+decisions, boundary checks, and rollback live in code outside the model's
+control. Repository content, web content, MCP descriptions, and tool results
+are treated as data, not instructions. The prompt includes injection warnings,
+but no warning system is perfect.
 
 ### Prompt and instruction trust
 
@@ -99,8 +101,7 @@ warning system is perfect.
 The path guard runs before a permission rule:
 
 - paths must resolve inside the workspace or `~/.siwah/harness/`;
-- writes may also use explicitly granted evolution worktrees;
-- protected source and evaluation paths are denied;
+- protected source paths are denied;
 - secret-like paths are denied;
 - symlink and relative-path resolution is performed before the check.
 
@@ -217,9 +218,10 @@ used only by the local fallback.
 
 ### Kernel and supervisor
 
-- `src/siwah/kernel/`, `evals/`, `tests/kernel/`, `kernel.manifest.json`, and
-  the protected bootstrap/config/auth/profile loaders are not agent-writable.
-- The kernel manifest is verified at boot and before promotion.
+- `src/siwah/kernel/`, `src/siwah/permissions/`, and the protected auth,
+  config, path, process, redaction, sandbox, and taint modules are not
+  agent-writable. `src/siwah/kernel/boundary.py` is the authoritative list.
+- The kernel manifest is verified at boot and with `siwah kernel verify`.
 - A healthy boot creates an HMAC-signed `kernel-healthy-<hash12>` tag. Unsigned
   or forged tags are ignored.
 - The supervisor verifies a one-boot challenge proof on `/v1/health`. The nonce
@@ -227,22 +229,6 @@ used only by the local fallback.
 - After two consecutive failed boots, the supervisor rolls back protected paths
   and stops the failed daemon so a stale process cannot hold the port.
 - Audit events are hash-chained.
-
-### Evolution
-
-- Candidate execution is separated from grading.
-- Level 2 patches are reviewed in an isolated worktree.
-- The gate rejects protected paths, large diffs, removed test lines,
-  credential-like content, and guard relaxation.
-- Promotion requires a one-use approval bound to the checked candidate and HEAD.
-- A dirty repository is refused rather than overwritten.
-- Budgets and kill switches limit unattended spend.
-- Live reflection requires a model profile that explicitly says
-  `training=false`. An unmarked model is refused. The operator records this
-  assertion with `siwah models privacy`; it is a policy decision, not a
-  cryptographic guarantee from the provider.
-
-The gate is heuristic. It is not a formal proof that a candidate is safe.
 
 ### MCP OAuth
 
@@ -266,8 +252,7 @@ The gate is heuristic. It is not a formal proof that a candidate is safe.
   trust decision. Install only from sources you trust.
 - Plugin MCP servers use the same permission rules as user-configured servers.
 - Zip traversal, symlinks, oversized bundles, and invalid names are rejected.
-- Installing or removing a plugin does not modify protected source or evaluation
-  paths.
+- Installing or removing a plugin does not modify protected source paths.
 
 ### Updates
 
@@ -319,8 +304,7 @@ The gate is heuristic. It is not a formal proof that a candidate is safe.
 - Use a dedicated OS account or container for high-risk experiments.
 - Keep `~/.siwah/` permissions tight; credentials already use mode 600.
 - Run `siwah doctor` and `siwah kernel verify` after a suspicious change.
-- Review evolution candidates and audit events before enabling unattended
-  promotion.
+- Review audit events after installing hooks or plugins from new sources.
 - Pin dependencies and review lockfile changes in pull requests.
 - Use full-disk encryption if local state confidentiality matters.
 

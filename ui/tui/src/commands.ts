@@ -50,21 +50,14 @@ export const commands: Command[] = [
   { name: "/cost", description: "Show session token and allowance usage" },
   { name: "/context", description: "Break down the current context window by section" },
   { name: "/skills", description: "List harness skills" },
-  { name: "/learned", description: "Show learned skills, lessons, and evolution state" },
+  { name: "/learned", description: "Show learned skills and lessons" },
   { name: "/memory", description: "Show layered memory" },
   { name: "/mcp", description: "List MCP servers and reconnect one" },
   { name: "/agents", description: "Show the team task board and members" },
-  { name: "/evolve", description: "Show the evolution timeline" },
   {
     name: "/update",
     description: "Check GitHub and install a newer siwah version",
   },
-  {
-    name: "/rollback",
-    description: "Roll back the harness to a previous tag",
-  },
-  { name: "/pause", description: "Pause automatic evolution" },
-  { name: "/resume", description: "Resume automatic evolution" },
   { name: "/theme", description: "Choose a theme" },
   {
     name: "/init",
@@ -204,12 +197,8 @@ Sessions
   Ctrl+O         expand/collapse the latest tool group's output (/tools)
 
 Panels
-  /sessions /models /cost /evolve /checkpoints
+  /sessions /models /cost /checkpoints
   /skills /memory /mcp /agents /connect /doctor /theme
-
-Evolution
-  /pause /resume  stop or resume automatic evolution
-  /rollback [tag] restore the harness to a previous tag
 
 Layout
   tui.json layout         next (default) or classic

@@ -44,7 +44,7 @@ In scope:
 - the daemon HTTP + SSE API and ACP bridge;
 - the TUI, launcher, supervisor, and kernel enforcement;
 - the permission rules, path guard, sandbox integration, and update flow;
-- evaluation and evolution gates;
+- the kernel boundary and manifest verification;
 - documentation that could cause a security-relevant misconfiguration.
 
 Out of scope:

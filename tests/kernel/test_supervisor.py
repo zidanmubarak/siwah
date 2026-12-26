@@ -169,10 +169,9 @@ def test_one_failure_then_success_does_not_rollback(tmp_path: Path):
 def test_manifest_mismatch_restores_real_files(tmp_path: Path):
     repo = tmp_path / "repo"
     (repo / "src" / "siwah" / "kernel").mkdir(parents=True)
-    (repo / "evals").mkdir(parents=True)
     kernel_file = repo / "src" / "siwah" / "kernel" / "guard.py"
     kernel_file.write_text("original\n", encoding="utf-8")
-    (repo / "evals" / "task.json").write_text("{}\n", encoding="utf-8")
+    (repo / "src" / "siwah" / "sandbox.py").write_text("sandbox\n", encoding="utf-8")
     write_manifest(repo)
 
     def git(*args: str) -> None:

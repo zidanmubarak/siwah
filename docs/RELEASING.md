@@ -49,7 +49,7 @@ uv run siwah kernel verify
 ```
 
 Only a maintainer performs this. Do not change kernel implementation or
-evaluation tasks for a version bump. Restore any temporary local edit permission
+protected paths for a version bump. Restore any temporary local edit permission
 afterward and keep the permission change out of the commit.
 
 ## Pre-release gate

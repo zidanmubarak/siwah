@@ -8,7 +8,7 @@ body:
       value: |
         siwah is intentionally small and local-first. Explain the problem before
         the solution, and say whether the change affects the protocol,
-        permissions, the sandbox, or the evolution gate.
+        permissions, the sandbox, or the kernel boundary.
 
   - type: textarea
     id: problem
@@ -47,8 +47,6 @@ body:
         - Permissions or security
         - Sandbox
         - MCP, hooks, or jobs
-        - Evaluation
-        - Evolution
         - CLI or protocol
         - Documentation
         - Other

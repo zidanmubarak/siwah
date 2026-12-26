@@ -17,7 +17,6 @@ from typing import Any, Literal
 import tomli_w
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from .kernel.policy import BudgetConfig, CanaryConfig, GateConfig
 from .paths import config_path, ensure_home, legacy_config_path, write_private
 
 
@@ -103,7 +102,7 @@ class AgentConfig(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     # `max_steps` is the hard budget for explicit/non-interactive callers
-    # (CLI `--max-steps`, eval, subagents). Interactive runs use
+    # (CLI `--max-steps`, subagents, `review`). Interactive runs use
     # `interactive_max_steps`; 0 there means no step cap, while a positive value
     # adds progress-based extensions up to `max_steps_ceiling`.
     max_steps: int = 50
@@ -154,8 +153,6 @@ class RolesConfig(BaseModel):
     main: str | None = None
     plan: str | None = None
     fast: str | None = None
-    reflector: str | None = None
-    eval_screen: str | None = None
     fallback: list[str] = Field(default_factory=list)
 
 
@@ -165,14 +162,6 @@ class ServerConfig(BaseModel):
     host: str = "127.0.0.1"
     port: int = 0
     event_retention: int = 2_000
-
-
-class EvolutionConfig(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-
-    auto: bool = False
-    min_sessions: int = 3
-    cooldown_minutes: int = 60
 
 
 class SubagentConfig(BaseModel):
@@ -259,10 +248,6 @@ class Config(BaseModel):
     context: ContextConfig = Field(default_factory=ContextConfig)
     checkpoints: CheckpointConfig = Field(default_factory=CheckpointConfig)
     server: ServerConfig = Field(default_factory=ServerConfig)
-    budget: BudgetConfig = Field(default_factory=BudgetConfig)
-    gate: GateConfig = Field(default_factory=GateConfig)
-    canary: CanaryConfig = Field(default_factory=CanaryConfig)
-    evolution: EvolutionConfig = Field(default_factory=EvolutionConfig)
     subagents: SubagentConfig = Field(default_factory=SubagentConfig)
     jobs: JobsConfig = Field(default_factory=JobsConfig)
     cron: CronConfig = Field(default_factory=CronConfig)
@@ -434,8 +419,8 @@ mode = "ask"
 profile = "default"
 
 [agent]
-# Hard cap for explicit/non-interactive budgets: `siwah run --max-steps`, eval,
-# and subagents. Interactive TUI runs use `interactive_max_steps` instead.
+# Hard cap for explicit/non-interactive budgets: `siwah run --max-steps`,
+# subagents, and `review`. Interactive TUI runs use `interactive_max_steps`.
 max_steps = 50
 # 0 means no step cap for interactive runs. A positive value enables extensions
 # while the agent keeps making progress, up to max_steps_ceiling.
@@ -461,35 +446,6 @@ auto_compact_percent = 65
 
 [checkpoints]
 enabled = true
-
-[gate]
-golden_regression_tolerance = 0.0
-heldout_noninferiority = 0.02
-min_gain = "pass_rate_up OR (steps_or_cost_down >= 0.10 with equal pass_rate)"
-max_cost_ratio = 1.2
-runs_per_task = 3
-# statistical_confidence = 0.95
-
-[budget]
-# Calibrated by `siwah eval --live ... --write-budget`; the values below are
-# spec defaults until a measured run replaces them.
-max_allowance_per_cycle = 1.0
-max_cycles_per_day = 3
-reserve_weekly_pct = 40
-max_concurrency = 2
-cooldown_minutes = 60
-max_wall_minutes = 45
-
-[canary]
-sessions = 10
-max_error_rate_increase = 0.15
-max_correction_rate_increase = 0.15
-
-[evolution]
-# Opt-in: also requires SIWAH_LIVE=1 in the daemon environment.
-auto = false
-min_sessions = 3
-cooldown_minutes = 60
 
 [subagents]
 enabled = true
@@ -585,38 +541,6 @@ def add_default_providers() -> Config:
 def default_provider_names() -> set[str]:
     """Return the provider names shipped in the default preset catalog."""
     return set(tomllib.loads(default_config_text())["providers"])
-
-
-def update_budget_config(values: dict[str, object], path: Path | None = None) -> Path:
-    """Replace the `[budget]` table with calibrated values.
-
-    Other sections and comments are preserved so a calibration run does not
-    rewrite credentials or user settings.
-    """
-
-    budget = BudgetConfig.model_validate(values)
-    target = path or config_path()
-    if not target.exists():
-        if path is None:
-            ensure_default_config()
-        else:
-            write_private(target, default_config_text())
-    text = target.read_text(encoding="utf-8")
-    kept: list[str] = []
-    skipping = False
-    for line in text.splitlines():
-        stripped = line.strip()
-        header = stripped.split("#", 1)[0].strip()
-        if header.startswith("[") and header.endswith("]"):
-            skipping = header == "[budget]"
-            if skipping:
-                continue
-        if not skipping:
-            kept.append(line)
-    body = "\n".join(kept).rstrip() + "\n\n"
-    body += tomli_w.dumps({"budget": budget.model_dump()})
-    write_private(target, body)
-    return target
 
 
 def update_agent_effort(effort: str | None, path: Path | None = None) -> Path:

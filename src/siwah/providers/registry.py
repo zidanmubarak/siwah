@@ -26,7 +26,6 @@ from .chatgpt_auth import ChatGPTAuth
 from .gemini import GeminiAdapter, VertexGeminiAdapter
 from .openai_chat import OpenAIChatAdapter
 from .openai_responses import OpenAIResponsesAdapter, supports_chatgpt_login
-from .profiles import load_profile
 
 MAX_TIMEOUT_ATTEMPTS = 5
 MODEL_CATALOG_TTL_S = 30
@@ -181,16 +180,11 @@ class RoleRouter:
         temperature: float | None = None,
         max_tokens: int | None = None,
         effort: str | None = None,
-        require_private: bool = False,
     ) -> StreamOutcome:
         refs = self.model_refs(role, model_override)
         last_error: ProviderError | None = None
         started = False
         for ref in refs:
-            # Reject unknown/public models before constructing an adapter or
-            # resolving credentials. A later private fallback can still serve.
-            if require_private and not _is_private(ref):
-                continue
             adapter = self.registry.adapter(ref.provider)
             adapter_config = getattr(adapter, "config", None)
             max_attempts = max(1, int(getattr(adapter_config, "max_retries", 2)) + 1)
@@ -201,13 +195,7 @@ class RoleRouter:
             )
             timeout_attempts = 0
             attempt = 0
-            privacy_blocked = False
             while True:
-                # Profiles can change while a retry sleeps; recheck every
-                # physical attempt, not only the requested logical model.
-                if require_private and not _is_private(ref):
-                    privacy_blocked = True
-                    break
                 text_started = False
 
                 async def wrapped(event) -> None:
@@ -307,8 +295,6 @@ class RoleRouter:
                     )
                     await asyncio.sleep(delay)
                     attempt += 1
-            if privacy_blocked:
-                continue
             if last_error is not None and not last_error.retryable:
                 break
             resettable_codes = {
@@ -331,24 +317,7 @@ class RoleRouter:
                 started = False
         if last_error is not None:
             raise last_error
-        if require_private:
-            raise ProviderError(
-                "No model with explicitly disabled training could serve the request",
-                code="provider_privacy",
-            )
         raise ProviderError("No provider could serve the request", code="no_provider")
-
-
-def _is_private(ref: ModelRef) -> bool:
-    try:
-        profile = load_profile(ref.provider, ref.model)
-    except (OSError, ValueError):
-        return False
-    return (
-        profile.provider == ref.provider
-        and profile.model == ref.model
-        and profile.privacy.training is False
-    )
 
 
 __all__ = ["ProviderRegistry", "RoleRouter"]

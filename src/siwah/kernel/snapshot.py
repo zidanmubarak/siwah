@@ -298,7 +298,7 @@ def rollback_to_tag(repo: Path | str, tag: str | None = None) -> SnapshotResult:
                 False, target, removed.stderr.strip() or "cannot remove extra files"
             )
     # Only pass paths that exist in the tag/working tree: git treats a missing
-    # pathspec as an error (e.g. a repository without tests/kernel).
+    # pathspec as an error (e.g. a repository without one of the protected files).
     restore_paths = [
         path
         for path in PROTECTED_ROLLBACK_PATHS

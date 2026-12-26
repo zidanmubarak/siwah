@@ -22,9 +22,6 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
-from ..adapt.promoter import HarnessRepository, PromotionError
-from ..adapt.state import load_state, set_paused
-from ..adapt.state import state_path as evolution_state_path
 from ..auth import AuthError, AuthStore
 from ..config import (
     EFFORT_VALUES,
@@ -34,7 +31,6 @@ from ..config import (
     add_default_providers,
     default_provider_names,
     load_config,
-    update_budget_config,
 )
 from ..config_audit import config_warnings
 from ..core.cron import (
@@ -52,7 +48,7 @@ from ..core.cron import (
 )
 from ..core.storage import Store
 from ..core.task_budget import TaskBudget
-from ..core.types import Message, ModelInfo, ProviderEvent
+from ..core.types import ModelInfo
 from ..harness.bootstrap import ensure_harness
 from ..harness.lessons import format_lessons, read_lessons, search_lessons
 from ..harness.memory import read_memory, redact_secrets
@@ -89,7 +85,6 @@ from ..harness.skills_lock import (
 )
 from ..kernel import repo_root
 from ..kernel.audit import audit_event, read_events
-from ..kernel.budget import BudgetGovernor
 from ..kernel.manifest import manifest_path, verify_manifest, write_manifest
 from ..kernel.snapshot import rollback_to_tag
 from ..maintenance import inspect_home, prune_orphans, rotate_daemon_log
@@ -160,7 +155,7 @@ configure_streams()
 
 app = typer.Typer(
     name="siwah",
-    help="Self-improving coding agent harness.",
+    help="Local-first coding agent for the terminal.",
     no_args_is_help=False,
     add_completion=False,
 )
@@ -177,13 +172,11 @@ cron_app = typer.Typer(help="Schedule local agent jobs.", no_args_is_help=True)
 worktree_app = typer.Typer(help="Manage isolated session worktrees.", no_args_is_help=True)
 workflow_app = typer.Typer(help="Run declarative multi-agent workflows.", no_args_is_help=True)
 policy_app = typer.Typer(help="Inspect and test the permission policy.", no_args_is_help=True)
-benchmark_app = typer.Typer(help="Run local coding benchmark tasks.", no_args_is_help=True)
 sandbox_app = typer.Typer(help="Inspect the command sandbox backend.", no_args_is_help=True)
 extension_app = typer.Typer(
     help="Inspect and call safe subprocess extensions.", no_args_is_help=True
 )
 sbom_app = typer.Typer(help="Generate and verify a local SBOM.", no_args_is_help=True)
-notifications_app = typer.Typer(help="Read local evolution notifications.", no_args_is_help=True)
 app.add_typer(auth_app, name="auth")
 app.add_typer(models_app, name="models")
 app.add_typer(skills_app, name="skills")
@@ -195,11 +188,9 @@ app.add_typer(cron_app, name="cron")
 app.add_typer(worktree_app, name="worktree")
 app.add_typer(workflow_app, name="workflow")
 app.add_typer(policy_app, name="policy")
-app.add_typer(benchmark_app, name="benchmark")
 app.add_typer(sandbox_app, name="sandbox")
 app.add_typer(extension_app, name="extension")
 app.add_typer(sbom_app, name="sbom")
-app.add_typer(notifications_app, name="notifications")
 console = Console()
 
 
@@ -274,7 +265,7 @@ def run(
     ui: str = typer.Option("plain", "--ui", help="plain or json."),
 ) -> None:
     """Run one task non-interactively."""
-    from ..adapt.best_of_n import BestOfN, BestOfNResult
+    from ..core.best_of_n import BestOfN, BestOfNResult
     from ..core.loop import AgentLoop, RunResult
     from ..tools.base import ToolRegistry
     from ..tools.runtime import default_tools
@@ -369,7 +360,6 @@ def run(
             if ultra is not None:
                 buffers: dict[int, io.StringIO] = {}
                 permission_lock = asyncio.Lock()
-                attempt_sessions: list[tuple[str, Any]] = []
 
                 async def attempt(path: Path, index: int):
                     child = store.create_session(
@@ -448,21 +438,9 @@ def run(
                         extend_budget=max_steps is None or max_steps == 0,
                         task_budget=task_budget,
                     )
-                    attempt_sessions.append((child.id, result))
                     return result.error is None
 
                 result = await BestOfN(workspace, runner=attempt, attempts=ultra).run()
-                from ..canary_feed import record_session_canary
-
-                for child_id, attempt_result in attempt_sessions:
-                    report = record_session_canary(
-                        config, store, child_id, attempt_result, surface="cli-ultra"
-                    )
-                    if report is not None and report.get("rolled_back") and not json_output:
-                        typer.echo(
-                            "[siwah] canary rollback: " + "; ".join(report.get("reasons") or []),
-                            err=True,
-                        )
                 if not json_output:
                     for item in result.attempts:
                         text = buffers.get(item.index)
@@ -485,15 +463,6 @@ def run(
                 extend_budget=max_steps is None or max_steps == 0,
                 max_allowance=spend_limit,
             )
-            if isinstance(result, RunResult):
-                from ..canary_feed import record_session_canary
-
-                report = record_session_canary(config, store, session.id, result, surface="cli")
-                if report is not None and report.get("rolled_back"):
-                    typer.echo(
-                        "[siwah] canary rollback: " + "; ".join(report.get("reasons") or []),
-                        err=True,
-                    )
             return result
         finally:
             close_jobs = getattr(agent, "close_jobs", None)
@@ -972,132 +941,6 @@ def policy_test(
         raise typer.Exit(1)
 
 
-@benchmark_app.command("validate")
-def benchmark_validate(
-    dataset: str = typer.Argument(..., help="JSONL, JSON, or task directory."),
-    suite: str = typer.Option(
-        "custom", "--suite", help="custom | swebench | terminal-bench | aider-polyglot."
-    ),
-    repos_dir: Path | None = typer.Option(
-        None, "--repos-dir", help="Resolve repo names under this directory."
-    ),
-    json_output: bool = typer.Option(False, "--json", help="Print a JSON result."),
-) -> None:
-    """Validate a local benchmark dataset without running it."""
-
-    from ..benchmark import BenchmarkError, load_tasks, validate_tasks
-
-    try:
-        tasks = load_tasks(dataset, suite=suite, repos_dir=repos_dir)
-    except BenchmarkError as exc:
-        if json_output:
-            typer.echo(json.dumps({"valid": False, "errors": [str(exc)]}, ensure_ascii=False))
-        else:
-            typer.echo(f"invalid: {exc}", err=True)
-        raise typer.Exit(2) from exc
-    errors = validate_tasks(dataset, suite=suite, repos_dir=repos_dir)
-    payload = {
-        "valid": not errors,
-        "suite": suite,
-        "count": len(tasks),
-        "tasks": [{"id": task.id, "repo": task.repo} for task in tasks],
-        "errors": errors,
-    }
-    if json_output:
-        typer.echo(json.dumps(payload, ensure_ascii=False, indent=2))
-    else:
-        typer.echo(f"{len(tasks)} task(s) valid for suite {suite}")
-        for task in tasks:
-            typer.echo(f"  {task.id}: {task.repo}")
-        for error in errors:
-            typer.echo(error, err=True)
-    if errors:
-        raise typer.Exit(2)
-
-
-@benchmark_app.command("run")
-def benchmark_run(
-    dataset: str = typer.Argument(..., help="JSONL, JSON, or task directory."),
-    suite: str = typer.Option(
-        "custom", "--suite", help="custom | swebench | terminal-bench | aider-polyglot."
-    ),
-    repos_dir: Path | None = typer.Option(
-        None, "--repos-dir", help="Resolve repo names under this directory."
-    ),
-    model: str | None = typer.Option(None, "--model", help="Model override."),
-    permission: str = typer.Option("yolo", "--permission", help="ask | auto-edit | yolo."),
-    max_steps: int = typer.Option(20, "--max-steps", min=1),
-    max_allowance: float | None = typer.Option(None, "--max-allowance", min=0.000001),
-    limit: int | None = typer.Option(None, "--limit", min=1),
-    only: str | None = typer.Option(None, "--only", help="Comma-separated task ids."),
-    workdir: Path | None = typer.Option(
-        None, "--workdir", help="Directory for temporary task workspaces."
-    ),
-    in_place: bool = typer.Option(
-        False, "--in-place", help="Run in each task repo without copying."
-    ),
-    keep_workspaces: bool = typer.Option(
-        False, "--keep-workspaces", help="Keep temporary workspaces after the run."
-    ),
-    output: Path | None = typer.Option(
-        None, "--output", "-o", help="Write the report to a new file."
-    ),
-    format_: str = typer.Option("markdown", "--format", help="markdown or json."),
-    fail_under: float | None = typer.Option(
-        None, "--fail-under", help="Exit 1 below this pass rate (0..1)."
-    ),
-    json_output: bool = typer.Option(False, "--json", help="Print the JSON report to stdout."),
-) -> None:
-    """Run tasks through the agent loop and verify each with its test command."""
-
-    from ..benchmark import BenchmarkError, BenchmarkRunner, load_tasks, render_markdown
-    from ..config import ConfigError, load_config
-
-    if permission not in {"ask", "auto-edit", "yolo"}:
-        typer.echo("--permission must be ask, auto-edit, or yolo", err=True)
-        raise typer.Exit(2)
-    if format_ not in {"markdown", "json"}:
-        typer.echo("--format must be markdown or json", err=True)
-        raise typer.Exit(2)
-    if fail_under is not None and not 0 <= fail_under <= 1:
-        typer.echo("--fail-under must be between 0 and 1", err=True)
-        raise typer.Exit(2)
-    only_ids = [item.strip() for item in only.split(",") if item.strip()] if only else None
-    try:
-        config = load_config()
-        tasks = load_tasks(dataset, suite=suite, repos_dir=repos_dir, limit=limit, only=only_ids)
-    except (BenchmarkError, ConfigError) as exc:
-        typer.echo(f"Benchmark error: {exc}", err=True)
-        raise typer.Exit(2) from exc
-    runner = BenchmarkRunner(
-        config,
-        suite=suite,
-        model=model,
-        permission_mode=permission,
-        max_steps=max_steps,
-        max_allowance=max_allowance,
-        workdir=workdir,
-        in_place=in_place,
-        keep_workspaces=keep_workspaces,
-    )
-    report = asyncio.run(runner.run(tasks, dataset=str(Path(dataset).resolve())))
-    markdown = render_markdown(report)
-    json_text = report.model_dump_json(indent=2)
-    if output is not None:
-        try:
-            fd = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
-                handle.write(json_text + "\n" if format_ == "json" else markdown)
-        except OSError as exc:
-            typer.echo(f"Benchmark report failed: {exc}", err=True)
-            raise typer.Exit(2) from exc
-        typer.echo(f"Saved {output}")
-    else:
-        typer.echo(json_text if json_output else markdown, nl=False)
-    if fail_under is not None and report.metrics.pass_rate < fail_under:
-        raise typer.Exit(1)
-
-
 @sandbox_app.command("check")
 def sandbox_check(
     backend: str = typer.Option(
@@ -1430,21 +1273,9 @@ def supervise() -> None:
 
 @app.command()
 def rollback(
-    tag: str | None = typer.Argument(None, help="Healthy tag or evo-N; default latest."),
+    tag: str | None = typer.Argument(None, help="Healthy snapshot tag; default latest."),
 ) -> None:
-    """Restore protected kernel paths or an evolution harness tag."""
-
-    if tag and tag.startswith("evo-"):
-        repo = HarnessRepository(harness_dir())
-        try:
-            commit = repo.rollback(tag)
-        except Exception as exc:
-            audit_event("evolve.rollback_manual", {"tag": tag, "ok": False, "detail": str(exc)})
-            typer.echo(f"harness rollback failed: {exc}", err=True)
-            raise typer.Exit(1) from exc
-        audit_event("evolve.rollback_manual", {"tag": tag, "ok": True, "commit": commit})
-        typer.echo(f"harness rolled back to {tag} ({commit[:12]})")
-        return
+    """Restore protected kernel paths from a healthy snapshot tag."""
 
     result = rollback_to_tag(repo_root(), tag)
     audit_event(
@@ -1504,398 +1335,6 @@ def audit(limit: int = typer.Option(20, "--limit", min=1, max=500)) -> None:
         return
     for event in events:
         typer.echo(json.dumps(event, ensure_ascii=False))
-
-
-def _profile_max_output(model: str | None) -> int | None:
-    """Return the provider-declared output ceiling for a model, if known."""
-
-    if not model:
-        return None
-    provider, separator, model_id = model.partition("/")
-    if not separator or not model_id:
-        return None
-    try:
-        profile = load_profile(provider, model_id)
-    except (OSError, ValueError):
-        return None
-    if profile.max_output is not None and profile.max_output > 0:
-        return profile.max_output
-    return None
-
-
-@app.command()
-def evolve(
-    action: str | None = typer.Argument(None, help="Subcommand: log."),
-    pause: bool = typer.Option(False, "--pause", help="Pause evolution cycles."),
-    resume: bool = typer.Option(False, "--resume", help="Resume evolution cycles."),
-    reset_cooldown: bool = typer.Option(
-        False,
-        "--reset-cooldown",
-        help="Clear the cooldown after a failed preflight (privacy/config).",
-    ),
-    seed: bool = typer.Option(False, "--seed", help="Run the synthetic cold-start cycle."),
-    live: bool = typer.Option(
-        False,
-        "--live",
-        help=(
-            "Probe with the real eval suite. Requires SIWAH_LIVE=1, "
-            "a positive --max-allowance, and a model marked training=false."
-        ),
-    ),
-    max_allowance: float | None = typer.Option(
-        None, "--max-allowance", help="Per-probe allowance cap for --live."
-    ),
-    probe_limit: int | None = typer.Option(
-        None, "--probe-limit", help="Limit tasks per live probe (smoke runs).", min=1
-    ),
-    model_option: str | None = typer.Option(
-        None, "--model", help="provider/model-id for live reflection and probing."
-    ),
-    patch_file: Path | None = typer.Option(
-        None, "--patch-file", help="Run the Level 2 gate for a unified diff."
-    ),
-    harness_dir_option: Path | None = typer.Option(
-        None, "--harness-dir", help="Override the editable harness directory."
-    ),
-    weekly_allowance: float | None = typer.Option(
-        None, "--weekly-allowance", help="Plan weekly limit in allowance units."
-    ),
-    limit: int = typer.Option(50, "--limit", min=1, max=500),
-) -> None:
-    """Run one Level 0-1 evolution cycle, pause it, or show the audit log.
-
-    Live mode uses the configured provider. In PowerShell set the environment
-    variable first: `$env:SIWAH_LIVE="1"`. In bash use `export SIWAH_LIVE=1`.
-    The selected model needs a privacy profile with `training=false`; create it
-    with `siwah models probe <model>` and `siwah models privacy <model>
-    --training false` only when the provider contract confirms it.
-
-    Proposal output uses the model profile's `max_output` by default. Set
-    `SIWAH_EVOLVE_MAX_TOKENS` to a positive integer for an explicit cap, or to
-    `none`/`0` to omit `max_tokens` and use the provider default.
-    """
-    from ..adapt.engine import EvolutionEngine
-    from ..adapt.level2 import Level2Evolver
-    from ..adapt.models import Candidate
-    from ..adapt.prober import EvalProber, ProbeError
-    from ..adapt.promoter import Promoter
-    from ..adapt.proposer import LLMProposer, ProposalError
-    from ..adapt.reflector import PrivacyError, Reflector
-    from ..adapt.synthetic import SeedProposer, SeedReflector, seed_prober
-
-    if action == "log":
-        state = load_state()
-        typer.echo(f"tag {state.tag or 'evo-0'} · {state.status}")
-        events = [
-            event
-            for event in read_events(limit=limit * 4)
-            if str(event.get("event", "")).startswith("evolve.")
-        ][-limit:]
-        for event in events:
-            typer.echo(json.dumps(event, ensure_ascii=False))
-        return
-    if action is not None:
-        if "=" in action or action.upper().startswith("SIWAH_"):
-            typer.echo(
-                "It looks like you passed an environment assignment as an argument.\n"
-                'PowerShell: $env:SIWAH_LIVE="1"\n'
-                "bash: export SIWAH_LIVE=1\n"
-                "Then rerun: siwah evolve --live --model <provider/model> "
-                "--max-allowance <amount>",
-                err=True,
-            )
-        else:
-            typer.echo(
-                "usage: siwah evolve [log] [--pause|--resume|--reset-cooldown|--seed]",
-                err=True,
-            )
-        raise typer.Exit(2)
-    if pause and resume:
-        typer.echo("--pause and --resume are mutually exclusive", err=True)
-        raise typer.Exit(2)
-    if pause:
-        set_paused(True)
-        audit_event("evolve.paused", {"by": "cli"})
-        typer.echo("evolution paused")
-        return
-    if resume:
-        set_paused(False)
-        audit_event("evolve.resumed", {"by": "cli"})
-        typer.echo("evolution resumed")
-        return
-    if reset_cooldown:
-        if pause or resume or seed or live or patch_file is not None:
-            typer.echo("--reset-cooldown cannot be combined with other actions", err=True)
-            raise typer.Exit(2)
-        try:
-            config = load_config()
-        except ConfigError as exc:
-            typer.echo(f"Config error: {exc}", err=True)
-            raise typer.Exit(2) from exc
-        BudgetGovernor(config.budget).reset_cooldown()
-        audit_event("evolve.cooldown_reset", {"by": "cli"})
-        typer.echo("evolution cooldown cleared")
-        return
-    if patch_file is not None:
-        if seed or live:
-            typer.echo("--patch-file cannot be combined with --seed or --live", err=True)
-            raise typer.Exit(2)
-        try:
-            config = load_config()
-        except ConfigError as exc:
-            typer.echo(f"Config error: {exc}", err=True)
-            raise typer.Exit(2) from exc
-        path = patch_file.expanduser().resolve()
-        try:
-            diff = path.read_text(encoding="utf-8")
-        except OSError as exc:
-            typer.echo(f"Cannot read patch: {exc}", err=True)
-            raise typer.Exit(2) from exc
-        candidate = Candidate(
-            id=f"level2-{path.stem}",
-            level=2,
-            kind="core_code",
-            scope="global",
-            target_paths=[],
-            changes={},
-            diff=diff,
-            rationale=str(path),
-            expected_metric="Level 2 gate",
-            risk="core code change",
-        )
-        result = Level2Evolver(repo_root(), gate=config.gate).run(candidate)
-        typer.echo(f"status: {result.status}")
-        if result.reason:
-            typer.echo(result.reason)
-        if result.promotion:
-            from ..core_canary import start_core_canary
-
-            start_core_canary(
-                result.promotion.tag,
-                result.promotion.commit,
-                result.promotion.previous_commit,
-            )
-            typer.echo(f"promoted as {result.promotion.tag}")
-            typer.echo(f"core canary active ({config.canary.sessions} sessions)")
-        if result.checks:
-            typer.echo(json.dumps(result.checks, ensure_ascii=False))
-        raise typer.Exit(0 if result.status == "promoted" else 1)
-    if live:
-        if os.environ.get("SIWAH_LIVE") != "1":
-            typer.echo(
-                "--live requires SIWAH_LIVE=1.\n"
-                'PowerShell: $env:SIWAH_LIVE="1"\n'
-                "bash: export SIWAH_LIVE=1\n"
-                "Then rerun: siwah evolve --live --model <provider/model> "
-                "--max-allowance <amount>",
-                err=True,
-            )
-            raise typer.Exit(2)
-        if max_allowance is None or max_allowance <= 0:
-            typer.echo(
-                "--live requires a positive --max-allowance (for example 0.05)",
-                err=True,
-            )
-            raise typer.Exit(2)
-    if not seed and not live:
-        typer.echo(
-            "Non-seed evolution requires real evaluation: use --live with "
-            "SIWAH_LIVE=1 and a positive --max-allowance. "
-            "Synthetic evaluation is available only with explicit --seed.",
-            err=True,
-        )
-        raise typer.Exit(2)
-
-    try:
-        config = load_config()
-    except ConfigError as exc:
-        typer.echo(f"Config error: {exc}", err=True)
-        raise typer.Exit(2) from exc
-    if harness_dir_option is None:
-        ensure_harness()
-        target_harness = harness_dir()
-    else:
-        target_harness = harness_dir_option.expanduser().resolve()
-        if not target_harness.is_dir():
-            typer.echo(f"Harness directory does not exist: {target_harness}", err=True)
-            raise typer.Exit(2)
-    repo = HarnessRepository(target_harness)
-    repo.ensure()
-    weekly = weekly_allowance
-    if weekly is None:
-        raw = os.environ.get("SIWAH_WEEKLY_ALLOWANCE")
-        if raw:
-            try:
-                weekly = float(raw)
-            except ValueError:
-                typer.echo("SIWAH_WEEKLY_ALLOWANCE must be a number", err=True)
-                raise typer.Exit(2) from None
-    governor = BudgetGovernor(config.budget, weekly_allowance=weekly)
-    model = model_option or config.roles.reflector or config.roles.main or "seed/local"
-    eval_model = (
-        model_option or config.roles.eval_screen or config.roles.reflector or config.roles.main
-    )
-    if live and eval_model is None:
-        typer.echo(
-            "live evolution needs [roles].eval_screen, [roles].reflector, or [roles].main",
-            err=True,
-        )
-        raise typer.Exit(2)
-
-    token_override = os.environ.get("SIWAH_EVOLVE_MAX_TOKENS")
-    if token_override is None:
-        # No artificial siwah cap: use the provider-declared model maximum when
-        # the profile has it. With no profile, omit max_tokens and let the
-        # provider choose its default.
-        proposal_max_tokens = _profile_max_output(model)
-    else:
-        normalized = token_override.strip().lower()
-        if normalized in {"", "none", "unlimited", "0"}:
-            proposal_max_tokens = None
-        else:
-            try:
-                proposal_max_tokens = int(normalized)
-            except ValueError:
-                typer.echo(
-                    "SIWAH_EVOLVE_MAX_TOKENS must be a positive integer, 'none', or 0",
-                    err=True,
-                )
-                raise typer.Exit(2) from None
-            if proposal_max_tokens <= 0:
-                typer.echo(
-                    "SIWAH_EVOLVE_MAX_TOKENS must be a positive integer, 'none', or 0",
-                    err=True,
-                )
-                raise typer.Exit(2)
-    store: Store | None = None
-    registry: ProviderRegistry | None = None
-    model_spent = 0.0
-    actual_model: str | None = None
-
-    async def cycle():
-        nonlocal store, registry
-        cycle_started = time.monotonic()
-        if seed:
-            reflector = SeedReflector()
-            proposer: object = SeedProposer(str(target_harness))
-            observations = []
-        else:
-            if (
-                model_option is None
-                and config.roles.reflector is None
-                and config.roles.main is None
-            ):
-                raise ConfigError("configure [roles].reflector or [roles].main first")
-            registry = ProviderRegistry(config, AuthStore())
-            router = RoleRouter(config, registry)
-
-            async def call(prompt: str) -> str:
-                nonlocal model_spent, actual_model
-                limit = governor.check_cycle(model_spent, time.monotonic() - cycle_started)
-                if not limit.allowed:
-                    raise ProbeError(limit.reason or "evolution budget exceeded")
-                reported_allowance = 0.0
-
-                async def emit(event: ProviderEvent) -> None:
-                    nonlocal model_spent, reported_allowance
-                    if event.usage is not None:
-                        delta = max(0.0, event.usage.allowance - reported_allowance)
-                        model_spent += delta
-                        reported_allowance += delta
-
-                outcome = await router.stream(
-                    "reflector",
-                    messages=[Message(role="user", content=prompt)],
-                    tools=[],
-                    session_id="evolution",
-                    emit=emit,
-                    model_override=model,
-                    temperature=0.0,
-                    max_tokens=proposal_max_tokens,
-                    require_private=True,
-                )
-                model_spent += max(0.0, outcome.usage.allowance - reported_allowance)
-                actual_model = f"{outcome.provider}/{outcome.model}"
-                audit_event(
-                    "evolve.model_call",
-                    {
-                        "model": actual_model,
-                        "allowance": max(reported_allowance, outcome.usage.allowance),
-                        "max_tokens": proposal_max_tokens,
-                    },
-                )
-                limit = governor.check_cycle(model_spent, time.monotonic() - cycle_started)
-                if not limit.allowed:
-                    raise ProbeError(limit.reason or "evolution budget exceeded")
-                return outcome.text or ""
-
-            reflector = Reflector(call, model_used=lambda: actual_model)
-            proposer = LLMProposer(call)
-            observations = None
-            store = Store()
-        prober = (
-            EvalProber(
-                eval_dir=None,
-                config=config,
-                auth=AuthStore(),
-                model=str(eval_model),
-                tier="t2",
-                max_steps=16,
-                max_allowance=float(max_allowance or 0.0),
-                runs_per_task=1,
-                limit=probe_limit,
-            )
-            if live
-            else seed_prober()
-        )
-        engine = EvolutionEngine(
-            target_harness,
-            reflector=reflector,
-            proposer=proposer,
-            prober=prober,
-            promoter=Promoter(repo),
-            governor=governor,
-            gate=config.gate,
-            canary=config.canary,
-            model=model,
-            store=store,
-            state_file=evolution_state_path(),
-            model_allowance=lambda: model_spent,
-        )
-        try:
-            return await engine.run_once(observations)
-        finally:
-            if registry is not None:
-                await registry.aclose()
-            if store is not None:
-                store.close()
-
-    try:
-        result = asyncio.run(cycle())
-    except (
-        ConfigError,
-        ProposalError,
-        PrivacyError,
-        ProbeError,
-        PromotionError,
-        ProviderError,
-    ) as exc:
-        typer.echo(f"evolution failed: {exc}", err=True)
-        raise typer.Exit(2) from exc
-
-    if result.promotion is not None:
-        typer.echo(f"promoted {result.promotion.candidate_id} as {result.promotion.tag}")
-        typer.echo(f"changed: {', '.join(result.promotion.changed_paths)}")
-        if result.gate:
-            typer.echo(json.dumps(result.gate, ensure_ascii=False))
-    else:
-        typer.echo(f"status: {result.status}")
-        if result.reason:
-            typer.echo(result.reason)
-        if result.gate:
-            typer.echo(json.dumps(result.gate, ensure_ascii=False))
-    if result.spent_allowance:
-        typer.echo(f"probe spend: {result.spent_allowance:.8f} allowance, {result.duration_s:.1f}s")
 
 
 @app.command()
@@ -2317,7 +1756,7 @@ def models_probe(
     )
     if profile.privacy.training is None:
         typer.echo(
-            "evolution requires training=false; verify the provider contract, then run: "
+            "If the provider contract confirms training is off for your data, record it with: "
             f"siwah models privacy {reference.provider}/{reference.model} --training false"
         )
 
@@ -2328,7 +1767,7 @@ def models_privacy(
     training: str = typer.Option(..., "--training", help="false, true, or unknown."),
     retention_days: int | None = typer.Option(None, "--retention-days", min=0),
 ) -> None:
-    """Record a human privacy assertion used by live evolution."""
+    """Record a provider privacy assertion for a probed model."""
 
     try:
         config = load_config()
@@ -3602,146 +3041,6 @@ def mcp_test(
     typer.echo(f"MCP server {server}: ok")
 
 
-@app.command("eval")
-def eval_suite(
-    suite: str = typer.Option("golden", "--suite", help="golden, heldout, or traps."),
-    harness: str = typer.Option("siwah", "--harness", help="siwah or naive."),
-    tier: str = typer.Option("t3", "--tier", help="t0, t1, t2, or t3."),
-    model: str | None = typer.Option(
-        None,
-        "--model",
-        help=(
-            "Model id. With --live it defaults to the configured main model; "
-            "otherwise the deterministic mock harness is used."
-        ),
-    ),
-    seed: int = typer.Option(0, "--seed"),
-    runs: int = typer.Option(1, "--runs", min=1, max=10),
-    max_steps: int = typer.Option(8, "--max-steps", min=1, max=100),
-    limit: int | None = typer.Option(None, "--limit", min=1),
-    only: str | None = typer.Option(None, "--only", help="Comma-separated task ids."),
-    baseline: bool = typer.Option(False, "--baseline", help="Run the naive baseline too."),
-    live: bool = typer.Option(
-        False,
-        "--live",
-        help=(
-            "Use the real provider and model. Requires SIWAH_LIVE=1, "
-            "--max-allowance, and a configured provider."
-        ),
-    ),
-    max_allowance: float | None = typer.Option(None, "--max-allowance"),
-    no_cache: bool = typer.Option(False, "--no-cache"),
-    write_budget: bool = typer.Option(
-        False,
-        "--write-budget",
-        help="Write the calibrated budget table to config; requires --live.",
-    ),
-    as_json: bool = typer.Option(False, "--json"),
-    output: Path | None = typer.Option(None, "--output", help="Report JSON path."),
-    eval_dir: Path | None = typer.Option(None, "--eval-dir", help="Eval fixture root."),
-) -> None:
-    """Run an evaluation suite and render aggregate metrics."""
-    from ..eval.mock import MOCK_MODEL
-    from ..eval.report import comparison_summary, render_comparison, render_report, write_report
-    from ..eval.runner import EvalRunner
-
-    if live:
-        if model is None:
-            model = os.environ.get("SIWAH_LIVE_MODEL") or None
-        if model is None:
-            try:
-                model = load_config().roles.main
-            except ConfigError:
-                model = None
-        if not model:
-            console.print(
-                "[red]eval failed:[/red] --live requires a configured main model or --model"
-            )
-            raise typer.Exit(2)
-    else:
-        model = MOCK_MODEL
-        if not as_json:
-            typer.echo(
-                "deterministic mock evaluation (no provider calls); "
-                "use --live to measure a real model",
-                err=True,
-            )
-    if write_budget and not live:
-        console.print("[red]eval failed:[/red] --write-budget requires --live measurements")
-        raise typer.Exit(2)
-    if write_budget and tier.lower() == "t0":
-        console.print("[red]eval failed:[/red] --write-budget cannot use a T0 validation run")
-        raise typer.Exit(2)
-    if baseline and harness != "siwah":
-        console.print("[red]eval failed:[/red] --baseline compares siwah with naive")
-        raise typer.Exit(2)
-    runner = EvalRunner(eval_dir=eval_dir)
-
-    async def execute(target_harness: str):
-        return await runner.run(
-            suite=suite,
-            harness=target_harness,
-            tier=tier,
-            model=model,
-            seed=seed,
-            runs_per_task=runs,
-            max_steps=max_steps,
-            limit=limit,
-            only=[item.strip() for item in only.split(",")] if only else None,
-            use_cache=not no_cache,
-            live=live,
-            max_allowance=max_allowance,
-        )
-
-    try:
-        report = asyncio.run(execute(harness))
-        naive = asyncio.run(execute("naive")) if baseline else None
-    except Exception as exc:
-        console.print(f"[red]eval failed:[/red] {exc}")
-        raise typer.Exit(2) from exc
-
-    siwah_path = write_report(report, output)
-    if naive is not None:
-        naive_output = output.with_name(output.stem + "-naive.json") if output is not None else None
-        naive_path = write_report(naive, naive_output)
-    if write_budget and report.stopped_early:
-        console.print("[red]eval failed:[/red] the run stopped at the allowance cap")
-        raise typer.Exit(2)
-    budget_path = (
-        update_budget_config(report.budget_suggestion.model_dump()) if write_budget else None
-    )
-
-    if as_json:
-        payload: dict[str, object] = {"siwah": report.model_dump(mode="json")}
-        if naive is not None:
-            payload["naive"] = naive.model_dump(mode="json")
-            payload["comparison"] = comparison_summary(report, naive)
-        if budget_path is not None:
-            payload["budget_config"] = str(budget_path)
-        typer.echo(json.dumps(payload, indent=2, ensure_ascii=False))
-    else:
-        console.print(render_report(report))
-        if report.validation_errors:
-            for error in report.validation_errors:
-                console.print(f"[red]validation:[/red] {error}")
-        if naive is not None:
-            console.print(render_comparison(report, naive))
-            summary = comparison_summary(report, naive)
-            console.print(
-                f"delta pass rate: {summary['delta']:+.3f}; siwah higher: {summary['siwah_higher']}"
-            )
-        console.print(f"report: {siwah_path}")
-        if naive is not None:
-            console.print(f"baseline report: {naive_path}")
-        if budget_path is not None:
-            console.print(f"budget config: {budget_path}")
-
-    if report.validation_errors:
-        raise typer.Exit(1)
-    if report.metrics.passed < report.metrics.tasks:
-        raise typer.Exit(1)
-
-
 @app.command()
 def doctor() -> None:
     """Check local configuration and runtime readiness."""
@@ -3765,16 +3064,6 @@ def doctor() -> None:
     console.print(f"kernel: {kernel_status.summary()}")
     if kernel_status.present and not kernel_status.ok:
         problems += 1
-    console.print(
-        f"budget: {config.budget.max_allowance_per_cycle} per cycle, "
-        f"{config.budget.max_cycles_per_day} cycles/day, "
-        f"reserve {config.budget.reserve_weekly_pct}%"
-    )
-    console.print(
-        f"evolution: auto={config.evolution.auto}, "
-        f"min_sessions={config.evolution.min_sessions}, "
-        f"cooldown={config.evolution.cooldown_minutes}m"
-    )
     console.print(f"auth: {auth_path()} ({'exists' if auth_path().exists() else 'missing'})")
     ensure_harness()
     console.print(f"harness: {harness_dir()} (skills={len(list_skills())})")
@@ -4176,64 +3465,6 @@ def sbom_verify(
         typer.echo(f"SBOM signature invalid: {detail}", err=True)
         raise typer.Exit(1)
     typer.echo("SBOM signature ok")
-
-
-@notifications_app.command("list")
-def notifications_list(
-    limit: int = typer.Option(20, "--limit", min=1, max=500, help="Maximum notifications."),
-    unread: bool = typer.Option(False, "--unread", help="Only unread notifications."),
-    json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON."),
-) -> None:
-    """List durable evolution notifications."""
-
-    from ..notifications import list_notifications
-
-    records = list_notifications(limit=limit, unread_only=unread)
-    if json_output:
-        typer.echo(json.dumps(records, indent=2, ensure_ascii=False))
-        return
-    if not records:
-        typer.echo("No notifications.")
-        return
-    table = Table(title="notifications")
-    table.add_column("when")
-    table.add_column("kind")
-    table.add_column("title")
-    table.add_column("body")
-    for record in records:
-        table.add_row(
-            str(record.get("ts", ""))[:19],
-            "unread" if not record.get("read") else "read",
-            str(record.get("title", "")),
-            str(record.get("body", "")),
-        )
-    console.print(table)
-
-
-@notifications_app.command("read")
-def notifications_read(
-    ids: list[str] | None = typer.Argument(None, help="Notification ids; omit to mark all read."),
-) -> None:
-    """Mark notifications read."""
-
-    from ..notifications import mark_read
-
-    changed = mark_read(ids or None)
-    typer.echo(f"marked {changed} notification(s) read")
-
-
-@notifications_app.command("clear")
-def notifications_clear(
-    yes: bool = typer.Option(False, "--yes", help="Skip confirmation."),
-) -> None:
-    """Delete all local notifications."""
-
-    from ..notifications import clear_notifications, notifications_path
-
-    if not yes and sys.stdin.isatty():
-        typer.confirm(f"Delete all notifications in {notifications_path()}?", abort=True)
-    removed = clear_notifications()
-    typer.echo(f"removed {removed} notification(s)")
 
 
 @app.command("openapi")

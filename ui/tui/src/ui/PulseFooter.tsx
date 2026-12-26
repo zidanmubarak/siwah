@@ -125,10 +125,6 @@ export function PulseFooter(props: { classic?: boolean; layoutWidth?: number } =
         action: () => store.openDialog({ type: "cost" }),
       })
     }
-    const evolution = store.evolution()
-    if (dimensions().width >= 120 && evolution?.tag) {
-      items.push({ label: `${evolution.tag} ${evolution.status ?? "idle"}`, color: theme.dim })
-    }
     // Keep critical notices first; clip only the final item if space is tight.
     let remaining = width()
     const visible: Notice[] = []

@@ -22,6 +22,6 @@ async def test_event_schema_returns_examples_for_every_event_type():
     assert len(events) == len(EVENT_EXAMPLES)
     assert {item["type"] for item in events} == set(EVENT_EXAMPLES)
     assert all(item["data"] for item in events)
-    assert {"tool.progress", "evolution.event", "job.progress", "steering.applied"} <= {
+    assert {"tool.progress", "budget.warning", "job.progress", "steering.applied"} <= {
         item["type"] for item in events
     }

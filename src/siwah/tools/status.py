@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from ..adapt.state import load_state
 from ..harness.memory import read_memory
 from ..harness.skills import list_skills
 from ..version import __version__
@@ -35,7 +34,7 @@ class SelfStatusTool(Tool):
     description = (
         "Inspect your own runtime status before guessing: available tools, context and "
         "allowance usage, permission mode, active background work, memory/skill counts, "
-        "verification result, and evolution state."
+        "and verification result."
     )
     kind = "read"
     plan_mode = True
@@ -47,7 +46,6 @@ class SelfStatusTool(Tool):
         )
         skills = list_skills(context.workspace)
         memory = read_memory(context.workspace)
-        evolution = load_state()
         verification = context.verify_report
         subagent_manager = context.subagent_manager
         background_subagents = (
@@ -89,11 +87,6 @@ class SelfStatusTool(Tool):
                 if verification is not None
                 else None
             ),
-            "evolution": {
-                "tag": evolution.tag,
-                "status": evolution.status,
-                "canary_tag": evolution.canary_tag,
-            },
         }
         return ToolResult.success(
             json.dumps(payload, indent=2, ensure_ascii=False),

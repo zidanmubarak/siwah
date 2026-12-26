@@ -18,8 +18,6 @@ from typing import Any
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from ..adapt.promoter import HarnessRepository
-from ..adapt.state import is_paused, load_state, set_paused
 from ..auth import AuthError
 from ..commands import list_commands_for
 from ..config import Config, ConfigError, add_default_providers, load_config
@@ -29,8 +27,6 @@ from ..core.session_export import ExportFormat, render_session_export
 from ..core.storage import Session
 from ..core.types import MessageAttachment as CoreMessageAttachment
 from ..core.types import ModelInfo
-from ..kernel.audit import audit_event, read_events
-from ..paths import harness_dir
 from ..providers.base import ProviderError
 from ..providers.chatgpt_auth import ChatGPTSignInPending
 from ..providers.openai_responses import supports_chatgpt_login
@@ -71,11 +67,6 @@ from .schema import (
     EffortRequest,
     EffortResponse,
     EventSchemaResponse,
-    EvolutionDiffResponse,
-    EvolutionPauseRequest,
-    EvolutionRollbackRequest,
-    EvolutionRollbackResponse,
-    EvolutionSummary,
     FileListResponse,
     ForkSessionRequest,
     ForkSessionResponse,
@@ -631,8 +622,6 @@ def create_app(
         return LearningGraphResponse(
             skills=[LearningSkill(**item) for item in graph["skills"]],
             lessons=[LearningLesson(**item) for item in graph["lessons"]],
-            evolution_tag=graph["evolution_tag"],
-            evolution_status=graph["evolution_status"],
         )
 
     @app.post(
@@ -1255,96 +1244,6 @@ def create_app(
                 404, detail={"code": "tool_call_not_found", "message": str(exc)}
             ) from exc
         return ToolOutputResponse.model_validate(result)
-
-    @app.get(
-        "/v1/evolution",
-        response_model=EvolutionSummary,
-        dependencies=[dependency],
-        tags=["siwah"],
-    )
-    async def evolution() -> EvolutionSummary:
-        state = load_state()
-        events = [
-            event
-            for event in read_events(limit=200)
-            if str(event.get("event", "")).startswith("evolve.")
-        ][-50:]
-        observations = (
-            runtime.store.compare_run_observations(
-                before=state.canary_previous_tag or "baseline",
-                after=state.canary_tag,
-                min_sessions=runtime.config.canary.sessions,
-            )
-            if runtime is not None and state.canary_tag
-            else []
-        )
-        return EvolutionSummary(
-            observations=observations,
-            tag=state.tag,
-            status=state.status,
-            paused=is_paused(),
-            events=events,
-        )
-
-    @app.get(
-        "/v1/evolution/diff",
-        response_model=EvolutionDiffResponse,
-        dependencies=[dependency],
-        tags=["siwah"],
-    )
-    async def evolution_diff(tag: str | None = Query(default=None)) -> EvolutionDiffResponse:
-        daemon = require_runtime()
-        try:
-            payload = daemon.evolution_diff(tag)
-        except ValueError as exc:
-            raise HTTPException(
-                400, detail={"code": "evolution_diff_failed", "message": str(exc)}
-            ) from exc
-        return EvolutionDiffResponse.model_validate(payload)
-
-    @app.post(
-        "/v1/evolution/pause",
-        response_model=OkResponse,
-        dependencies=[dependency],
-        tags=["siwah"],
-    )
-    async def evolution_pause(request: EvolutionPauseRequest) -> OkResponse:
-        set_paused(request.paused)
-        audit_event("evolve.paused" if request.paused else "evolve.resumed", {"by": "api"})
-        return OkResponse()
-
-    @app.post(
-        "/v1/evolution/rollback",
-        response_model=EvolutionRollbackResponse,
-        dependencies=[dependency],
-        tags=["siwah"],
-    )
-    async def evolution_rollback(request: EvolutionRollbackRequest) -> EvolutionRollbackResponse:
-        repo = HarnessRepository(harness_dir())
-        target = request.tag or repo.previous_revision()
-        if target is None:
-            audit_event("evolve.rollback_manual", {"ok": False, "reason": "no prior revision"})
-            raise HTTPException(
-                400,
-                detail={
-                    "code": "evolution_rollback_unavailable",
-                    "message": (
-                        "No previous harness revision yet. /rollback works after "
-                        "/evolve promotes a candidate or after an earlier harness "
-                        "commit exists."
-                    ),
-                },
-            )
-        try:
-            commit = repo.rollback(target)
-        except Exception as exc:
-            audit_event("evolve.rollback_manual", {"tag": target, "ok": False, "detail": str(exc)})
-            raise HTTPException(
-                400,
-                detail={"code": "evolution_rollback_failed", "message": str(exc)},
-            ) from exc
-        audit_event("evolve.rollback_manual", {"tag": target, "ok": True, "commit": commit})
-        return EvolutionRollbackResponse(ok=True, tag=target, commit=commit)
 
     @app.get(
         "/v1/commands",

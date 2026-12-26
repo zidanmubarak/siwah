@@ -31,10 +31,6 @@ function LegacyStatusBar(props: { embedded?: boolean; composerIdentity?: boolean
     const value = gitBranch(cwd())
     return value === "no-git" ? "" : value
   })
-  const evolution = () =>
-    dimensions().width >= 120 && store.evolution()?.tag
-      ? `${store.evolution()?.tag} ${store.evolution()?.status ?? "idle"}`
-      : ""
   const right = () =>
     [dimensions().width >= 100 ? cwd() : projectName(cwd()), branch()].filter(Boolean).join("  ")
   const layout = createMemo(() => {
@@ -53,7 +49,6 @@ function LegacyStatusBar(props: { embedded?: boolean; composerIdentity?: boolean
         action: () => store.openDialog({ type: "cost" }),
       })
     }
-    if (evolution()) trailing.push({ text: evolution(), color: theme.dim })
     const fixedCount = leading.length + trailing.length
     const fixedWidth = footerFieldsWidth([...leading, ...trailing].map((field) => field.text))
     const model = store.currentModel()

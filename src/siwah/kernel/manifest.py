@@ -1,4 +1,4 @@
-"""Deterministic SHA-256 manifest for kernel and eval files."""
+"""Deterministic SHA-256 manifest for protected security-critical files."""
 
 from __future__ import annotations
 

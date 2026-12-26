@@ -1,4 +1,4 @@
-"""Protected kernel: guard, manifest, audit, snapshots, budget, supervisor."""
+"""Protected kernel: guard, manifest, audit, snapshots, secrets, supervisor."""
 
 from __future__ import annotations
 

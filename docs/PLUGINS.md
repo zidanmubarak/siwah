@@ -172,7 +172,7 @@ use `--no-browser` and open the printed URL yourself.
 - A plugin is data, but hooks execute commands and MCP servers receive tool
   calls. Install only bundles you trust.
 - Plugin MCP servers use the same permission rules as user-configured servers.
-- A plugin cannot edit the kernel, evaluation fixtures, or manifest.
+- A plugin cannot edit the kernel, permissions, or manifest.
 - Do not put API keys or OAuth tokens in `plugin.toml` or `mcp.json`. Use the
   OAuth flow, an environment variable through `client_secret_env`, or the normal
   MCP headers with the understanding that headers are stored on disk.

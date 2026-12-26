@@ -35,20 +35,6 @@ CREATE TABLE IF NOT EXISTS run_timings (
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS run_timings_session ON run_timings(session_id, created_at);
-CREATE TABLE IF NOT EXISTS run_observations (
-    run_id TEXT PRIMARY KEY,
-    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    cwd TEXT NOT NULL,
-    model TEXT NOT NULL,
-    tag TEXT NOT NULL,
-    ended_at TEXT NOT NULL,
-    tool_calls INTEGER NOT NULL,
-    tool_errors INTEGER NOT NULL,
-    correction INTEGER NOT NULL,
-    aborted INTEGER NOT NULL,
-    allowance REAL NOT NULL
-);
-CREATE INDEX IF NOT EXISTS run_observations_by_tag ON run_observations(tag, cwd, model);
 CREATE TABLE IF NOT EXISTS messages (
     id TEXT PRIMARY KEY,
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
@@ -608,69 +594,6 @@ class Store:
                 (session_id,),
             ).fetchone()
         return {"run_id": row["run_id"], "durations": json.loads(row["durations"])} if row else None
-
-    def record_run_observation(
-        self,
-        *,
-        run_id: str,
-        session: Session,
-        model: str,
-        tag: str,
-        tools: int,
-        errors: int,
-        corrected: bool,
-        aborted: bool,
-        allowance: float,
-    ) -> None:
-        with self._lock:
-            self._connection.execute(
-                "INSERT OR IGNORE INTO run_observations VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    run_id,
-                    session.id,
-                    session.cwd,
-                    model,
-                    tag,
-                    _now(),
-                    tools,
-                    errors,
-                    int(corrected),
-                    int(aborted),
-                    allowance,
-                ),
-            )
-            self._connection.commit()
-
-    def compare_run_observations(
-        self, *, before: str, after: str, min_sessions: int
-    ) -> list[dict[str, Any]]:
-        with self._lock:
-            rows = self._connection.execute(
-                "SELECT cwd, model, tag, COUNT(*) AS turns, COUNT(DISTINCT session_id) AS sessions,"
-                " COALESCE(1.0 * SUM(tool_errors) / NULLIF(SUM(tool_calls), 0), 0) AS tool_error_rate,"
-                " AVG(correction) AS correction_hint_rate, AVG(aborted) AS abort_rate,"
-                " AVG(allowance) AS allowance_per_turn"
-                " FROM run_observations WHERE tag IN (?, ?) GROUP BY cwd, model, tag",
-                (before, after),
-            ).fetchall()
-        groups: dict[tuple[str, str], dict[str, Any]] = {}
-        for row in rows:
-            metrics = dict(row)
-            cwd, model, tag = (str(metrics.pop(key)) for key in ("cwd", "model", "tag"))
-            groups.setdefault((cwd, model), {})[tag] = metrics
-        return [
-            {
-                "cwd": cwd,
-                "model": model,
-                "before": sides.get(before),
-                "after": sides[after],
-                "ready": all(
-                    sides.get(tag, {}).get("sessions", 0) >= min_sessions for tag in (before, after)
-                ),
-            }
-            for (cwd, model), sides in groups.items()
-            if after in sides
-        ]
 
     def recall_messages(
         self,

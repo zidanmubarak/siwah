@@ -50,13 +50,6 @@ function LegacyNextFooter() {
         action: () => store.openDialog({ type: "cost" }),
       })
     }
-    const evolution = store.evolution()
-    if (dimensions().width >= 120 && evolution?.tag) {
-      optional.push({
-        text: `${evolution.tag} ${evolution.status ?? "idle"}`,
-        color: theme.dim,
-      })
-    }
     const model = store.currentModel()
     const modelMin = model.length > 0 ? Math.min(Bun.stringWidth(model), modelLimit(), 4) : 0
     const reservedModel = modelMin > 0 ? FOOTER_GAP + modelMin : 0

@@ -15,12 +15,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from ..adapt.engine import EvolutionEngine
-from ..adapt.observer import _CORRECTION_HINTS
-from ..adapt.promoter import HarnessRepository, Promoter
-from ..adapt.state import load_state, state_path
-from ..adapt.synthetic import SeedProposer, SeedReflector, seed_prober
-from ..adapt.trigger import EvolutionTrigger
 from ..auth import AuthError, AuthStore
 from ..config import Config, ConfigError, update_agent_effort
 from ..core.background import BackgroundResult, render_background_result
@@ -47,9 +41,6 @@ from ..harness.memory import (
 )
 from ..harness.skill_usage import load_usage
 from ..harness.skills import list_skills, read_skill
-from ..kernel.budget import BudgetGovernor
-from ..kernel.candidates import CanaryDecision, CanarySample
-from ..paths import harness_dir
 from ..permissions.policy import Approval, PermissionPolicy, PermissionRequest
 from ..providers.openai_responses import supports_chatgpt_login
 from ..providers.openrouter_auth import supports_browser_login
@@ -153,11 +144,6 @@ class DaemonRuntime:
             store=self.store,
             router=self.router,
             tools=ToolRegistry(default_tools()),
-        )
-        self.evolution_trigger = EvolutionTrigger(
-            config.evolution,
-            enabled=bool(config.evolution.auto and (config.roles.reflector or config.roles.main)),
-            max_allowance=config.budget.max_allowance_per_cycle,
         )
         self.cron = CronScheduler(config, self.store, self.router)
         self.started_at = datetime.now(UTC).isoformat()
@@ -778,36 +764,11 @@ class DaemonRuntime:
     ) -> None:
         cancelled = False
         timing = RunTiming()
-        evolution = load_state()
-        tag = evolution.tag or "baseline"
-        current_session = self.store.get_session(session.id) or session
-        metadata = dict(current_session.metadata)
-        if not metadata.get("pinned_system_prompts"):
-            metadata["observation_harness_tag"] = tag
-            self.store.update_session(session.id, metadata=metadata)
-        matches_pinned_tag = metadata.get("observation_harness_tag") == tag
-        allowance_before = self.store.usage_totals(session.id).allowance
         task_budget = self._run_task_budget(session.id, continuation=continuation)
-        tools = errors = 0
-        models: set[str] = set()
 
         async def observed_emit(event_type: str, data: dict[str, Any]) -> None:
-            nonlocal tools, errors
             if event_type == "run.end":
                 self.store.record_run_timing(session.id, run_id, timing.snapshot())
-            if event_type == "tool.end":
-                if data.get("status") != "skipped":
-                    tools += 1
-                    errors += int(data.get("status") != "ok")
-            elif (
-                event_type == "usage"
-                and isinstance(data.get("model"), str)
-                and data.get("step_id") != "compact"
-            ):
-                # Compaction reports the configured reference, not the model
-                # that actually served this run. Keeping it would split one
-                # valid observation into two model identities.
-                models.add(data["model"])
             await emit(event_type, data)
 
         async def resolve_permission(request: PermissionRequest, request_id: str) -> Approval:
@@ -865,70 +826,6 @@ class DaemonRuntime:
         finally:
             active_timing.reset(timing_token)
             self.store.record_run_timing(session.id, run_id, timing.snapshot())
-            latest_evolution = load_state()
-            corrected = any(hint in content.casefold() for hint in _CORRECTION_HINTS)
-            allowance = max(0.0, self.store.usage_totals(session.id).allowance - allowance_before)
-            if matches_pinned_tag and len(models) == 1 and latest_evolution.tag == evolution.tag:
-                self.store.record_run_observation(
-                    run_id=run_id,
-                    session=session,
-                    model=next(iter(models)),
-                    tag=tag,
-                    tools=tools,
-                    errors=errors,
-                    corrected=corrected,
-                    aborted=cancelled,
-                    allowance=allowance,
-                )
-                if latest_evolution.status == "canary" and latest_evolution.canary_tag == tag:
-                    await self._record_canary_sample(
-                        session,
-                        tools=tools,
-                        errors=errors,
-                        corrected=corrected,
-                        aborted=cancelled,
-                        allowance=allowance,
-                        emit=emit,
-                    )
-                from ..core_canary import record_core_canary
-
-                core_report = record_core_canary(
-                    self.config,
-                    session.id,
-                    surface="daemon",
-                    tools=tools,
-                    errors=errors,
-                    corrected=corrected,
-                    aborted=cancelled,
-                    allowance=allowance,
-                )
-                if core_report is not None and core_report.get("rolled_back"):
-                    with contextlib.suppress(Exception):
-                        await emit(
-                            "evolution.event",
-                            {
-                                "kind": "core_canary_rollback",
-                                "tag": core_report.get("tag"),
-                                "reason": "; ".join(core_report.get("reasons") or []),
-                            },
-                        )
-            if not cancelled:
-                other_active = any(
-                    not task.done()
-                    for session_id, task in self._tasks.items()
-                    if session_id != session.id
-                )
-                if not other_active:
-                    try:
-                        trigger = self.evolution_trigger.after_session(self.store, session.id)
-                    except Exception:
-                        trigger = None
-                    if trigger is not None and trigger.triggered:
-                        with contextlib.suppress(Exception):
-                            await emit(
-                                "evolution.event",
-                                {"kind": "triggered", "reason": trigger.reason},
-                            )
             if (
                 not cancelled
                 and not continuation
@@ -941,65 +838,6 @@ class DaemonRuntime:
                 self._maybe_background_review(
                     session, run_result, resolve_permission, emit, task_budget
                 )
-
-    async def _record_canary_sample(
-        self,
-        session: Session,
-        *,
-        tools: int,
-        errors: int,
-        corrected: bool,
-        aborted: bool,
-        allowance: float,
-        emit: EventEmitter,
-    ) -> CanaryDecision | None:
-        state = load_state()
-        if state.status != "canary" or not state.canary_tag:
-            return None
-        sample = CanarySample(
-            session_id=session.id,
-            tool_error_rate=(errors / tools) if tools else 0.0,
-            correction_rate=1.0 if corrected else 0.0,
-            abort_rate=1.0 if aborted else 0.0,
-            allowance=max(0.0, allowance),
-        )
-        try:
-            engine = EvolutionEngine(
-                harness_dir(),
-                reflector=SeedReflector(),
-                proposer=SeedProposer(str(harness_dir())),
-                prober=seed_prober(),
-                promoter=Promoter(HarnessRepository(harness_dir())),
-                governor=BudgetGovernor(self.config.budget),
-                gate=self.config.gate,
-                canary=self.config.canary,
-                model="canary",
-                state_file=state_path(),
-            )
-            decision = engine.record_canary(sample)
-        except Exception as exc:
-            with contextlib.suppress(Exception):
-                await emit(
-                    "evolution.event",
-                    {
-                        "kind": "canary_error",
-                        "tag": state.canary_tag,
-                        "error": redact_secrets(str(exc)),
-                    },
-                )
-            return None
-        with contextlib.suppress(Exception):
-            await emit(
-                "evolution.event",
-                {
-                    "kind": "canary_rollback" if not decision.ok else "canary",
-                    "tag": state.canary_tag,
-                    "ok": decision.ok,
-                    "reasons": decision.reasons,
-                    "sessions": decision.sessions,
-                },
-            )
-        return decision
 
     def _maybe_background_review(
         self,
@@ -2057,37 +1895,6 @@ class DaemonRuntime:
             "after_tokens": after,
         }
 
-    def evolution_diff(self, tag: str | None = None) -> dict[str, Any]:
-        import re
-
-        state = load_state()
-        repo = HarnessRepository(harness_dir())
-        target = tag or state.tag or repo.latest_evolution_tag()
-        if not target:
-            return {"tag": None, "previous_tag": None, "diff": "", "truncated": False}
-        if not re.fullmatch(r"[A-Za-z0-9._-]{1,80}", target):
-            raise ValueError("invalid evolution tag")
-        if not (repo.root / ".git").exists():
-            return {"tag": target, "previous_tag": None, "diff": "", "truncated": False}
-        previous = repo.previous_revision(target)
-        base = previous or f"{target}^"
-        result = subprocess.run(
-            ["git", "diff", "--no-color", f"{base}..{target}"],
-            cwd=repo.root,
-            capture_output=True,
-            text=True,
-        )
-        diff = result.stdout if result.returncode == 0 else ""
-        truncated = len(diff) > 60_000
-        if truncated:
-            diff = diff[:60_000] + "\n... diff truncated\n"
-        return {
-            "tag": target,
-            "previous_tag": previous,
-            "diff": diff,
-            "truncated": truncated,
-        }
-
     def plan(self, session_id: str) -> dict[str, Any]:
         session = self.store.get_session(session_id)
         if session is None:
@@ -2135,7 +1942,6 @@ class DaemonRuntime:
         if not workspace.is_dir():
             raise ValueError(f"Workspace does not exist: {workspace}")
         usage = load_usage()
-        state = load_state()
         return {
             "skills": [
                 {
@@ -2157,8 +1963,6 @@ class DaemonRuntime:
                 }
                 for lesson in read_lessons(workspace)
             ],
-            "evolution_tag": state.tag,
-            "evolution_status": state.status,
         }
 
     def init_memory(self, cwd: str) -> Any:

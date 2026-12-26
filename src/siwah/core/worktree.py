@@ -1,4 +1,4 @@
-"""Kernel-owned git worktrees for Level 2 candidate probing."""
+"""Detached git worktrees for parallel best-of-N attempts."""
 
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ class Worktree:
         root = Path(repo).resolve()
         _git(root, "rev-parse", "--is-inside-work-tree", check=True)
         commit = _git(root, "rev-parse", "HEAD", check=True).stdout.strip()
-        temp = Path(tempfile.mkdtemp(prefix="siwah-evo-worktree-"))
+        temp = Path(tempfile.mkdtemp(prefix="siwah-best-of-n-"))
         path = temp / "tree"
         result = _git(root, "worktree", "add", "--detach", str(path), commit)
         if result.returncode != 0:
@@ -43,7 +43,7 @@ class Worktree:
     def apply_patch(self, diff: str) -> None:
         result = _git(self.path, "apply", "--whitespace=nowarn", "-", input_text=diff)
         if result.returncode != 0:
-            raise WorktreeError(result.stderr.strip() or "candidate patch does not apply")
+            raise WorktreeError(result.stderr.strip() or "patch does not apply")
 
     def run(
         self,

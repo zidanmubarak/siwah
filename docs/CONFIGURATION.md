@@ -351,27 +351,19 @@ relying on an overlay, especially for model IDs containing slashes or dots.
 
 ### Privacy assertions
 
-Live evolution sends redacted session observations to a reflector model. It
-refuses a model unless the profile explicitly says:
-
-```toml
-[privacy]
-training = false
-```
-
-A fresh probe may leave this unmarked because not every provider catalog exposes
-training or retention metadata. Mark it only when the provider contract confirms
-the model does not train on the data:
+Profiles can record a provider's training and retention statements:
 
 ```bash
 siwah models probe opencode-go/<model-id>
 siwah models privacy opencode-go/<model-id> --training false
 ```
 
-`siwah models list` shows the current assertion in its `training` column.
-`models probe` preserves an existing assertion, so re-probing does not silently
-clear a human decision. A model with `training = true` is rejected for
-reflection even if it is configured as a fallback.
+A fresh probe may leave `training` unmarked because not every provider catalog
+exposes training or retention metadata. Only mark `training = false` when the
+provider contract confirms the model does not train on the data. `siwah models
+list` shows the current assertion in its `training` column. `models probe`
+preserves an existing assertion, so re-probing does not silently clear a human
+decision.
 
 ## MCP servers
 
@@ -438,8 +430,6 @@ Roles map work to model references:
 main = "opencode-go/<model-id>"
 plan = "opencode-go/<model-id>"
 fast = "opencode-go/<model-id>"
-reflector = "opencode-go/<model-id>"
-eval_screen = "opencode-go/<model-id>"
 fallback = ["opencode-go/<model-id>", "openai/<model-id>"]
 ```
 
@@ -448,8 +438,6 @@ fallback = ["opencode-go/<model-id>", "openai/<model-id>"]
 | `main` | Normal agent runs and the default for other roles |
 | `plan` | Plan-oriented work |
 | `fast` | Lightweight or summarization work |
-| `reflector` | Evolution reflection and proposal |
-| `eval_screen` | Screening evaluation before a larger gate |
 | `fallback` | Ordered fallback list for retryable provider failures |
 
 `main` is required for `siwah run` unless `--model` is passed. The TUI can choose
@@ -504,8 +492,7 @@ Decisions are `allow`, `ask`, or `deny`.
 The path guard always applies first:
 
 - reads and writes must stay inside the workspace or `~/.siwah/harness/`;
-- writes may also use explicitly granted evolution worktrees;
-- protected source and evaluation paths are denied;
+- protected source paths are denied;
 - secret-like paths are denied before a rule is considered.
 
 Default `deny_paths`:
@@ -570,7 +557,7 @@ web_timeout_s = 30
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `max_steps` | `50` | Hard step budget for explicit and non-interactive runs, evaluation, and subagents. `--max-steps 0` disables the cap for `run`. |
+| `max_steps` | `50` | Hard step budget for explicit and non-interactive runs and subagents. `--max-steps 0` disables the cap for `run`. |
 | `interactive_max_steps` | `0` | Initial interactive budget. `0` means no cap. |
 | `interactive_max_spend` | unset | Optional per-task cap on provider-reported allowance or cost. |
 | `step_extension` | `50` | Steps added when an interactive run keeps making progress. |
@@ -584,8 +571,8 @@ web_timeout_s = 30
 
 Interactive runs have no step cap by default. They continue until the agent
 finishes, you cancel, the provider allowance is exhausted, or the stall guard
-stops the run. An explicit `--max-steps`, evaluation budget, or subagent budget
-is always a hard limit.
+stops the run. An explicit `--max-steps` or subagent budget is always a hard
+limit.
 
 Tool calls are validated centrally against each tool's declared argument schema
 before execution; invalid calls return an `invalid_arguments` failure naming the
@@ -746,8 +733,6 @@ enabled = true
   automatically resumes the interrupted run once as a continuation. A repeated
   interruption on the same session falls back to a `run_interrupted` error
   notice.
-- See [Evolution](EVOLUTION.md) for `[gate].statistical_confidence`; `0`
-  disables the optional pass-rate significance check.
 - Checkpoints use a shadow git repository under
   `~/.siwah/checkpoints/<session-id>/`; your project `.git` is not modified.
 
@@ -797,56 +782,6 @@ Background commands with a configured sandbox fail closed rather than running
 unsandboxed. `execute_code` refuses to run while a command sandbox is active and
 points to `bash` or file tools instead. Use `siwah sandbox check` to inspect the
 selected backend.
-
-## Evolution policy
-
-```toml
-[budget]
-max_allowance_per_cycle = 1.0
-max_cycles_per_day = 3
-reserve_weekly_pct = 40
-max_concurrency = 2
-cooldown_minutes = 60
-max_wall_minutes = 45
-
-[gate]
-golden_regression_tolerance = 0.0
-heldout_noninferiority = 0.02
-min_gain = "pass_rate_up OR (steps_or_cost_down >= 0.10 with equal pass_rate)"
-max_cost_ratio = 1.2
-runs_per_task = 3
-
-[canary]
-sessions = 10
-max_error_rate_increase = 0.15
-max_correction_rate_increase = 0.15
-
-[evolution]
-# Opt-in: also requires SIWAH_LIVE=1 in the daemon environment.
-auto = false
-min_sessions = 3
-cooldown_minutes = 60
-```
-
-- `budget` is enforced in allowance units, not list price. `reserve_weekly_pct`
-  stops evolution before it consumes the reserve. The weekly limit is supplied
-  by the caller (`--weekly-allowance` or `SIWAH_WEEKLY_ALLOWANCE`), because it is
-  a provider fact.
-- `gate` controls promotion: no golden regression, heldout non-inferiority
-  within two percentage points, a defined gain condition, a cost ratio cap, and
-  the number of runs per task.
-- `canary` sets the sample count and the tolerated increase in error and
-  correction rates. Daemon runs against an active canary tag feed the monitor;
-  a threshold breach rolls the harness repository back automatically.
-- `evolution.auto` is opt-in and defaults to `false`. When enabled, the
-  post-session trigger also requires `SIWAH_LIVE=1` in the daemon environment,
-  a configured model, and a positive `budget.max_allowance_per_cycle`. It spawns
-  `siwah evolve --live --max-allowance <budget>` subject to `min_sessions` and
-  `cooldown_minutes`; without live evaluation it is skipped without consuming
-  the cooldown.
-
-See [Evolution](EVOLUTION.md) for how these values are used and what is not
-guaranteed.
 
 ## Subagents, jobs, cron, escalation, and traces
 
@@ -1015,11 +950,6 @@ composer, and moves usage, context, and shortcuts into the footer. Set
 | `SIWAH_TUI_BINARY` | Explicit compiled TUI binary |
 | `NO_COLOR` | Select the monochrome theme |
 | `SIWAH_PERMISSION_MODE` | Permission mode set by the launcher (`--allow-all`) |
-| `SIWAH_LIVE` | Set to `1` to enable live evaluation and evolution |
-| `SIWAH_LIVE_MODEL` | Default model for live evaluation when `--model` is omitted |
-| `SIWAH_EVOLVE` | Set to `off` to disable evolution |
-| `SIWAH_EVOLVE_AUTO` | Set to `0` to disable the automatic post-session trigger |
-| `SIWAH_WEEKLY_ALLOWANCE` | Weekly allowance budget for evolution |
 | `SIWAH_SUPERVISOR_KEY` | HMAC key path override; default `~/.siwah/supervisor.key` |
 | `SIWAH_LSP` | Set to `off` to force the grep/ripgrep fallback and disable post-edit diagnostics |
 | `SIWAH_LSP_DIAGNOSTICS` | Set to `0` to disable automatic post-edit LSP diagnostics |
@@ -1028,8 +958,6 @@ composer, and moves usage, context, and shortcuts into the footer. Set
 | `SEARXNG_URL` | Self-hosted SearXNG base URL for web search |
 | `ANTHROPIC_API_KEY` | Native Anthropic provider key |
 | `GEMINI_API_KEY` | Native Gemini provider key |
-| `SIWAH_EVAL_DIR` | Complete evaluation tree (`golden/`, `heldout/`, `traps/`) |
-| `SIWAH_HELDOUT_DIR` | Separately distributed heldout suite directory |
 | `SIWAH_TEST_DOCKER` | Set to `1` to run Docker sandbox tests |
 
 Internal daemon variables `SIWAH_RUNTIME_TOKEN` and `SIWAH_SUPERVISOR_NONCE` are

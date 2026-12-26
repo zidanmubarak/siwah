@@ -756,7 +756,6 @@ for (const type of [
   "help",
   "cost",
   "doctor",
-  "evolution",
   "checkpoints",
   "rewind",
   "turns",

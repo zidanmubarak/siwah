@@ -374,10 +374,6 @@ function Shell(props: { layout: TuiLayout }) {
         await store.refreshUsage()
         store.openDialog({ type: "cost" })
         return
-      case "/evolve":
-        await store.reloadEvolution()
-        store.openDialog({ type: "evolution" })
-        return
       case "/checkpoints":
         if (!store.session()) store.notify("Start a session first", "warning")
         else {
@@ -441,15 +437,6 @@ function Shell(props: { layout: TuiLayout }) {
         return
       case "/update":
         await store.applyUpdate()
-        return
-      case "/rollback":
-        await store.rollbackEvolution(raw.trim().split(/\s+/)[1] ?? null)
-        return
-      case "/pause":
-        await store.pauseEvolution(true)
-        return
-      case "/resume":
-        await store.pauseEvolution(false)
         return
       case "/init": {
         const focus = raw.trim().slice(name.length).trim()

@@ -32,7 +32,6 @@ from siwah.providers.profiles import (
     ModelProfile,
     ModelQuirks,
     PrivacyProfile,
-    profile_path,
     save_profile,
 )
 from siwah.providers.registry import ProviderRegistry, RoleRouter
@@ -824,136 +823,6 @@ def save_privacy_profile(provider: str, model: str, training: bool | None) -> No
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("training", [True, None, "missing", "malformed"])
-async def test_private_routing_never_contacts_unverified_fallback(
-    tmp_path: Path, training: bool | None | str
-) -> None:
-    config = Config(
-        providers={"mock": provider_config(max_retries=0)},
-        roles=RolesConfig(main="mock/private", fallback=["mock/public"]),
-    )
-    save_privacy_profile("mock", "private", False)
-    if training == "malformed":
-        path = profile_path("mock", "public")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("not valid TOML", encoding="utf-8")
-    elif training != "missing":
-        assert not isinstance(training, str)
-        save_privacy_profile("mock", "public", training)
-    seen: list[str] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        model = json.loads(request.content)["model"]
-        seen.append(model)
-        return httpx.Response(429, text="limited") if model == "private" else success()
-
-    registry = ProviderRegistry(
-        config, AuthStore(tmp_path / "auth.json"), transport=httpx.MockTransport(handler)
-    )
-    try:
-        with pytest.raises(ProviderError):
-            await RoleRouter(config, registry).stream(
-                "reflector",
-                model_override="mock/private",
-                messages=[Message(role="user", content="PRIVATE_TRAJECTORY")],
-                tools=[],
-                session_id="ses",
-                emit=noop,
-                require_private=True,
-            )
-    finally:
-        await registry.aclose()
-    assert seen == ["private"]
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("training", [True, None, "missing"])
-async def test_private_routing_fails_closed_without_any_eligible_model(
-    config: Config, tmp_path: Path, training: bool | None | str
-) -> None:
-    if training != "missing":
-        assert not isinstance(training, str)
-        save_privacy_profile("mock", "model-a", training)
-    seen: list[httpx.Request] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        seen.append(request)
-        return success()
-
-    registry = ProviderRegistry(
-        config, AuthStore(tmp_path / "auth.json"), transport=httpx.MockTransport(handler)
-    )
-    try:
-        with pytest.raises(ProviderError) as caught:
-            await RoleRouter(config, registry).stream(
-                "main", messages=[], tools=[], session_id="ses", emit=noop, require_private=True
-            )
-        assert caught.value.code == "provider_privacy"
-    finally:
-        await registry.aclose()
-    assert not seen
-
-
-@pytest.mark.asyncio
-async def test_private_routing_skips_public_primary_and_reports_actual_private_fallback(
-    tmp_path: Path,
-) -> None:
-    config = Config(
-        providers={"mock": provider_config(max_retries=0)},
-        roles=RolesConfig(main="mock/public", fallback=["mock/private"]),
-    )
-    save_privacy_profile("mock", "public", True)
-    save_privacy_profile("mock", "private", False)
-    seen: list[str] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        seen.append(json.loads(request.content)["model"])
-        return success()
-
-    registry = ProviderRegistry(
-        config, AuthStore(tmp_path / "auth.json"), transport=httpx.MockTransport(handler)
-    )
-    try:
-        result = await RoleRouter(config, registry).stream(
-            "main", messages=[], tools=[], session_id="ses", emit=noop, require_private=True
-        )
-    finally:
-        await registry.aclose()
-    assert seen == ["private"]
-    assert result.provider == "mock"
-    assert result.model == "private"
-
-
-@pytest.mark.asyncio
-async def test_private_routing_revalidates_privacy_before_retry(
-    config: Config, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    config.providers["mock"].max_retries = 1
-    save_privacy_profile("mock", "model-a", False)
-    seen: list[httpx.Request] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        seen.append(request)
-        return httpx.Response(429, text="limited")
-
-    async def sleep(_delay: float) -> None:
-        save_privacy_profile("mock", "model-a", True)
-
-    monkeypatch.setattr(asyncio, "sleep", sleep)
-    registry = ProviderRegistry(
-        config, AuthStore(tmp_path / "auth.json"), transport=httpx.MockTransport(handler)
-    )
-    try:
-        with pytest.raises(ProviderError):
-            await RoleRouter(config, registry).stream(
-                "main", messages=[], tools=[], session_id="ses", emit=noop, require_private=True
-            )
-    finally:
-        await registry.aclose()
-    assert len(seen) == 1
-
-
-@pytest.mark.asyncio
 async def test_normal_router_can_still_use_public_model(config: Config, tmp_path: Path) -> None:
     save_privacy_profile("mock", "model-a", True)
     registry = ProviderRegistry(
@@ -1049,41 +918,6 @@ async def test_text_protocol_converts_native_history_and_preserves_extras(
     assert '"path": "a.txt"' in payload["messages"][-2]["content"]
     assert "READ_RESULT" in payload["messages"][-1]["content"]
     assert request.model_dump() == original
-
-
-@pytest.mark.asyncio
-async def test_private_fallback_reports_actual_provider_and_model(tmp_path: Path) -> None:
-    config = Config(
-        providers={
-            "primary": provider_config(base_url="https://primary.invalid/v1", max_retries=0),
-            "backup": provider_config(base_url="https://backup.invalid/v1", max_retries=0),
-        },
-        roles=RolesConfig(main="primary/private-a", fallback=["backup/private-b"]),
-    )
-    save_privacy_profile("primary", "private-a", False)
-    save_privacy_profile("backup", "private-b", False)
-    seen: list[str] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        seen.append(request.url.host)
-        return (
-            httpx.Response(429, text="limited")
-            if request.url.host == "primary.invalid"
-            else success("private backup")
-        )
-
-    registry = ProviderRegistry(
-        config, AuthStore(tmp_path / "auth.json"), transport=httpx.MockTransport(handler)
-    )
-    try:
-        result = await RoleRouter(config, registry).stream(
-            "main", messages=[], tools=[], session_id="ses", emit=noop, require_private=True
-        )
-    finally:
-        await registry.aclose()
-    assert seen == ["primary.invalid", "backup.invalid"]
-    assert result.provider == "backup"
-    assert result.model == "private-b"
 
 
 @pytest.mark.parametrize(

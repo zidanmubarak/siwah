@@ -49,16 +49,11 @@ uv run pytest
 Do not modify these without explicit maintainer approval:
 
 - `src/siwah/kernel/`
-- `src/siwah/eval/`
-- `src/siwah/cli/`
-- `evals/`
-- `tests/kernel/`
+- `src/siwah/permissions/`
+- `src/siwah/auth.py`, `src/siwah/config.py`, `src/siwah/paths.py`,
+  `src/siwah/process.py`, `src/siwah/redaction.py`, `src/siwah/sandbox.py`,
+  and `src/siwah/taint.py`
 - `kernel.manifest.json`
-- `src/siwah/__init__.py`, `__main__.py`, `version.py`, `config.py`, `auth.py`,
-  `paths.py`, `process.py`, `providers/profiles.py`, `providers/__init__.py`,
-  and `pyproject.toml`
-- the protected `src/siwah/adapt/*.py` modules listed in
-  `src/siwah/kernel/boundary.py` (`best_of_n.py` is not protected)
 
 `src/siwah/kernel/boundary.py` is the authoritative inventory.
 
@@ -67,8 +62,9 @@ manifest mismatch is a security signal, not a formatting problem. If your change
 legitimately requires a protected edit, explain why in the issue first and keep
 the diff minimal.
 
-Evolution Level 2 candidates are also forbidden from changing `ui/` or removing
-test lines. Human pull requests may change UI code, but expect a careful review.
+Keep `tests/kernel/` coverage at least as strict as the boundary it protects. Do
+not delete or weaken a boundary test to make a change pass. Human pull requests
+may change UI code, but expect a careful review.
 
 ## Tests
 

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import shutil
 import sys
 from pathlib import Path
 
@@ -9,17 +8,11 @@ import httpx
 import pytest
 from httpx import ASGITransport
 
-from siwah.adapt.models import EvolutionState
-from siwah.adapt.promoter import HarnessRepository
-from siwah.adapt.state import is_paused, save_state
 from siwah.auth import AuthStore
 from siwah.config import AuthConfig, Config, ProviderConfig
 from siwah.core.loop import AgentLoop
 from siwah.core.storage import Store
-from siwah.harness.bootstrap import ensure_harness
 from siwah.harness.skills import create_skill
-from siwah.kernel.audit import audit_event
-from siwah.paths import harness_dir
 from siwah.permissions.policy import PermissionRequest
 from siwah.providers.registry import ProviderRegistry, RoleRouter
 from siwah.server.app import create_app
@@ -515,90 +508,6 @@ async def test_models_skip_providers_without_credentials(
 
 
 @pytest.mark.asyncio
-async def test_evolution_endpoint_reads_state_and_audit(
-    config, store: Store, sample_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
-    monkeypatch.setenv("SIWAH_HOME", str(tmp_path / "home"))
-    save_state(EvolutionState(tag="evo-3", status="canary"))
-    audit_event("evolve.promoted", {"candidate": "seed-test", "tag": "evo-3"})
-
-    runtime = await make_runtime(config, store, sample_repo)
-    app = create_app(config, runtime=runtime, token="test-token")
-    try:
-        transport = ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            response = await client.get(
-                "/v1/evolution", headers={"Authorization": "Bearer test-token"}
-            )
-        assert response.status_code == 200
-        payload = response.json()
-        assert payload["tag"] == "evo-3"
-        assert payload["status"] == "canary"
-        assert payload["events"][0]["event"] == "evolve.promoted"
-    finally:
-        await runtime.close()
-
-
-@pytest.mark.asyncio
-async def test_evolution_pause_and_resume(
-    config, store: Store, sample_repo: Path, tmp_path: Path, monkeypatch
-):
-    monkeypatch.setenv("SIWAH_HOME", str(tmp_path / "home"))
-    runtime = await make_runtime(config, store, sample_repo)
-    app = create_app(config, runtime=runtime, token="test-token")
-    headers = {"Authorization": "Bearer test-token"}
-    try:
-        transport = ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            paused = await client.post(
-                "/v1/evolution/pause", headers=headers, json={"paused": True}
-            )
-            assert paused.status_code == 200
-            assert is_paused() is True
-            resumed = await client.post(
-                "/v1/evolution/pause", headers=headers, json={"paused": False}
-            )
-            assert resumed.status_code == 200
-            assert is_paused() is False
-    finally:
-        await runtime.close()
-
-
-@pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
-@pytest.mark.asyncio
-async def test_evolution_rollback_endpoint_restores_previous_revision(
-    config, store: Store, sample_repo: Path, tmp_path: Path, monkeypatch
-):
-    monkeypatch.setenv("SIWAH_HOME", str(tmp_path / "home"))
-    ensure_harness()
-    repo = HarnessRepository(harness_dir())
-    repo.ensure()
-    prompt = harness_dir() / "prompts" / "system.md"
-    prompt.write_text("version one\n", encoding="utf-8")
-    repo.commit("v1")
-    repo.tag("evo-1")
-    prompt.write_text("version two\n", encoding="utf-8")
-    repo.commit("v2")
-    repo.tag("evo-2")
-
-    runtime = await make_runtime(config, store, sample_repo)
-    app = create_app(config, runtime=runtime, token="test-token")
-    try:
-        transport = ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            response = await client.post(
-                "/v1/evolution/rollback",
-                headers={"Authorization": "Bearer test-token"},
-                json={},
-            )
-        assert response.status_code == 200, response.text
-        assert response.json()["ok"] is True
-        assert prompt.read_text(encoding="utf-8") == "version one\n"
-    finally:
-        await runtime.close()
-
-
-@pytest.mark.asyncio
 async def test_server_accepts_image_attachments(config, store: Store, sample_repo: Path):
     runtime = await make_runtime(config, store, sample_repo)
     app = create_app(config, runtime=runtime, token="test-token")
@@ -624,43 +533,6 @@ async def test_server_accepts_image_attachments(config, store: Store, sample_rep
         messages = await client.get(f"/v1/sessions/{session_id}/messages", headers=headers)
         user = next(item for item in messages.json()["messages"] if item["role"] == "user")
         assert user["attachments"] == [{"mime": "image/png", "data": "YWJj", "name": "pasted.png"}]
-
-
-async def test_daemon_records_matching_canary_observations_across_reopen(
-    config, store, sample_repo, monkeypatch
-):
-    monkeypatch.setattr(
-        "siwah.server.runtime.load_state",
-        lambda: EvolutionState(tag="evo-test", status="canary", canary_tag="evo-test"),
-    )
-    runtime = await make_runtime(config, store, sample_repo)
-    session = store.create_session(cwd=str(sample_repo), model="mock/model-a")
-    before = store.create_session(cwd=str(sample_repo), model="mock/model-a")
-    store.record_run_observation(
-        run_id="baseline-run",
-        session=before,
-        model="mock/model-a",
-        tag="baseline",
-        tools=1,
-        errors=1,
-        corrected=False,
-        aborted=False,
-        allowance=0.002,
-    )
-    runtime.submit_run(session, "Read this project")
-    await runtime._tasks[session.id]
-    reopen = Store(store.path)
-    try:
-        groups = reopen.compare_run_observations(
-            before="baseline", after="evo-test", min_sessions=1
-        )
-        assert len(groups) == 1
-        assert groups[0]["ready"] is True
-        assert groups[0]["before"]["tool_error_rate"] == 1
-        assert groups[0]["after"]["tool_error_rate"] == 0
-        assert groups[0]["after"]["allowance_per_turn"] == pytest.approx(0.001)
-    finally:
-        reopen.close()
 
 
 async def test_active_run_applies_correction_before_old_tools_and_keeps_timing(

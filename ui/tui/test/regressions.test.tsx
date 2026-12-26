@@ -25,7 +25,6 @@ function readyStore(): TuiStore {
   store.models({ providers: [], roles: { main: "mock/model-a" } })
   store.auth({ providers: [] })
   store.sessions([])
-  store.evolution({ tag: "evo-0", status: "idle", events: [] })
   store.session({
     id: "ses_demo",
     title: "debug",
@@ -400,7 +399,6 @@ test("TUI /effort and /permissions update the runtime settings", async () => {
     roles: { main: "mock/model-a" },
   })
   const calls: Array<Record<string, unknown>> = []
-  const events: string[] = []
   internal(store).api = {
     updateSession: async (_id: string, body: Record<string, unknown>) => {
       calls.push(body)
@@ -410,15 +408,6 @@ test("TUI /effort and /permissions update the runtime settings", async () => {
     },
     setDefaultEffort: async (effort: string) => ({ effort }),
     setPermissionMode: async (mode: string) => ({ mode }),
-    evolution: async () => ({ tag: "evo-1", status: "idle", events: [] }),
-    evolutionPause: async (paused: boolean) => {
-      events.push(`pause:${paused}`)
-      return { ok: true }
-    },
-    evolutionRollback: async (tag?: string | null) => {
-      events.push(`rollback:${tag ?? ""}`)
-      return { ok: true, tag: tag ?? "evo-0", commit: "c" }
-    },
   }
   const setup = await testRender(() => <App store={store} initialize={false} />, {
     width: 110,
@@ -454,16 +443,6 @@ test("TUI /effort and /permissions update the runtime settings", async () => {
     setup.mockInput.pressEnter()
     await new Promise((resolve) => setTimeout(resolve, 100))
     expect(store.showReasoning()).toBe(false)
-
-    setup.mockInput.typeText("/pause")
-    setup.mockInput.pressEnter()
-    await new Promise((resolve) => setTimeout(resolve, 100))
-    expect(events).toContain("pause:true")
-
-    setup.mockInput.typeText("/rollback evo-1")
-    setup.mockInput.pressEnter()
-    await new Promise((resolve) => setTimeout(resolve, 100))
-    expect(events).toContain("rollback:evo-1")
   } finally {
     setup.renderer.destroy()
   }

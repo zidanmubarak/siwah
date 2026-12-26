@@ -272,8 +272,6 @@ class LearningLesson(BaseModel):
 class LearningGraphResponse(BaseModel):
     skills: list[LearningSkill] = Field(default_factory=list)
     lessons: list[LearningLesson] = Field(default_factory=list)
-    evolution_tag: str | None = None
-    evolution_status: str = "idle"
 
 
 class InitMemoryRequest(BaseModel):
@@ -617,35 +615,6 @@ class ToolOutputResponse(BaseModel):
     name: str
     output: str = ""
     handle: str | None = None
-
-
-class EvolutionSummary(BaseModel):
-    tag: str | None = None
-    status: str = "idle"
-    paused: bool = False
-    events: list[dict[str, Any]] = Field(default_factory=list)
-    observations: list[dict[str, Any]] = Field(default_factory=list)
-
-
-class EvolutionDiffResponse(BaseModel):
-    tag: str | None = None
-    previous_tag: str | None = None
-    diff: str = ""
-    truncated: bool = False
-
-
-class EvolutionPauseRequest(BaseModel):
-    paused: bool = True
-
-
-class EvolutionRollbackRequest(BaseModel):
-    tag: str | None = None
-
-
-class EvolutionRollbackResponse(BaseModel):
-    ok: bool = True
-    tag: str | None = None
-    commit: str | None = None
 
 
 class CommandInfo(BaseModel):

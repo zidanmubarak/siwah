@@ -62,11 +62,11 @@ Environment:
   and a moving sand wave beside the model in the status bar while a run is
   active.
 - Status bar and footer: the width-aware footer keeps mode and permission visible
-  while fitting model, connection, context, effort, ChatGPT plan, and evolution
-  fields when they fit. Context percentages round consistently across the
-  summary, pulse, cost dialog, and footers, and plan/evolution notices appear in
-  both layouts. Context usage appears in the composer stats and footer; `/cost`
-  reports tokens, allowance, and cost.
+  while fitting model, connection, context, effort, and ChatGPT plan fields when
+  they fit. Context percentages round consistently across the summary, pulse,
+  cost dialog, and footers, and plan notices appear in both layouts. Context
+  usage appears in the composer stats and footer; `/cost` reports tokens,
+  allowance, and cost.
 - Multi-line prompt; Enter send; Ctrl+N newline (Shift+Enter where the terminal
   reports it, plus Alt+Enter and `\`+Enter fallbacks); `↑` recalls the last
   prompt and Ctrl+R opens the full history;
@@ -122,7 +122,7 @@ Environment:
   `+N more · scroll`, and `/todos` opens the full filterable list.
 - `/connect` lists configured providers, explains where provider config lives,
   and masks typed or pasted API keys as `*` (the key is never rendered).
-- Panels: sessions, models, cost, evolve, checkpoints, skills, memory, connect,
+- Panels: sessions, models, cost, checkpoints, skills, memory, connect,
   doctor, theme. Model lists include context/output, tool support, privacy and
   pricing hints; providers that fail are shown as unavailable instead of
   silently disappearing. Resource dialogs show retryable errors instead of

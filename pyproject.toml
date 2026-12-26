@@ -1,7 +1,7 @@
 [project]
 name = "siwah"
 version = "1.7.0"
-description = "Self-improving coding agent harness CLI"
+description = "Local-first terminal coding agent CLI"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]

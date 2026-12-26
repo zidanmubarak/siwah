@@ -46,7 +46,6 @@ export type McpStatus = Schemas["McpStatusResponse"]
 export type TeamBoard = Schemas["TeamBoardResponse"]
 export type ContextBreakdown = Schemas["ContextBreakdownResponse"]
 export type BranchSummary = Schemas["BranchSummaryResponse"]
-export type EvolutionDiff = Schemas["EvolutionDiffResponse"]
 export type MessageAttachment = Schemas["MessageAttachment"]
 type SessionExport = Schemas["SessionExportResponse"]
 export type ExportFormat = "markdown" | "json" | "jsonl" | "html" | "patch" | "handoff"
@@ -585,34 +584,6 @@ export class SiwahApi {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ command, approved, timeout_s: timeoutS }),
     })
-  }
-
-  evolution() {
-    return this.request<Schemas["EvolutionSummary"]>("/v1/evolution")
-  }
-
-  evolutionPause(paused = true) {
-    return this.request<{ ok: boolean }>("/v1/evolution/pause", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ paused }),
-    })
-  }
-
-  evolutionRollback(tag?: string | null) {
-    return this.request<{ ok: boolean; tag?: string | null; commit?: string | null }>(
-      "/v1/evolution/rollback",
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tag: tag ?? null }),
-      },
-    )
-  }
-
-  evolutionDiff(tag?: string | null) {
-    const query = tag ? `?tag=${encodeURIComponent(tag)}` : ""
-    return this.request<EvolutionDiff>(`/v1/evolution/diff${query}`)
   }
 
   commands(cwd?: string) {

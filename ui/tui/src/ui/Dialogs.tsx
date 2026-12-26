@@ -551,8 +551,6 @@ export function DialogHost(
         )
       case "doctor":
         return <DoctorDialog onClose={close} />
-      case "evolution":
-        return <EvolutionDialog onClose={close} />
       case "changes":
         return (
           <ChangesDialog
@@ -1366,176 +1364,6 @@ function DoctorDialog(props: { onClose: () => void }) {
           </For>
         </Show>
         <text fg={theme.dim}>Esc closes</text>
-      </box>
-    </Modal>
-  )
-}
-
-function evolutionRecord(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" ? (value as Record<string, unknown>) : {}
-}
-
-function evolutionText(value: unknown): string {
-  return typeof value === "string" ? value : ""
-}
-
-function summarizeEvolution(event: unknown): string {
-  const row = evolutionRecord(event)
-  const kind = evolutionText(row.event)
-  const data = evolutionRecord(row.data)
-  const candidate = evolutionText(data.candidate)
-  const tag = evolutionText(data.tag)
-  const errors = Array.isArray(data.errors) ? data.errors.map(String).join("; ") : ""
-  let text = kind || "evolution event"
-  if (kind === "evolve.level2.rejected") {
-    text = `Level 2 rejected · ${candidate || "candidate"}: ${errors || "gate failed"}`
-  } else if (kind === "evolve.rejected") {
-    text = `Rejected · ${evolutionText(data.stage) || "proposal"}: ${errors || "no candidate"}`
-  } else if (kind === "evolve.level2.promoted") {
-    text = `Level 2 promoted · ${tag || candidate || "candidate"}`
-  } else if (kind === "evolve.promoted") {
-    text = `Promoted · ${tag || candidate || "candidate"}`
-  } else if (kind === "evolve.canary") {
-    text = `Canary · ${tag || candidate || "candidate"}`
-  } else if (kind === "evolve.canary_surface") {
-    const surface = evolutionText(data.surface) || "run"
-    const sessions = typeof data.sessions === "number" ? data.sessions : 0
-    text = `Canary sample · ${surface}${sessions ? ` (${sessions})` : ""}`
-  } else if (kind === "evolve.level2.rollback") {
-    text = `Level 2 rolled back · ${tag || candidate || "candidate"}`
-  } else if (kind === "evolve.rollback_manual") {
-    text = `Manual rollback · ${tag || "previous revision"} ${data.ok === false ? "failed" : "ok"}`
-  } else if (kind === "evolve.paused" || kind === "evolve.resumed") {
-    text = `${kind === "evolve.paused" ? "Paused" : "Resumed"} · ${evolutionText(data.by) || "manual"}`
-  }
-  return ellipsis(text, 110)
-}
-
-function groupedEvolution(events: unknown[]): { text: string; count: number }[] {
-  const grouped: { text: string; count: number }[] = []
-  for (const event of events) {
-    const text = summarizeEvolution(event)
-    const last = grouped[grouped.length - 1]
-    if (last && last.text === text) last.count += 1
-    else grouped.push({ text, count: 1 })
-  }
-  return grouped.slice(-8)
-}
-
-function EvolutionDialog(props: { onClose: () => void }) {
-  const store = useStore()
-  const theme = useTheme()
-  const [preview, setPreview] = createSignal<{
-    loading: boolean
-    diff?: string
-    tag?: string
-    error?: string
-  } | null>(null)
-  const [confirming, setConfirming] = createSignal(false)
-  const loadDiff = async () => {
-    setPreview({ loading: true })
-    const result = await store.evolutionDiff()
-    if (!result) {
-      setPreview({ loading: false, error: "Diff unavailable for this revision." })
-      return
-    }
-    setPreview({ loading: false, diff: result.diff ?? "", tag: result.tag ?? undefined })
-  }
-  useKeyboard((key) => {
-    if (key.name === "escape") {
-      key.stopPropagation()
-      if (confirming() || preview()) {
-        setConfirming(false)
-        setPreview(null)
-      } else {
-        props.onClose()
-      }
-      return
-    }
-    if (confirming()) {
-      if (key.name === "y") {
-        key.stopPropagation()
-        setConfirming(false)
-        setPreview(null)
-        void store.rollbackEvolution()
-      } else if (key.name === "n") {
-        key.stopPropagation()
-        setConfirming(false)
-        setPreview(null)
-      }
-      return
-    }
-    if (key.name === "r") {
-      key.stopPropagation()
-      setConfirming(true)
-      void loadDiff()
-    }
-    if (key.name === "d") {
-      key.stopPropagation()
-      void loadDiff()
-    }
-    if (key.name === "p") {
-      key.stopPropagation()
-      void store.pauseEvolution(!store.evolution()?.paused)
-    }
-  })
-  const events = () => store.evolution()?.events ?? []
-  const status = () =>
-    store.evolution()?.paused ? "paused" : (store.evolution()?.status ?? "idle")
-  return (
-    <Modal title="evolve" width={84} height={24}>
-      <box flexDirection="column" gap={1}>
-        <Notice>
-          <text fg={theme.text}>
-            {`tag ${store.evolution()?.tag ?? "evo-0"} · ${status()} · auto evolution`}
-          </text>
-        </Notice>
-        <Show when={preview()} fallback={null}>
-          {(current) => (
-            <box flexDirection="column" gap={1}>
-              <text fg={theme.muted}>
-                {`diff ${current().tag ?? store.evolution()?.tag ?? "latest"}`}
-              </text>
-              <Show when={!current().loading} fallback={<text fg={theme.dim}>Loading diff…</text>}>
-                <Show
-                  when={current().error}
-                  fallback={
-                    <text fg={theme.text} wrapMode="word">
-                      {current().diff || "No diff available for this revision."}
-                    </text>
-                  }
-                >
-                  <text fg={theme.error}>{current().error}</text>
-                </Show>
-              </Show>
-              <Show
-                when={confirming()}
-                fallback={<text fg={theme.dim}>d diff · r review rollback · p pause/resume</text>}
-              >
-                <text fg={theme.warning}>y approves rollback of this revision · n cancels</text>
-              </Show>
-            </box>
-          )}
-        </Show>
-        <Show when={!preview()}>
-          <text fg={theme.dim}>
-            Propose → gate → canary → promote. d diff · r rollback · p pause/resume.
-          </text>
-          <Show when={events().length === 0} fallback={null}>
-            <text fg={theme.dim}>No evolution cycles yet.</text>
-          </Show>
-          <For each={groupedEvolution(events())}>
-            {(event) => (
-              <box border={["left"]} borderColor={theme.border} paddingLeft={1}>
-                <text fg={theme.muted} wrapMode="word">
-                  {event.count > 1 ? `${event.text} ×${event.count}` : event.text}
-                </text>
-              </box>
-            )}
-          </For>
-          <box flexGrow={1} />
-          <text fg={theme.dim}>d diff · r review rollback · p pause/resume · Esc closes</text>
-        </Show>
       </box>
     </Modal>
   )
@@ -2449,7 +2277,7 @@ function LearnedDialog(props: { onClose: () => void }) {
             <>
               <Notice>
                 <text fg={theme.accent}>
-                  {`${value().skills?.length ?? 0} skills · ${value().lessons?.length ?? 0} lessons · ${value().evolution_tag ?? "evo-0"} · ${value().evolution_status ?? "idle"}`}
+                  {`${value().skills?.length ?? 0} skills · ${value().lessons?.length ?? 0} lessons`}
                 </text>
               </Notice>
               <SectionLabel>skills</SectionLabel>

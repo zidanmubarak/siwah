@@ -61,6 +61,7 @@ exports[`transcript, tool card and diff snapshot: transcript-120x34 1`] = `
                                                                                                                         
                                                                                                                         
                                                                                                                         
+                                                                                                                        
    ▸ tasks 1/2 · 50% █████░░░░░ ◐ fix subtraction                                                              /todos   
   ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮  
   │                                                                                                                  │  
@@ -70,7 +71,6 @@ exports[`transcript, tool card and diff snapshot: transcript-120x34 1`] = `
   │                                                                                                                  │  
   ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯  
   ctx █░░░░░░░░░░░░░░░ 2% 2k/100k · effort auto                                                                  siwah  
-  evo-0 idle                                                                                                            
 "
 `;
 

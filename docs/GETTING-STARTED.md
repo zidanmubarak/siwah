@@ -80,17 +80,16 @@ A uv tool install puts the package in uv's tool environment and does not create
 under `~/.siwah`. On Windows the `siwah` shim is usually in
 `%USERPROFILE%\.local\bin`; on Unix it is usually `~/.local/bin`.
 
-The wheel includes the CLI, daemon, and evaluation engine. It does not include
-the platform-specific TUI binary. On the first interactive launch, `siwah`
-downloads the matching asset from the release and verifies its SHA256 checksum.
-Use `siwah install-tui` to fetch it explicitly, place it in `~/.siwah/bin/`
+The wheel includes the CLI and daemon. It does not include the platform-specific
+TUI binary. On the first interactive launch, `siwah` downloads the matching
+asset from the release and verifies its SHA256 checksum. Use
+`siwah install-tui` to fetch it explicitly, place it in `~/.siwah/bin/`
 (Windows: `siwah-tui.exe`), or set `SIWAH_TUI_BINARY` to its path. Without a
 binary, use `siwah run "..." --ui plain`.
 
 Update a PyPI install with `uv tool upgrade siwah` or `pip install -U siwah`.
 `/update` only applies to the editable source checkout from the bootstrap or
-manual checkout. Evaluation from a wheel needs `SIWAH_EVAL_DIR` pointing at a
-source checkout's `evals/` tree.
+manual checkout.
 
 ### Harness and private memory
 
@@ -99,8 +98,8 @@ append instructions, tool guidance, skills, subagents, commands, hooks, themes,
 profiles, and config. Private
 user memory and learned lessons stay outside it under `~/.siwah/memory/`
 (`user.md`, `quick.md`, `lessons.md`); project memory stays in
-`<repo>/.siwah/project.md` and `<repo>/.siwah/lessons.md`. Harness rollback never
-touches private memory. Promote a mature lesson to a skill when it becomes a
+`<repo>/.siwah/project.md` and `<repo>/.siwah/lessons.md`. Editing harness files does
+not touch private memory. Promote a mature lesson to a skill when it becomes a
 repeatable procedure.
 
 ## First run
@@ -264,18 +263,16 @@ harness under `~/.siwah/harness/` for reusable defaults.
 
 | Path | Purpose |
 |---|---|
-| `~/.siwah/harness/config.toml` | Providers, roles, permissions, budgets, and runtime settings |
+| `~/.siwah/harness/config.toml` | Providers, roles, permissions, allowance caps, and runtime settings |
 | `~/.siwah/src/` | Editable checkout from the bootstrap installer; absent for `uv tool install` |
 | `~/.siwah/auth.json` | Provider credentials (mode 600) |
 | `~/.siwah/harness/` | Editable prompts, instructions, guidance, skills, commands, subagents, profiles, hooks, themes |
 | `~/.siwah/state.db` | Sessions, messages, tool calls, and traces |
 | `~/.siwah/checkpoints/<session-id>/` | Shadow-git snapshots |
 | `~/.siwah/tool_outputs/<session>/` | Offloaded large tool output |
-| `~/.siwah/eval/` | Evaluation reports and baseline cache |
 | `~/.siwah/logs/daemon.log` | Daemon and supervisor logs |
 | `~/.siwah/runtime.json` | Current daemon host, port, token, and PID (mode 600) |
 | `~/.siwah/audit.jsonl` | Hash-chained audit events |
-| `~/.siwah/budget-state.json` | Evolution budget counters |
 
 Set `SIWAH_HOME` to use a different root, which is useful for tests and isolated
 demos.
@@ -322,23 +319,10 @@ caches, and the bootstrap checkout. The command prints the final
 uninstaller runs outside siwah and removes that package too. It does not remove
 uv, Bun, or Python. See the [CLI](CLI.md#uninstall) reference.
 
-## Evaluation and evolution need a source checkout
-
-The public repository includes the evaluation runner and 30 golden tasks, but a
-wheel install does not include the `evals/` tree. To run evaluation or evolution:
-
-- use a source checkout (the bootstrap provides one at `~/.siwah/src`), or
-- pass `--eval-dir <path>` to `siwah eval`, or
-- set `SIWAH_EVAL_DIR` to a complete evaluation tree.
-
-The public repository ships three heldout samples. The full heldout suite is
-distributed separately; point `SIWAH_HELDOUT_DIR` at it when you have it. See
-[Evaluation](EVALUATION.md) for the suite layout.
-
 ## Next steps
 
 - [Configuration](CONFIGURATION.md) — providers, roles, permissions, sandbox,
-  budgets, and environment variables.
+  allowance caps, and environment variables.
 - [CLI reference](CLI.md) — every command and option.
 - [Architecture](ARCHITECTURE.md) — how the daemon, supervisor, and kernel fit
   together.

@@ -1,4 +1,4 @@
-"""Canonical protected-path predicate for the kernel and eval trees."""
+"""Canonical protected-path predicate for security-critical runtime code."""
 
 from __future__ import annotations
 
@@ -7,16 +7,10 @@ from pathlib import Path
 from .boundary import PROTECTED_RECOVERY_PATHS
 
 PROTECTED_PATHS = tuple(tuple(path.split("/")) for path in PROTECTED_RECOVERY_PATHS)
-_UNIVERSAL_PATHS = (
-    ("src", "siwah", "kernel"),
-    ("evals",),
-    ("tests", "kernel"),
-    ("kernel.manifest.json",),
-)
 
 
 def _enforcement_root(root: Path) -> bool:
-    """Extra dependency protection belongs to Siwah checkouts, not user projects."""
+    """Protection applies only to this Siwah installation or a Siwah checkout."""
     installed = Path(__file__).resolve().parents[3]
     return root == installed or (
         (root / "kernel.manifest.json").is_file() and (root / "src/siwah/kernel/guard.py").is_file()
@@ -33,12 +27,11 @@ def protected_display_paths() -> tuple[str, ...]:
 
 
 def is_protected(path: Path | str, *, workspace: Path | str | None = None) -> bool:
-    """Return true when a path is inside a kernel/eval protected area.
+    """Return true when a path is inside a protected security boundary.
 
-    Kernel/eval path layouts remain universally reserved. Additional metadata
-    and dependency paths apply only to the installed source or an evolution
-    checkout carrying its kernel and manifest. An unrelated Python project's
-    pyproject.toml is not Siwah's trust anchor.
+    Kernel, permission policy, credential, sandbox, redaction and taint paths
+    are reserved in the Siwah installation and in Siwah checkouts carrying the
+    kernel guard and manifest. Unrelated user projects are never blocked.
     """
 
     candidate = Path(path).expanduser()
@@ -52,16 +45,7 @@ def is_protected(path: Path | str, *, workspace: Path | str | None = None) -> bo
             parts = resolved.relative_to(root).parts
         except (OSError, ValueError):
             return False
-        prefixes = PROTECTED_PATHS if _enforcement_root(root) else _UNIVERSAL_PATHS
-        return _matches(parts, prefixes)
-    parts = resolved.parts
-    lowered = tuple(part.lower() for part in parts)
-    if any(
-        lowered[index : index + len(prefix)] == prefix
-        for prefix in _UNIVERSAL_PATHS
-        for index in range(0, len(lowered) - len(prefix) + 1)
-    ):
-        return True
+        return _enforcement_root(root) and _matches(parts, PROTECTED_PATHS)
     return any(
         _enforcement_root(root) and _matches(resolved.relative_to(root).parts, PROTECTED_PATHS)
         for root in resolved.parents

@@ -21,7 +21,6 @@ import {
   type Checkpoint,
   type ContextBreakdown,
   type EventEnvelope,
-  type EvolutionDiff,
   type ExportFormat,
   errorSuggestion,
   type McpServerStatus,
@@ -201,7 +200,6 @@ export type DialogState =
   | { type: "find"; query: string }
   | { type: "connect" }
   | { type: "doctor" }
-  | { type: "evolution" }
   | { type: "checkpoints" }
   | { type: "changes"; scope: "turn" | "workspace"; checkpointId?: string }
   | { type: "skills" }
@@ -413,12 +411,6 @@ export class TuiStore {
   readonly meta = callableSignal<Meta | null>(null)
   readonly updateStatus = callableSignal<UpdateStatus | null>(null)
   readonly auth = callableSignal<AuthStatus | null>(null)
-  readonly evolution = callableSignal<{
-    tag?: string | null
-    status?: string
-    paused?: boolean
-    events?: unknown[]
-  } | null>(null)
   readonly customCommands = callableSignal<
     Array<{ name: string; description: string; body: string }>
   >([])
@@ -770,7 +762,6 @@ export class TuiStore {
       void auth.then(() => {
         this.startupAuth = null
       })
-      void this.reloadEvolution()
       void this.reloadCommands()
       await Promise.all([this.reloadSessions(), auth, this.reloadPermissionMode()])
       const requested = process.env.SIWAH_PERMISSION_MODE
@@ -1041,22 +1032,6 @@ export class TuiStore {
     }
   }
 
-  async reloadEvolution(): Promise<void> {
-    if (!this.api) return
-    try {
-      this.evolution(
-        (await this.api.evolution()) as {
-          tag?: string | null
-          status?: string
-          paused?: boolean
-          events?: unknown[]
-        },
-      )
-    } catch {
-      // Evolution may be unavailable; absence is normal.
-    }
-  }
-
   async checkForUpdate(refresh = false): Promise<void> {
     if (!this.api) return
     try {
@@ -1103,38 +1078,6 @@ export class TuiStore {
       }
     } catch (error) {
       this.closeDialog()
-      this.notify(errorSuggestion(error), "error")
-    }
-  }
-
-  async evolutionDiff(tag?: string | null): Promise<EvolutionDiff | null> {
-    if (!this.api) return null
-    try {
-      return await this.api.evolutionDiff(tag)
-    } catch (error) {
-      this.notify(errorSuggestion(error), "error")
-      return null
-    }
-  }
-
-  async rollbackEvolution(tag?: string | null): Promise<void> {
-    if (!this.api) return
-    try {
-      await this.api.evolutionRollback(tag)
-      await this.reloadEvolution()
-      this.notify("Evolution rolled back", "success")
-    } catch (error) {
-      this.notify(errorSuggestion(error), "error")
-    }
-  }
-
-  async pauseEvolution(paused = true): Promise<void> {
-    if (!this.api) return
-    try {
-      await this.api.evolutionPause(paused)
-      await this.reloadEvolution()
-      this.notify(paused ? "Evolution paused" : "Evolution resumed", "success")
-    } catch (error) {
       this.notify(errorSuggestion(error), "error")
     }
   }
@@ -3219,30 +3162,6 @@ export class TuiStore {
       case "plan": {
         this.notify(`Plan saved to ${text(data.path, ".siwah/plan.md")}`, "success")
         void this.loadPlan()
-        break
-      }
-      case "evolution.event": {
-        const kind = text(data.kind, "update")
-        const tag = text(data.tag)
-        if (kind === "canary_rollback") {
-          const reasons = Array.isArray(data.reasons)
-            ? data.reasons.map((item) => text(item)).join("; ")
-            : text(data.reasons, "canary threshold exceeded")
-          this.notify(`Harness rolled back${tag ? ` from ${tag}` : ""}: ${reasons}`, "warning")
-        } else if (kind === "core_canary_rollback") {
-          const reason = text(data.reason, "canary threshold exceeded")
-          this.notify(`Core harness rolled back${tag ? ` from ${tag}` : ""}: ${reason}`, "warning")
-        } else if (kind === "canary_error") {
-          this.notify(`Canary check failed: ${text(data.error, "unknown error")}`, "warning")
-        } else if (kind === "canary") {
-          const sessions = number(data.sessions)
-          this.notify(`Canary sample recorded${tag ? ` for ${tag}` : ""} (${sessions})`, "info")
-        } else if (kind === "triggered") {
-          this.notify("Automatic evolution cycle started", "info")
-        } else {
-          this.notify(`siwah learned: ${kind}`, "info")
-        }
-        void this.reloadEvolution()
         break
       }
       default:

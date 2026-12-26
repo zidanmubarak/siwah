@@ -2161,3 +2161,18 @@ test("terminal subagent.end settles unlinked actor events for error and cancella
     { kind: "message", id: "bm", text: "", done: true },
   ])
 })
+
+test("unknown legacy session events are ignored without mutating state", () => {
+  const store = ready()
+  event(store, 1, "evolution.event", {
+    kind: "canary_rollback",
+    tag: "evo-3",
+    reasons: ["regressed"],
+  })
+  event(store, 2, "legacy.unknown", { anything: true })
+  expect(store.messages()).toEqual([])
+  expect(store.toasts()).toEqual([])
+  expect(store.running()).toBe(false)
+  expect(store.session()?.id).toBe("a")
+  expect(store.permission()).toBeNull()
+})

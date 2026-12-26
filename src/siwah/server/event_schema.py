@@ -183,13 +183,6 @@ EVENT_EXAMPLES: dict[str, dict[str, Any]] = {
         "new_failures": [],
     },
     "plan": {"path": "/work/repo/.siwah/plan.md", "content": "1. Inspect the code."},
-    "evolution.event": {
-        "kind": "canary",
-        "tag": "evo-1",
-        "ok": True,
-        "reasons": [],
-        "sessions": 3,
-    },
     "error": {
         "code": "provider_error",
         "message": "The provider request failed.",

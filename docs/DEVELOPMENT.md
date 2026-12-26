@@ -154,16 +154,11 @@ See [Releasing](RELEASING.md) before publishing anything.
 Do not change these without explicit maintainer approval and a deliberate review:
 
 - `src/siwah/kernel/`
-- `src/siwah/eval/`
-- `src/siwah/cli/`
-- `evals/`
-- `tests/kernel/`
+- `src/siwah/permissions/`
+- `src/siwah/auth.py`, `src/siwah/config.py`, `src/siwah/paths.py`,
+  `src/siwah/process.py`, `src/siwah/redaction.py`, `src/siwah/sandbox.py`,
+  and `src/siwah/taint.py`
 - `kernel.manifest.json`
-- `src/siwah/__init__.py`, `__main__.py`, `version.py`, `config.py`, `auth.py`,
-  `paths.py`, `process.py`, `providers/profiles.py`, `providers/__init__.py`,
-  and `pyproject.toml`
-- the protected `src/siwah/adapt/*.py` modules listed in
-  `src/siwah/kernel/boundary.py` (`best_of_n.py` is not protected)
 
 `src/siwah/kernel/boundary.py` is the authoritative inventory.
 
@@ -176,8 +171,8 @@ uv run siwah kernel manifest --write
 Do not run that command as part of an ordinary feature PR. A mismatch is a
 security signal, not a file to refresh casually.
 
-Evolution Level 2 candidates are also forbidden from changing `ui/` and from
-removing test lines.
+Keep `tests/kernel/` coverage at least as strict as the boundary it protects. Do
+not delete or weaken a boundary test to make a change pass.
 
 ## Tests
 

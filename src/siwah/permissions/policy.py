@@ -2,7 +2,7 @@
 
 This is an application-level boundary, not a sandbox. A deliberately malicious
 `bash` command can still leave the workspace; the README must say so. The guard
-prevents accidental writes and protects the kernel/eval areas from the agent.
+prevents accidental writes and protects security-critical runtime paths.
 """
 
 from __future__ import annotations
@@ -200,7 +200,7 @@ class PermissionPolicy:
         return False
 
     def is_protected(self, path: Path) -> bool:
-        """Kernel, evals, kernel tests, and the manifest are never agent-writable."""
+        """Kernel and security-critical runtime paths are never agent-writable."""
 
         return is_protected_path(path, workspace=self.workspace)
 

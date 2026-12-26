@@ -52,7 +52,8 @@ export function classifyMarkdown(content: string): MarkdownRow[] {
   for (const line of content.replace(/\r\n/g, "\n").split("\n")) {
     const marker = /^\s*(`{3,}|~{3,})(.*)$/.exec(line)
     if (marker) {
-      const delimiter = marker[1]!
+      const delimiter = marker[1]
+      if (!delimiter) continue
       const rest = marker[2] ?? ""
       if (fence === null) {
         fence = delimiter

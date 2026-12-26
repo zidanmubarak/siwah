@@ -5,7 +5,8 @@ test("run clock starts before the server run ID and keeps its origin when the ID
   const first = advanceRunClock(null, true, "session-a", null, 1000)
   const admitted = advanceRunClock(first, true, "session-a", "run-a", 3000)
   expect(admitted).toEqual({ session: "session-a", run: "run-a", started: 1000 })
-  expect(elapsedLabel(admitted!.started, 12999)).toBe("11s")
+  if (!admitted) throw new Error("run clock was not admitted")
+  expect(elapsedLabel(admitted.started, 12999)).toBe("11s")
 })
 
 test("run clock resets on run or session change and clears on idle", () => {

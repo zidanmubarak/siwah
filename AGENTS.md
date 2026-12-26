@@ -7,7 +7,7 @@ documents; the rules are not different.
 ## What this project is
 
 siwah is a local coding agent harness: a Python daemon, a TypeScript terminal UI,
-a CLI, evaluation suites, and an evolution loop with kernel protection and
+a CLI, and security-critical kernel boundaries with manifest verification and
 rollback. Keep the public behavior honest. Do not describe an aspiration as a
 shipped feature.
 
@@ -15,17 +15,15 @@ shipped feature.
 
 | Path | Purpose |
 |---|---|
-| `src/siwah/kernel/` | Protected guard, manifest, audit, gate, budget, supervisor, evolution |
+| `src/siwah/kernel/` | Protected guard, boundary, manifest, audit, snapshot, supervisor |
 | `src/siwah/core/` | Agent loop, sessions, checkpoints, context, verifier, plan, subagents |
 | `src/siwah/providers/` | OpenAI-compatible adapter, streaming, accounting, profiles |
 | `src/siwah/tools/` | File, edit, search, shell, memory, skill, task, job, MCP tools |
 | `src/siwah/server/` | FastAPI app, schemas, SSE bus, runtime |
-| `src/siwah/adapt/` | Compatibility exports, best-of-N, observer, synthetic fixtures |
-| `src/siwah/eval/` | Protected fixture loader and evaluation compatibility |
+| `src/siwah/permissions/` | Permission policy, profiles, path guards |
 | `src/siwah/cli/` | Typer commands and plain/JSON renderers |
 | `ui/tui/` | OpenTUI + Solid TUI and generated API types |
-| `evals/` | Protected golden, heldout, traps, baseline |
-| `tests/` | Python tests, including protected kernel tests |
+| `tests/` | Python tests, including kernel boundary tests |
 
 ## Setup
 
@@ -69,16 +67,11 @@ Do not modify these unless a maintainer explicitly asks and the change is
 reviewed as a human-owned change:
 
 - `src/siwah/kernel/`
-- `src/siwah/eval/`
-- `src/siwah/cli/`
-- `evals/`
-- `tests/kernel/`
+- `src/siwah/permissions/`
+- `src/siwah/auth.py`, `src/siwah/config.py`, `src/siwah/paths.py`,
+  `src/siwah/process.py`, `src/siwah/redaction.py`, `src/siwah/sandbox.py`,
+  and `src/siwah/taint.py`
 - `kernel.manifest.json`
-- `src/siwah/__init__.py`, `__main__.py`, `version.py`, `config.py`, `auth.py`,
-  `paths.py`, `process.py`, `providers/profiles.py`, `providers/__init__.py`,
-  and `pyproject.toml`
-- the protected `src/siwah/adapt/*.py` modules listed in
-  `src/siwah/kernel/boundary.py` (`best_of_n.py` is not protected)
 
 The authoritative list is `src/siwah/kernel/boundary.py`; keep this summary and
 the docs aligned with it.
@@ -87,8 +80,9 @@ Do not run `siwah kernel manifest --write` to silence a mismatch. A mismatch is 
 security signal. If a version bump legitimately changes a protected file, leave
 the manifest regeneration to a maintainer.
 
-Do not edit evaluation tasks to make a test pass. Fix the behavior, or explain
-why the fixture is wrong and ask for review.
+Keep `tests/kernel/` coverage at least as strict as the boundary it protects. Do
+not delete or weaken a boundary test to make a change pass; fix the behavior or
+explain why the test is wrong and ask for review.
 
 ## Coding rules
 
@@ -134,8 +128,8 @@ why the fixture is wrong and ask for review.
 
 - Never commit a real API key, token, cookie, or private key.
 - Never add a test that requires a live credential in the default suite.
-- Do not weaken the path guard, permission defaults, secret deny list, kernel
-  manifest, or evolution gate.
+- Do not weaken the path guard, permission defaults, secret deny list, sandbox
+  enforcement, or kernel manifest.
 - Do not add a shell path that bypasses the sandbox when one is configured.
 - Do not paste production logs or private code into an issue or a fixture.
 - If you find a vulnerability, report it through `SECURITY.md`, not a public

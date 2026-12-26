@@ -12,7 +12,7 @@
 - [ ] New feature
 - [ ] Refactor
 - [ ] Documentation
-- [ ] Test or evaluation fixture
+- [ ] Test fixture
 - [ ] Build, packaging, or release
 - [ ] Protocol or configuration change
 
@@ -38,9 +38,9 @@ uv run pytest
 - [ ] I ran the relevant Python and TUI checks.
 - [ ] I regenerated `ui/tui/openapi.json` and the TypeScript types if a schema changed.
 - [ ] I updated the public documentation and `CHANGELOG.md` for user-visible changes.
-- [ ] I did not touch `src/siwah/kernel/`, `evals/`, `tests/kernel/`, or `kernel.manifest.json` without maintainer approval.
+- [ ] I did not touch `src/siwah/kernel/`, `src/siwah/permissions/`, protected loader files, `tests/kernel/`, or `kernel.manifest.json` without maintainer approval.
 - [ ] I did not add secrets, private code, or personal paths.
-- [ ] I did not weaken a permission, sandbox, path-guard, or evolution-gate default.
+- [ ] I did not weaken a permission, sandbox, path-guard, or kernel-boundary default.
 
 ## UI evidence
 

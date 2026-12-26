@@ -30,7 +30,7 @@ export function welcomeSetup(
   if (selected && !usable(selected))
     return { command: "/connect", label: "connect a provider", type: "connect" }
   if (!configured) {
-    if (!providers || !providers.some(usable))
+    if (!providers?.some(usable))
       return { command: "/connect", label: "set up a provider", type: "connect" }
     return { command: "/models", label: "choose a model", type: "models" }
   }

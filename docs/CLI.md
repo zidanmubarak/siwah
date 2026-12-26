@@ -55,7 +55,7 @@ Use `/learn [focus]` when a task produced a reusable procedure or insight. Siwah
 checks existing skills, updates a matching one, or records one concise lesson
 with cue, evidence, and confidence. Lessons are private memory; skills belong to
 the editable harness. Do not use `/learn` for one-off task details or secrets.
-Use `/learned` to inspect the current skill/lesson graph and evolution state.
+Use `/learned` to inspect the current skills and lessons.
 
 Background review is opt-in because it spends extra allowance. In
 `~/.siwah/harness/config.toml`:
@@ -185,19 +185,15 @@ and can overwrite later edits or untracked files that are in the way.
 | [`worktree`](#worktree) | Manage isolated session worktrees |
 | [`workflow`](#workflow) | Run declarative multi-agent workflows |
 | [`policy`](#policy) | Evaluate permission profiles, rules, and domains |
-| [`benchmark`](#benchmark) | Run local coding benchmark tasks |
 | [`sandbox`](#sandbox) | Inspect the command sandbox backend |
 | [`extension`](#extension) | Inspect and call safe subprocess extensions |
 | [`sbom`](#sbom) | Generate and verify a local SBOM |
-| [`notifications`](#notifications) | Read local evolution notifications |
 | [`cron`](#cron) | Schedule local agent jobs |
 | [`serve`](#serve) | Start the daemon and local HTTP + SSE API |
 | [`acp`](#acp) | Serve the Agent Client Protocol over stdio |
-| [`evolve`](#evolve) | Run, pause, or inspect evolution |
-| [`rollback`](#rollback) | Restore protected paths or a harness tag |
+| [`rollback`](#rollback) | Restore protected kernel paths from a healthy snapshot tag |
 | [`audit`](#audit) | Show kernel audit events |
 | [`trace`](#trace) | Show per-step traces for a session |
-| [`eval`](#eval) | Run an evaluation suite |
 | [`doctor`](#doctor) | Check local readiness |
 | [`clean`](#clean) | Remove stale local artifacts |
 | [`install-tui`](#install-tui) | Download the platform TUI binary |
@@ -342,26 +338,6 @@ mode, then prints the decision and reason. Profiles are `default`, `read-only`,
 the decision differs; invalid options exit 2. Use it to test permission rules
 and domain policies before running an unattended session.
 
-## `benchmark`
-
-```text
-siwah benchmark validate DATASET [--suite SUITE] [--repos-dir PATH] [--json]
-siwah benchmark run DATASET [--suite SUITE] [--repos-dir PATH] [--model MODEL]
-                     [--permission ask|auto-edit|yolo] [--max-steps N]
-                     [--max-allowance N] [--limit N] [--only IDS]
-                     [--workdir PATH] [--in-place] [--keep-workspaces]
-                     [--output PATH] [--format markdown|json]
-                     [--fail-under RATE] [--json]
-```
-
-Runs local benchmark tasks through the normal agent loop and verifies each task
-with its `test_cmd` (exit 0 passes). Suites are `custom`, `swebench`,
-`terminal-bench`, and `aider-polyglot`; they share the local manifest format
-with explicit repository paths and verification commands. Repositories are
-copied to temporary workspaces unless `--in-place` is set. `validate` exits 2 on
-invalid datasets; `run` exits 1 when `--fail-under` is not met. See
-[Benchmarks](BENCHMARK.md).
-
 ## `sandbox`
 
 ```text
@@ -401,19 +377,6 @@ detached `<file>.sig` HMAC-SHA256 record using `~/.siwah/provenance.key` or
 `SIWAH_PROVENANCE_KEY`; `verify` checks it and exits 1 on mismatch. This is
 local tamper-evidence, not a publisher public-key signature. See
 [Security](SECURITY.md).
-
-## `notifications`
-
-```text
-siwah notifications list [--limit N] [--unread] [--json]
-siwah notifications read [IDS...]
-siwah notifications clear [--yes]
-```
-
-Lists, marks read, and clears durable notifications in
-`~/.siwah/notifications.jsonl` for evolution promotions, rejections, canary
-thresholds, rollbacks, and budget blocks. Notification payloads are redacted
-and capped at 500 entries. See [Evolution](EVOLUTION.md).
 
 ## `cron`
 
@@ -511,73 +474,19 @@ Start an Agent Client Protocol v1 bridge over stdin/stdout. It supports
 denied, because client permission dialogs are not implemented. See
 [SDK](SDK.md#acp-bridge).
 
-## `evolve`
-
-```text
-siwah evolve [log] [OPTIONS]
-```
-
-Run one Level 0–1 cycle, pause or resume evolution, or show the audit log. With
-no `--seed` or `--live`, the command refuses to run.
-
-| Option | Meaning |
-|---|---|
-| `log` | Show the latest evolution audit events instead of running a cycle. |
-| `--pause` | Pause before the next cycle. |
-| `--resume` | Resume cycles. |
-| `--reset-cooldown` | Clear only the cooldown timestamp after a failed preflight; daily cycles and allowance remain. |
-| `--seed` | Run the deterministic cold-start synthetic cycle. |
-| `--live` | Probe with the real evaluation suite. Requires `SIWAH_LIVE=1`, a positive `--max-allowance`, and a model marked `training=false`. |
-| `--max-allowance` | Per-probe allowance cap for `--live`. |
-| `--probe-limit` | Limit tasks per live probe (minimum 1). |
-| `--model` | `provider/model-id` for live reflection and probing. The model needs a privacy profile; see [Evolution](EVOLUTION.md#before-a-live-cycle). |
-| `--patch-file` | Run the Level 2 gate for a unified diff. |
-| `--harness-dir` | Override the editable harness directory. |
-| `--weekly-allowance` | Weekly allowance budget; falls back to `SIWAH_WEEKLY_ALLOWANCE`. |
-| `--limit` | Number of log events (1–500, default 50). |
-
-Examples:
-
-```powershell
-$env:SIWAH_LIVE = "1"
-siwah models probe opencode-go/<model-id>
-siwah models privacy opencode-go/<model-id> --training false
-siwah evolve --live --model opencode-go/<model-id> --max-allowance 0.05
-```
-
-```bash
-siwah evolve --seed
-siwah evolve --live --seed --probe-limit 2
-siwah evolve --patch-file fix-edit-file.diff
-siwah evolve --pause
-siwah evolve --resume
-siwah evolve --reset-cooldown
-siwah evolve log
-```
-
-`--patch-file` cannot be combined with `--seed` or `--live`. `--pause` and
-`--resume` are mutually exclusive. `--reset-cooldown` is a standalone recovery
-action after a privacy or configuration preflight; it does not bypass the daily
-cycle or allowance limits. A Level 2 patch exits 0 only when it is promoted.
-
-Proposal output defaults to the model profile's `max_output`. Override it with
-`SIWAH_EVOLVE_MAX_TOKENS`: a positive integer sets an explicit cap, while `none`
-or `0` omits `max_tokens`. See [Evolution](EVOLUTION.md#proposal-output-budget).
-
 ## `rollback`
 
 ```text
 siwah rollback [TAG]
 ```
 
-Restore protected paths from a healthy tag, or restore the harness when the tag
-starts with `evo-`. With no tag, the latest healthy tag is used. Dirty or
-conflicting rollbacks are refused rather than discarding your edits.
+Restore protected kernel paths from a healthy snapshot tag. With no tag, the
+latest healthy tag is used. Dirty or conflicting rollbacks are refused rather
+than discarding your edits.
 
 ```bash
 siwah rollback
 siwah rollback kernel-healthy-<hash12>
-siwah rollback evo-12
 ```
 
 ## `audit`
@@ -598,62 +507,16 @@ siwah trace SESSION_ID [--limit N] [--json]
 Show per-step model, latency, tokens, allowance, and tool names for a session.
 `--limit` accepts 1–10000 and defaults to 200. An unknown session exits 2.
 
-## `eval`
-
-```text
-siwah eval [OPTIONS]
-```
-
-Run an evaluation suite and print aggregate metrics.
-
-| Option | Default | Meaning |
-|---|---|---|
-| `--suite` | `golden` | `golden`, `heldout`, or `traps`. |
-| `--harness` | `siwah` | `siwah` or `naive`. |
-| `--tier` | `t3` | `t0` structural, `t1` screen, `t2` relevant tasks, `t3` full suite. |
-| `--model` | unset | Live model reference; defaults to the configured main model with `--live`. Without `--live`, the deterministic mock harness is used. |
-| `--seed` | `0` | Task seed. |
-| `--runs` | `1` | Runs per task (1–10). |
-| `--max-steps` | `8` | Step budget per task (1–100). |
-| `--limit` | unset | Limit the number of tasks. |
-| `--only` | unset | Comma-separated task IDs. |
-| `--baseline` | off | Also run the fixed naive baseline. Only valid with `--harness siwah`. |
-| `--live` | off | Use the real provider and model; requires `SIWAH_LIVE=1` and a positive `--max-allowance`. |
-| `--max-allowance` | unset | Allowance cap for a live run. |
-| `--no-cache` | off | Ignore the baseline cache. |
-| `--write-budget` | off | Write a calibrated `[budget]` table; requires live, non-T0 data. |
-| `--json` | off | Print the report as JSON. |
-| `--output` | unset | Report path. |
-| `--eval-dir` | unset | Evaluation fixture root. |
-
-```bash
-siwah eval --suite golden
-siwah eval --suite golden --baseline
-siwah eval --suite golden --tier t0
-siwah eval --suite golden --only golden-verifier-01 --baseline --no-cache
-siwah eval --suite traps
-SIWAH_LIVE=1 siwah eval --suite golden --live --model opencode-go/<model-id> --max-allowance 0.05
-```
-
-Without `--live`, the command runs the deterministic mock harness and prints a
-notice to stderr. With `--live` and no `--model`, it uses the configured
-`[roles].main` model and the configured provider credentials. The mock harness
-is never used for a live run.
-
-`--write-budget` refuses mock measurements, T0 runs, and runs stopped at the
-allowance cap. Evaluation needs a source checkout or an explicit eval directory;
-see [Evaluation](EVALUATION.md).
-
 ## `doctor`
 
 ```text
 siwah doctor
 ```
 
-Report the version, home, config, kernel manifest, budget, evolution settings,
-auth file, harness, project-local counts, providers, state database, artifacts,
-logs, TUI binary, Bun, and main model. Advisory config warnings are printed when
-`context.auto_compact_percent` is above 85. Exit 1 when a problem is detected.
+Report the version, home, config, kernel manifest, auth file, harness, providers,
+state database, artifacts, logs, TUI binary, Bun, and main model. Advisory
+config warnings are printed when `context.auto_compact_percent` is above 85.
+Exit 1 when a problem is detected.
 
 ## `clean`
 
@@ -800,10 +663,9 @@ siwah models privacy MODEL_REF --training false|true|unknown [--retention-days N
 - `probe` writes a capability profile under
   `~/.siwah/harness/profiles/<provider>__<model>/` and reports
   `training=unmarked` when the provider catalog has no privacy metadata.
-- `privacy` records a human assertion in an existing profile. Live evolution
-  requires `--training false`; only set it when the provider contract confirms
-  that the model does not train on the data. Re-probing preserves an existing
-  privacy assertion.
+- `privacy` records a human assertion in an existing profile. Only set
+  `--training false` when the provider contract confirms that the model does
+  not train on the data. Re-probing preserves an existing privacy assertion.
 
 ## `skills`
 
@@ -1034,11 +896,10 @@ failed boots. Use `siwah` rather than calling it directly.
 
 | Code | Meaning |
 |---|---|
-| `0` | Success. For `eval`, every selected task passed and validation was clean. |
-| `1` | Operation failed: run error, eval failure, update failure, doctor problem, TUI launch failure, or an explicit negative result. |
+| `0` | Success. |
+| `1` | Operation failed: run error, update failure, doctor problem, TUI launch failure, or an explicit negative result. |
 | `2` | Usage, configuration, or validation error; also used for an unknown session and missing prerequisites. |
 | `130` | Interrupted (Ctrl+C / `KeyboardInterrupt`). |
 
-For `--ultra`, exit 1 means no attempt was promoted. For a Level 2
-`--patch-file`, exit 1 means the patch was rejected. For `siwah update --apply`,
+For `--ultra`, exit 1 means no attempt was promoted. For `siwah update --apply`,
 exit 1 means the update could not be applied.

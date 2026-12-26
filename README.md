@@ -7,8 +7,8 @@
 </p>
 
 <p align="center">
-  <strong>A self-improving terminal coding agent harness.</strong><br>
-  Plan, build, verify, and evolve in one local session.
+  <strong>A local-first terminal coding agent.</strong><br>
+  Plan, build, verify, and review in one local session.
 </p>
 
 <p align="center">
@@ -28,10 +28,10 @@ Client Protocol (ACP) bridge speak to the same daemon.
 
 The harness is editable: prompts, tool guidance, skills, commands, subagents,
 hooks, and model profiles live in a git-backed directory under `~/.siwah/`.
-siwah can improve that data through an evaluation-gated evolution loop, and can
-gate patches to its own core code. The kernel, evaluation fixtures, and recovery
-paths are protected from the agent. It is local-first: no hosted service, no
-telemetry, and no hardcoded model IDs, prices, or limits.
+The security-critical kernel, permission logic, and sandbox boundaries are
+protected from agent writes so ordinary work cannot weaken them. It is
+local-first: no hosted service, no telemetry, and no hardcoded model IDs,
+prices, or limits.
 
 ![The siwah document layout with a flowing transcript, tool blocks, inline permission, adaptive composer, and two-line footer](assets/terminal-preview.svg)
 
@@ -51,8 +51,8 @@ telemetry, and no hardcoded model IDs, prices, or limits.
 - **Review and isolation:** `siwah review` with Markdown/JSON/SARIF output,
   read-only review tools, GitHub PR workflow, persistent session worktrees
   (`siwah run --worktree`, `siwah worktree`), declarative parallel multi-agent
-  workflows (`siwah workflow`), a local `siwah benchmark` harness for verified
-  coding tasks, and conversation branches with `/tree` lineage and `/summary`.
+  workflows (`siwah workflow`), and conversation branches with `/tree` lineage
+  and `/summary`.
 - **Terminal:** OpenTUI + Solid document layout, flowing Markdown transcript,
   compact tool cards, semantic diffs, inline permission, adaptive composer,
   two-line status footer, Mermaid art, session tree, image paste, custom themes,
@@ -85,8 +85,6 @@ telemetry, and no hardcoded model IDs, prices, or limits.
   and tokens stored outside `mcp.json`.
 - **Plugins:** declarative bundles of skills, commands, subagents, hooks, and MCP
   servers; no Python code is imported. Install with `siwah plugin install`.
-- **Evaluation:** golden, heldout, and traps; mock and live modes; T0–T3 tiers;
-  evolution Levels 0–2 with budget, canary, tags, rollback, and audit.
 
 ## Terminal UI
 
@@ -151,7 +149,7 @@ uv tool install siwah       # recommended
 # or: pip install siwah
 ```
 
-The wheel contains the CLI, daemon, and evaluation engine, but not the
+The wheel contains the CLI and daemon, but not the
 platform-specific TUI binary. On the first interactive launch, `siwah` downloads
 the matching `siwah-tui-<platform>-<arch>` asset from the release and verifies
 its SHA256 checksum. You can also run `siwah install-tui`, place the binary in
@@ -161,8 +159,7 @@ also run the TUI with Bun.
 
 PyPI installs update with `uv tool upgrade siwah` or `pip install -U siwah`.
 `/update` applies only to the editable source checkout installed by the
-bootstrap. Evaluation from a wheel needs `SIWAH_EVAL_DIR` pointing at a source
-checkout's `evals/` tree.
+bootstrap.
 
 ## Quickstart
 
@@ -329,83 +326,6 @@ to the client's filesystem and terminal methods. Audio prompts remain
 unsupported. `siwah run --json` and the daemon OpenAPI remain the primary
 headless surfaces.
 
-## Evaluation
-
-```bash
-siwah eval --suite golden
-siwah eval --suite golden --baseline
-siwah eval --suite golden --tier t0
-siwah eval --suite traps
-siwah eval --suite heldout
-```
-
-The public repository contains 30 golden tasks, 3 sample heldout tasks, and 3
-traps. The full heldout suite is distributed separately and is loaded from
-`SIWAH_HELDOUT_DIR`, or point `SIWAH_EVAL_DIR` at a complete evaluation tree.
-Evaluation and evolution therefore need a source checkout or an explicit eval
-directory; a wheel install alone is not enough.
-
-Mock runs are deterministic and cost no allowance. Live runs are opt-in:
-
-```bash
-SIWAH_LIVE=1 siwah eval --suite golden --live \
-  --model opencode-go/<model-id> --max-allowance 0.05 --max-steps 16
-```
-
-Reports include pass rate, steps, tokens, allowance, duration, tool-error rate,
-cache-read ratio, and trap results. Heldout reports expose aggregate metrics
-only. See [Evaluation](docs/EVALUATION.md).
-
-## Evolution
-
-| Level | What changes | Gate |
-|---|---|---|
-| 0 | Harness data, such as a prompt or guidance file | Safety validation and a T0 smoke probe |
-| 1 | Multi-file harness data | T1 screening against a baseline, then a T2 gate |
-| 2 | Core code outside protected paths | Isolated worktree, diff limits, tests, lint, type check, smoke boot, T0–T3 |
-
-```powershell
-$env:SIWAH_LIVE = "1"
-siwah models probe opencode-go/<model-id>
-siwah models privacy opencode-go/<model-id> --training false
-siwah evolve --live --model opencode-go/<model-id> --max-allowance 0.05
-```
-
-```bash
-export SIWAH_LIVE=1
-siwah evolve --seed                          # deterministic cold-start cycle
-siwah evolve --live --seed --probe-limit 2   # cheap live smoke
-siwah evolve --pause
-siwah evolve --reset-cooldown                # after a privacy/config preflight failure
-siwah evolve log
-siwah evolve --patch-file fix.diff           # Level 2 gate
-siwah rollback evo-N                         # restore a harness tag
-```
-
-`--live` requires `SIWAH_LIVE=1` in the same process, a real model, and a
-positive per-probe `--max-allowance`. The model must also have a privacy profile
-with `training=false`; `siwah models probe` reports `training=unmarked` when the
-provider catalog does not state it. Only mark `training=false` when the provider
-contract confirms it. Without `--live`, only an explicit `--seed` cycle runs; it
-is a smoke fixture, not evidence of coding quality. Promotions are committed and
-tagged, and the canary monitor records samples against configured thresholds.
-A privacy or config preflight failure no longer consumes a cycle; use
-`siwah evolve --reset-cooldown` if an older failed cycle left a cooldown behind.
-
-Automatic post-session evolution is opt-in: `[evolution].auto` defaults to
-`false`, and enabling it still requires `SIWAH_LIVE=1` in the daemon environment
-plus a configured model. The trigger spawns a bounded live cycle with
-`--max-allowance` from the configured budget; without live evaluation it is
-skipped without consuming the cooldown. Daemon runs against an active canary tag
-feed the canary monitor, and a threshold breach rolls the harness repository
-back automatically. Headless `siwah run` sessions and Level 2 cycles do not feed
-the canary monitor.
-
-Kill switches: `SIWAH_EVOLVE=off`, `SIWAH_EVOLVE_AUTO=0`, and
-`siwah evolve --pause`. The default budget allows 1.0 allowance per cycle, three
-cycles per day, a 40% weekly reserve, a 60-minute cooldown, and 45 minutes of
-wall time. See [Evolution](docs/EVOLUTION.md).
-
 ## Known limitations
 
 - The path guard is an **application-level guard**. A deliberately malicious
@@ -413,18 +333,12 @@ wall time. See [Evolution](docs/EVOLUTION.md).
   is configured. The local sandbox fallback is not isolation; `windows-job`
   contains processes but does not provide filesystem isolation, and `wsl`
   isolation depends on the WSL setup.
-- The benchmark harness runs local manifests and local verification commands. It
-  does not download datasets, apply official SWE-bench test patches, or certify
-  official benchmark scores.
 - The built-in provider adapter families are `openai_chat`,
   `openai_responses` (ChatGPT plan or API key), `anthropic_messages`, `gemini`,
   and `vertex_gemini`, with local Ollama/LM Studio and GitHub Copilot presets.
   Azure OpenAI works through `openai_chat` with `auth.scheme = "api_key"` and
   `api_version`; Bedrock can be used through its OpenAI-compatible endpoint with
   an API key. AWS SigV4 credential signing for Bedrock is not implemented.
-- Canary sampling covers level 0/1 promotions from daemon sessions; headless
-  `siwah run` sessions and Level 2 cycles do not feed it. Level 2 recovery from
-  a delayed daemon boot failure is not fully journaled.
 - ACP supports text, image, resource, and resource-link prompts, `loadSession`
   replay, client permission dialogs, and optional client filesystem/terminal
   delegation for `read_file`, `write_file`, and foreground `bash`. `edit_file`,
@@ -437,10 +351,9 @@ wall time. See [Evolution](docs/EVOLUTION.md).
 - macOS Terminal and iTerm2 were not verified for 1.5.1. Windows Terminal, tmux,
   SSH, and Windows/WSL environments were verified. See
   [Terminal support](docs/TERMINAL-SUPPORT.md).
-- The full heldout suite is not public; the public samples are for format
-  inspection. A wheel install does not include the TUI binary or eval fixtures.
+- A wheel install does not include the TUI binary.
 - Some model-specific harness overlays for complex model IDs may not resolve
-  through both the gate and the loader.
+  consistently.
 
 ## Architecture
 
@@ -454,8 +367,8 @@ siwah (launcher)
             └─ editor clients
 ```
 
-- `src/siwah/kernel/` — protected guard, manifest, audit, snapshot, budget,
-  gate, canary, supervisor, and evolution orchestration.
+- `src/siwah/kernel/` — protected guard, manifest, audit, snapshot, supervisor,
+  and path boundary.
 - `src/siwah/core/` — agent loop, SQLite sessions, checkpoints, context,
   verifier, plan mode, subagents, workflows, worktrees, and trajectories.
 - `src/siwah/providers/` — OpenAI Chat/Responses, Anthropic Messages, and Gemini
@@ -465,16 +378,12 @@ siwah (launcher)
   image/PDF, memory, skill, recall, repo-map, tool-output, task, jobs, MCP, and
   syntax tools.
 - `src/siwah/server/` — local HTTP + SSE protocol and OpenAPI.
-- `src/siwah/adapt/` — evolution candidates, probing, promotion, canary,
-  Level 2 worktrees, and best-of-N.
 - `ui/tui/` — TypeScript terminal interface with generated API types.
-- `evals/` — protected golden, heldout, and trap fixtures.
 
 The daemon owns one active run per session. Clients never call providers
 directly. Protected paths are enumerated in
-`src/siwah/kernel/boundary.py`: the kernel, `src/siwah/eval/`, `src/siwah/cli/`,
-most of `src/siwah/adapt/`, `evals/`, `tests/kernel/`, `kernel.manifest.json`,
-and the bootstrap/config/auth/profile loaders and `pyproject.toml`. See
+`src/siwah/kernel/boundary.py`: `src/siwah/kernel/`, `src/siwah/permissions/`,
+and the auth, config, path, process, redaction, sandbox, and taint modules. See
 [Architecture](docs/ARCHITECTURE.md) and the [protocol](docs/PROTOCOL.md).
 
 ## Development
@@ -527,8 +436,6 @@ licenses. No source code is copied from them.
 - [Hermes Agent](https://github.com/NousResearch/hermes-agent) (MIT) — layered
   memory, skills created and repaired after use, session recall, and curator
   ideas.
-- [Harness²](https://github.com/google-research/harness2) (Apache-2.0) — editable
-  harness components and the Propose–Probe–Compose evolution loop.
 
 The terminal interface is built with [OpenTUI](https://opentui.com/),
 [Solid](https://www.solidjs.com/), and [Bun](https://bun.sh/). Mermaid fences

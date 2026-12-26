@@ -21,14 +21,15 @@ test("slash filtering keeps matching commands while typing", () => {
     "/tree",
     "/permissions",
     "/reasoning",
-    "/pause",
-    "/resume",
     "/update",
-    "/rollback",
     "/paste-image",
     "/quit",
   ]) {
     expect(filterCommands("").map((command) => command.name)).toContain(name)
+  }
+  const names = filterCommands("").map((command) => command.name)
+  for (const removed of ["/evolve", "/rollback", "/pause", "/resume"]) {
+    expect(names).not.toContain(removed)
   }
 })
 
@@ -86,7 +87,10 @@ test("auto-selection skips non-chat models", () => {
 
 test("custom command arguments support positionals, defaults, and slices", () => {
   const body =
-    "first=$1 second=$" + "{2:-fallback} all=$@ slice=${@:2:2} default=${@:-none} raw=$ARGUMENTS"
+    "first=$1 second=$" +
+    "{2:-fallback} all=$@ slice=$" +
+    "{@:2:2} default=$" +
+    "{@:-none} raw=$ARGUMENTS"
   const rendered = renderCommandBody(body, '"one two" three four five')
   expect(rendered).toContain("first=one two")
   expect(rendered).toContain("second=three")

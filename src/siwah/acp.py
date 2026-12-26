@@ -263,15 +263,6 @@ class AcpServer:
         finally:
             await loop.close_jobs()
             await registry.aclose()
-        from .canary_feed import record_session_canary
-
-        record_session_canary(
-            self.config,
-            self.store,
-            session.id,
-            result,
-            surface="acp",
-        )
         return result
 
     @property
