@@ -1138,6 +1138,37 @@ async def test_memory_cue_nudges_memory_write(config, store: Store, sample_repo:
 
 
 @pytest.mark.asyncio
+async def test_memory_cue_ignores_incidental_never_in_task_text(
+    config, store: Store, sample_repo: Path
+):
+    config = config.model_copy(
+        update={"agent": config.agent.model_copy(update={"max_completion_nudges": 2})}
+    )
+    adapter = ScriptedAdapter([outcome(text="The flag stays cleared.")], config.providers["mock"])
+    loop = make_loop(config, store, adapter)
+    session = store.create_session(cwd=str(sample_repo), model="mock/model-a")
+    events: list[tuple[str, dict]] = []
+
+    async def emit(event_type: str, data: dict) -> None:
+        events.append((event_type, data))
+
+    result = await loop.run(
+        session,
+        "Make sure the running flag is never cleared.",
+        emit=emit,
+        permission_resolver=approve_all(),
+        extend_budget=True,
+    )
+    assert result.error is None
+    assert result.steps == 1
+    assert result.text == "The flag stays cleared."
+    assert not any(
+        event_type == "completion.check" and data.get("reason") == "memory"
+        for event_type, data in events
+    )
+
+
+@pytest.mark.asyncio
 async def test_empty_final_answer_is_nudged(config, store: Store, sample_repo: Path):
     config = config.model_copy(
         update={"agent": config.agent.model_copy(update={"max_completion_nudges": 1})}

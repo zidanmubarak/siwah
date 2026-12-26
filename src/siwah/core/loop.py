@@ -88,8 +88,10 @@ _MAX_COMPACTION_FAILURES = 2
 FILE_CHANGE_TOOLS = {"edit_file", "edit_notebook", "write_file"}
 FINISHED_TODO_STATUSES = {"done", "blocked"}
 _MEMORY_CUE = re.compile(
-    r"\b(ingat|inget|remember|selalu|always|jangan pernah|never|prefer|lebih suka|"
-    r"suka|kebiasaan|convention)\b",
+    r"(?:\b(?:ingat|inget|remember|prefer|lebih suka|kebiasaan|convention)\b|"
+    r"\b(?:always|selalu)\s+(?:use|pakai|gunakan|do|lakukan|ikuti|run|jalankan|commit|write|tulis)\b|"
+    r"\bnever\s+(?:use|pakai|gunakan|do|lakukan|commit|write|tulis)\b|"
+    r"\bjangan pernah\b)",
     re.IGNORECASE,
 )
 CANCELLED_TOOL_MESSAGE = (
@@ -2935,7 +2937,7 @@ class AgentLoop:
                 "give the final answer if the work is actually complete.",
                 "empty",
             )
-        if memory_cue and context.memory_writes == 0:
+        if memory_cue and context.memory_writes == 0 and self.tools.get("memory_write") is not None:
             return (
                 "The user expressed a durable preference or asked you to remember something. "
                 "Before finishing, call memory_write with target 'user' (or 'project' for "

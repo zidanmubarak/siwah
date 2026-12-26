@@ -577,6 +577,39 @@ async def test_background_handoff_keeps_structured_fields(
     await loop.close_jobs()
 
 
+@pytest.mark.asyncio
+async def test_read_only_subagent_report_survives_task_wording(
+    tmp_path: Path, config: Config, store: Store, sample_repo: Path
+):
+    config = config.model_copy(
+        update={"agent": config.agent.model_copy(update={"max_completion_nudges": 2})}
+    )
+    adapter = ScriptedAdapter([outcome(text="Findings report")], config.providers["mock"])
+    loop = make_loop(config, store, adapter)
+    session = store.create_session(cwd=str(sample_repo), model="mock/model-a")
+    events: list[tuple[str, dict]] = []
+
+    async def emit(event_type: str, data: dict) -> None:
+        events.append((event_type, data))
+
+    manager = SubagentManager(
+        config=config,
+        store=store,
+        router=loop.router,
+        tools=loop.tools.tools(),
+        parent_session=session,
+        emit=emit,
+    )
+    result = await manager.run("explore", "Audit ensure the running flag is never cleared")
+    assert result.error is None
+    assert result.text == "Findings report"
+    assert len(adapter.requests) == 1
+    assert not any(
+        event_type == "completion.check" and data.get("reason") == "memory"
+        for event_type, data in events
+    )
+
+
 class QuestionEmitterTool(Tool):
     name = "emit_question"
     description = "Emit a question request and resolution through the child stream."
