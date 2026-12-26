@@ -6,6 +6,7 @@
 
 import { createSignal } from "solid-js"
 import { actorText, appendActorTrace, boundedActorText, childTrace } from "./actorActivity"
+import { type ActorEvent, applyActorEvent, normalizeActorEvents } from "./actorEvents"
 import {
   ApiError,
   type AuthStatus,
@@ -70,6 +71,9 @@ type ChildProgress = {
   status: "running" | "completed" | "error" | "cancelled"
   activity: string
   trace?: string
+  text?: string
+  error?: string
+  events?: ActorEvent[]
 }
 
 export type BackgroundActor = {
@@ -82,6 +86,7 @@ export type BackgroundActor = {
   trace?: string
   text?: string
   error?: string
+  events?: ActorEvent[]
 }
 
 type BackgroundJobProgress = {
@@ -91,6 +96,8 @@ type BackgroundJobProgress = {
   lines: number
   exitCode: number | null
   outputTail?: string
+  command?: string
+  events?: ActorEvent[]
 }
 
 export type ToolView = {
@@ -300,6 +307,7 @@ function liveBackground(
 
 const MAX_BACKGROUND_ACTOR_RESULT = 4_000
 const MAX_BACKGROUND_ACTOR_ERROR = 1_000
+const MAX_BACKGROUND_JOB_COMMAND = 500
 const MAX_COMPLETED_BACKGROUND_ACTORS = 4
 
 function boundedBackgroundActorText(value: unknown, maxChars: number): string | undefined {
@@ -2880,6 +2888,7 @@ export class TuiStore {
             attribution.taskCallId,
             `[waiting] permission: ${cleanTool}${cleanPreview ? ` · ${cleanPreview}` : ""}`,
             "Waiting for permission",
+            { type: "permission.request", data },
           )
         }
         break
@@ -2902,6 +2911,7 @@ export class TuiStore {
             attribution.taskCallId,
             `[resolved] permission${detail ? ` · ${detail}` : ""}`,
             "Working",
+            { type: "permission.resolved", data },
           )
         }
         break
@@ -2945,6 +2955,7 @@ export class TuiStore {
             attribution.taskCallId,
             `[waiting] question: ${this.questionTraceLabel(header, question)}`,
             "Waiting for answer",
+            { type: "question.request", data },
           )
         }
         break
@@ -2966,6 +2977,7 @@ export class TuiStore {
             attribution.taskCallId,
             `[resolved] question${reason ? ` · ${reason}` : ""}`,
             "Working",
+            { type: "question.resolved", data },
           )
         }
         break
@@ -3248,6 +3260,7 @@ export class TuiStore {
     taskCallId: string | undefined,
     entry: string,
     activity?: string,
+    event?: { type: string; data: Record<string, unknown> },
   ): void {
     if (!childId) return
     const line = sanitizeTerminalText(entry).trimEnd()
@@ -3256,15 +3269,43 @@ export class TuiStore {
       const trace = appendActorTrace(child.trace ?? "", line)
       const nextActivity =
         activity && child.status === "running" ? sanitizeTerminalText(activity) : child.activity
-      if (trace === (child.trace ?? "") && nextActivity === child.activity) return child
-      return { ...child, trace, activity: nextActivity }
+      const events = event
+        ? applyActorEvent(child.events ?? [], event.type, event.data)
+        : child.events
+      if (
+        trace === (child.trace ?? "") &&
+        nextActivity === child.activity &&
+        events === child.events
+      ) {
+        return child
+      }
+      return {
+        ...child,
+        trace,
+        activity: nextActivity,
+        ...(events ? { events } : {}),
+      }
     }
     const updateActor = (actor: BackgroundActor): BackgroundActor => {
       const trace = appendActorTrace(actor.trace ?? "", line)
       const nextActivity =
         activity && actor.status === "running" ? sanitizeTerminalText(activity) : actor.activity
-      if (trace === (actor.trace ?? "") && nextActivity === actor.activity) return actor
-      return { ...actor, trace, activity: nextActivity }
+      const events = event
+        ? applyActorEvent(actor.events ?? [], event.type, event.data)
+        : actor.events
+      if (
+        trace === (actor.trace ?? "") &&
+        nextActivity === actor.activity &&
+        events === actor.events
+      ) {
+        return actor
+      }
+      return {
+        ...actor,
+        trace,
+        activity: nextActivity,
+        ...(events ? { events } : {}),
+      }
     }
     let found = false
     if (taskCallId) {
@@ -3362,7 +3403,16 @@ export class TuiStore {
       } else if (nested === "job.completed") {
         activity = `bash · ${text(tool.status, "done")}`
       } else if (
-        ["message.delta", "tool.progress", "tool.end", "error", "budget.extended"].includes(nested)
+        [
+          "message.delta",
+          "message.end",
+          "message.reset",
+          "tool.progress",
+          "tool.end",
+          "diff",
+          "error",
+          "budget.extended",
+        ].includes(nested)
       ) {
         // Keep the header stable while the detail trace receives actual deltas.
         activity = ""
@@ -3383,13 +3433,20 @@ export class TuiStore {
         snapshotTrace
           ? boundedActorText(actorText(snapshotTrace))
           : childTrace(previous ?? "", eventType, eventPayload)
+      const snapshotEvents = Array.isArray(data.events) ? normalizeActorEvents(data.events) : null
+      const eventsFor = (previous?: ActorEvent[]): ActorEvent[] | undefined => {
+        if (snapshotEvents !== null) return snapshotEvents
+        const applied = applyActorEvent(previous ?? [], eventType, eventPayload)
+        return previous === undefined && applied.length === 0 ? undefined : applied
+      }
+      const resultText = boundedBackgroundActorText(data.text, MAX_BACKGROUND_ACTOR_RESULT)
+      const resultError = boundedBackgroundActorText(data.error, MAX_BACKGROUND_ACTOR_ERROR)
       if (!taskId) {
         this.backgroundActors((current) => {
           const existing = current.find((actor) => actor.id === childId)
           if (existing && existing.status !== "running") return current
           const actorDescription = description || existing?.description
-          const resultText = boundedBackgroundActorText(data.text, MAX_BACKGROUND_ACTOR_RESULT)
-          const resultError = boundedBackgroundActorText(data.error, MAX_BACKGROUND_ACTOR_ERROR)
+          const actorEvents = eventsFor(existing?.events)
           const nextActor: BackgroundActor = {
             id: childId,
             startSeq: snapshotStart ?? existing?.startSeq ?? seq,
@@ -3398,6 +3455,7 @@ export class TuiStore {
             status,
             activity: sanitizeTerminalText(activity || existing?.activity || "Working"),
             trace: nextTrace(existing?.trace),
+            ...(actorEvents ? { events: actorEvents } : {}),
             ...(resultText ? { text: resultText } : existing?.text ? { text: existing.text } : {}),
             ...(resultError
               ? { error: resultError }
@@ -3417,6 +3475,7 @@ export class TuiStore {
         const current = children.find((child) => child.id === childId)
         if (current && (current.seq >= seq || current.status !== "running")) return call
         const childDescription = description || current?.description
+        const childEvents = eventsFor(current?.events)
         const next: ChildProgress = {
           id: childId,
           seq,
@@ -3426,6 +3485,13 @@ export class TuiStore {
           status,
           activity: sanitizeTerminalText(activity || current?.activity || "Working"),
           trace: nextTrace(current?.trace),
+          ...(childEvents ? { events: childEvents } : {}),
+          ...(resultText ? { text: resultText } : current?.text ? { text: current.text } : {}),
+          ...(resultError
+            ? { error: resultError }
+            : current?.error
+              ? { error: current.error }
+              : {}),
         }
         const replaced = current
           ? children.map((child) => (child.id === childId ? next : child))
@@ -3459,26 +3525,39 @@ export class TuiStore {
         status !== "killed"
       )
         return
-      this.updateTool(callId, (call) =>
-        call.backgroundJob && call.backgroundJob.seq >= seq
-          ? call
-          : {
-              ...call,
-              backgroundJob: {
-                id: jobId,
-                seq,
-                status,
-                lines: number(data.lines_read),
-                exitCode: typeof data.returncode === "number" ? data.returncode : null,
-                outputTail:
-                  typeof data.output_tail === "string"
-                    ? boundedActorText(actorText(data.output_tail))
-                    : call.backgroundJob?.id === jobId
-                      ? call.backgroundJob.outputTail
-                      : undefined,
-              },
-            },
-      )
+      this.updateTool(callId, (call) => {
+        const previous = call.backgroundJob
+        if (previous && previous.seq >= seq) return call
+        const sameJob = previous?.id === jobId
+        const snapshotEvents = Array.isArray(data.events) ? normalizeActorEvents(data.events) : null
+        const events =
+          snapshotEvents !== null
+            ? snapshotEvents
+            : applyActorEvent(sameJob ? (previous?.events ?? []) : [], type, data)
+        const snapshotCommand =
+          typeof data.command === "string"
+            ? sanitizeTerminalText(data.command).slice(0, MAX_BACKGROUND_JOB_COMMAND)
+            : ""
+        const command = snapshotCommand || (sameJob ? previous?.command : undefined)
+        return {
+          ...call,
+          backgroundJob: {
+            id: jobId,
+            seq,
+            status,
+            lines: number(data.lines_read),
+            exitCode: typeof data.returncode === "number" ? data.returncode : null,
+            outputTail:
+              typeof data.output_tail === "string"
+                ? boundedActorText(actorText(data.output_tail))
+                : sameJob
+                  ? previous?.outputTail
+                  : undefined,
+            ...(command ? { command } : {}),
+            events,
+          },
+        }
+      })
     }
   }
 
@@ -3508,6 +3587,9 @@ export class TuiStore {
         : "running"
     const resultText = boundedBackgroundActorText(data.text, MAX_BACKGROUND_ACTOR_RESULT)
     const resultError = boundedBackgroundActorText(data.error, MAX_BACKGROUND_ACTOR_ERROR)
+    const snapshotEvents = Array.isArray(data.events) ? normalizeActorEvents(data.events) : null
+    const eventsFor = (previous?: ActorEvent[]): ActorEvent[] =>
+      snapshotEvents !== null ? snapshotEvents : applyActorEvent(previous ?? [], type, data)
     if (!taskId) {
       this.backgroundActors((current) => {
         const existing = current.find((actor) => actor.id === childId)
@@ -3527,6 +3609,7 @@ export class TuiStore {
             : existing?.error
               ? { error: existing.error }
               : {}),
+          events: eventsFor(existing?.events),
         }
         const next = existing
           ? current.map((actor) => (actor.id === childId ? nextActor : actor))
@@ -3550,6 +3633,9 @@ export class TuiStore {
         status: current?.status === "running" ? "running" : status,
         activity: activity || current?.activity || "Working",
         ...(trace ? { trace } : current?.trace ? { trace: current.trace } : {}),
+        ...(resultText ? { text: resultText } : current?.text ? { text: current.text } : {}),
+        ...(resultError ? { error: resultError } : current?.error ? { error: current.error } : {}),
+        events: eventsFor(current?.events),
       }
       const replaced = current
         ? children.map((child) => (child.id === childId ? next : child))

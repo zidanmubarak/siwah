@@ -235,3 +235,63 @@ test("cancelled runs settle background work while completed siblings remain visi
   const summary = backgroundWorkSummary(store.messages(), store.backgroundActors())
   expect(summary).toBeNull()
 })
+
+test("background job events carry command and accept snapshot replacement", () => {
+  const store = ready()
+  event(store, 1, "message.start", { message_id: "m", role: "assistant" })
+  event(store, 2, "tool.start", { message_id: "m", tool_call_id: "shell", name: "bash" })
+  event(store, 3, "job.started", {
+    tool_call_id: "shell",
+    id: "job",
+    command: "pytest -q",
+    status: "running",
+    lines_read: 0,
+  })
+  const job = () => store.messages()[0]?.toolCalls[0]?.backgroundJob
+  expect(job()).toMatchObject({ command: "pytest -q", status: "running" })
+  expect(job()?.events).toEqual([
+    { kind: "job", id: "job", status: "running", command: "pytest -q", lines: 0 },
+  ])
+  event(store, 4, "job.progress", {
+    tool_call_id: "shell",
+    id: "job",
+    status: "running",
+    lines_read: 2,
+    output_tail: "running",
+  })
+  expect(job()).toMatchObject({ command: "pytest -q", lines: 2, outputTail: "running" })
+  expect(job()?.events?.[0]).toMatchObject({
+    kind: "job",
+    id: "job",
+    status: "running",
+    command: "pytest -q",
+    lines: 2,
+  })
+  event(store, 5, "job.completed", {
+    tool_call_id: "shell",
+    id: "job",
+    status: "completed",
+    lines_read: 3,
+    returncode: 0,
+    output_tail: "ok",
+    command: "pytest -q",
+    events: [{ kind: "notice", tone: "info", text: "snapshot job" }],
+  })
+  expect(job()?.events).toEqual([{ kind: "notice", tone: "info", text: "snapshot job" }])
+  expect(job()).toMatchObject({
+    command: "pytest -q",
+    status: "completed",
+    lines: 3,
+    exitCode: 0,
+    outputTail: "ok",
+  })
+  event(store, 6, "job.completed", {
+    tool_call_id: "shell",
+    id: "job",
+    status: "completed",
+    lines_read: 4,
+    events: [{ kind: "job", id: "job", status: "completed", lines: 4 }],
+  })
+  expect(job()?.events).toEqual([{ kind: "job", id: "job", status: "completed", lines: 4 }])
+  expect(job()?.command).toBe("pytest -q")
+})

@@ -1404,3 +1404,316 @@ test("/skill:NAME loads the skill body and sends the optional request", async ()
   expect(sent[0]).toContain("Run tests.")
   expect(sent[0]).toContain("Request: staging")
 })
+
+test("live subagent events populate structured child events and keep the trace", () => {
+  const store = ready()
+  event(store, 1, "message.start", { message_id: "m", role: "assistant" })
+  event(store, 2, "tool.start", { message_id: "m", tool_call_id: "delegate", name: "task" })
+  event(store, 3, "subagent.start", {
+    task_call_id: "delegate",
+    session_id: "child-a",
+    subagent: "explore",
+    description: "Inspect parser",
+  })
+  event(store, 4, "subagent.event", {
+    task_call_id: "delegate",
+    session_id: "child-a",
+    subagent: "explore",
+    event: "message.start",
+    data: { message_id: "cm", role: "assistant" },
+  })
+  event(store, 5, "subagent.event", {
+    task_call_id: "delegate",
+    session_id: "child-a",
+    subagent: "explore",
+    event: "message.delta",
+    data: { message_id: "cm", text: "Scanning" },
+  })
+  event(store, 6, "subagent.event", {
+    task_call_id: "delegate",
+    session_id: "child-a",
+    subagent: "explore",
+    event: "tool.start",
+    data: {
+      tool_call_id: "read",
+      name: "read_file",
+      arguments_summary: '{"path":"src/state.ts"}',
+    },
+  })
+  event(store, 7, "subagent.event", {
+    task_call_id: "delegate",
+    session_id: "child-a",
+    subagent: "explore",
+    event: "message.end",
+    data: { message_id: "cm" },
+  })
+  event(store, 8, "subagent.event", {
+    task_call_id: "delegate",
+    session_id: "child-a",
+    subagent: "explore",
+    event: "diff",
+    data: { path: "src/a.ts", patch: "+export {}" },
+  })
+  const child = () => store.messages()[0]?.toolCalls[0]?.children?.[0]
+  expect(child()?.events).toEqual([
+    { kind: "message", id: "cm", text: "Scanning", done: true },
+    {
+      kind: "tool",
+      id: "read",
+      name: "read_file",
+      summary: "src/state.ts",
+      status: "running",
+    },
+    { kind: "diff", path: "src/a.ts", patch: "+export {}" },
+  ])
+  expect(child()?.trace).toContain("[tool] read_file src/state.ts")
+})
+
+test("snapshot events replace child events wholesale without applying the nested event", () => {
+  const store = ready()
+  event(store, 1, "message.start", { message_id: "m", role: "assistant" })
+  event(store, 2, "tool.start", { message_id: "m", tool_call_id: "delegate", name: "task" })
+  event(store, 3, "subagent.start", {
+    task_call_id: "delegate",
+    session_id: "child-a",
+    subagent: "explore",
+    description: "Inspect parser",
+  })
+  event(store, 4, "subagent.event", {
+    task_call_id: "delegate",
+    session_id: "child-a",
+    subagent: "explore",
+    event: "message.delta",
+    data: { message_id: "cm", text: "old" },
+  })
+  event(store, 5, "subagent.event", {
+    task_call_id: "delegate",
+    session_id: "child-a",
+    subagent: "explore",
+    event: "message.delta",
+    data: { message_id: "cm", text: "should not append" },
+    trace: "[start] snapshot\n",
+    events: [
+      { kind: "message", id: "snap", text: "hydrated", done: true },
+      { kind: "notice", tone: "info", text: "restored" },
+    ],
+  })
+  const child = () => store.messages()[0]?.toolCalls[0]?.children?.[0]
+  expect(child()?.events).toEqual([
+    { kind: "message", id: "snap", text: "hydrated", done: true },
+    { kind: "notice", tone: "info", text: "restored" },
+  ])
+  expect(child()?.trace).toBe("[start] snapshot\n")
+})
+
+test("subagent.end captures child text and error while keeping the legacy trace", () => {
+  const store = ready()
+  event(store, 1, "message.start", { message_id: "m", role: "assistant" })
+  event(store, 2, "tool.start", { message_id: "m", tool_call_id: "delegate", name: "task" })
+  event(store, 3, "subagent.start", {
+    task_call_id: "delegate",
+    session_id: "child-a",
+    subagent: "explore",
+    description: "Inspect parser",
+  })
+  event(store, 4, "subagent.end", {
+    task_call_id: "delegate",
+    session_id: "child-a",
+    subagent: "explore",
+    status: "error",
+    text: "partial summary",
+    error: "boom",
+  })
+  const child = () => store.messages()[0]?.toolCalls[0]?.children?.[0]
+  expect(child()).toMatchObject({
+    status: "error",
+    text: "partial summary",
+    error: "boom",
+  })
+  expect(child()?.trace).toContain("[error] boom")
+  expect(child()?.trace).toContain("partial summary")
+})
+
+test("snapshot permission and question events replace child and background actor events", async () => {
+  const linked = {
+    task_call_id: "delegate",
+    session_id: "child-a",
+    subagent: "explore",
+    description: "Inspect parser",
+    start_seq: 1,
+  }
+  const unlinked = {
+    task_call_id: null,
+    session_id: "review-child",
+    subagent: "review",
+    description: "Review diff",
+    start_seq: 2,
+  }
+  const store = ready({
+    session: async () =>
+      session("a", {
+        metadata: {
+          tool_activity: [
+            {
+              seq: 5,
+              type: "subagent.event",
+              data: {
+                ...linked,
+                event: "tool.start",
+                data: { name: "grep" },
+                trace: "[start] Inspect parser\n[tool] grep\n",
+                events: [
+                  { kind: "tool", id: "grep", name: "grep", summary: "", status: "running" },
+                ],
+              },
+            },
+            {
+              seq: 6,
+              type: "permission.request",
+              data: {
+                ...linked,
+                activity: "Waiting for permission",
+                trace: "[start] Inspect parser\n[waiting] permission: bash · Run tests\n",
+                events: [
+                  {
+                    kind: "notice",
+                    tone: "warning",
+                    text: "Permission requested: bash · Run tests",
+                  },
+                ],
+              },
+            },
+            {
+              seq: 7,
+              type: "subagent.event",
+              data: {
+                ...unlinked,
+                event: "tool.start",
+                data: { name: "grep" },
+                trace: "[start] Review diff\n[tool] grep\n",
+                events: [
+                  { kind: "tool", id: "grep", name: "grep", summary: "", status: "running" },
+                ],
+              },
+            },
+            {
+              seq: 8,
+              type: "question.request",
+              data: {
+                ...unlinked,
+                activity: "Waiting for answer",
+                trace: "[start] Review diff\n[waiting] question: Confirm · Proceed?\n",
+                events: [
+                  {
+                    kind: "notice",
+                    tone: "warning",
+                    text: "Question requested: Confirm · Proceed?",
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      }),
+    messages: async () => ({
+      messages: [
+        {
+          id: "answer",
+          role: "assistant",
+          content: "",
+          created_at: "",
+          tool_calls: [{ id: "delegate", name: "task", arguments: {} }],
+          tool_outputs: { delegate: "delegated" },
+        },
+      ],
+    }),
+  })
+  await store.openSession("a")
+  const child = store.messages()[0]?.toolCalls[0]?.children?.[0]
+  expect(child?.events).toEqual([
+    {
+      kind: "notice",
+      tone: "warning",
+      text: "Permission requested: bash · Run tests",
+    },
+  ])
+  const actor = store.backgroundActors().find((item) => item.id === "review-child")
+  expect(actor?.events).toEqual([
+    {
+      kind: "notice",
+      tone: "warning",
+      text: "Question requested: Confirm · Proceed?",
+    },
+  ])
+})
+
+test("live permission and question events append notices to actor events", () => {
+  const store = ready()
+  event(store, 1, "message.start", { message_id: "m", role: "assistant" })
+  event(store, 2, "tool.start", { message_id: "m", tool_call_id: "delegate", name: "task" })
+  event(store, 3, "subagent.start", {
+    task_call_id: "delegate",
+    session_id: "child-a",
+    subagent: "explore",
+    description: "Inspect parser",
+  })
+  event(store, 4, "subagent.start", {
+    task_call_id: null,
+    session_id: "review-child",
+    subagent: "review",
+    description: "Review diff",
+  })
+  event(store, 5, "permission.request", {
+    request_id: "perm-child",
+    tool_call_id: "call-bash",
+    tool: "bash",
+    kind: "bash",
+    preview: "Run tests",
+    choices: ["once", "deny"],
+    subagent: "explore",
+    session_id: "child-a",
+    task_call_id: "delegate",
+  })
+  event(store, 6, "permission.resolved", {
+    request_id: "perm-child",
+    decision: "once",
+    subagent: "explore",
+    session_id: "child-a",
+    task_call_id: "delegate",
+  })
+  event(store, 7, "question.request", {
+    request_id: "q-child",
+    header: "Confirm",
+    question: "Proceed?",
+    options: [],
+    multiple: false,
+    allow_custom: true,
+    subagent: "review",
+    session_id: "review-child",
+    task_call_id: null,
+  })
+  event(store, 8, "question.resolved", {
+    request_id: "q-child",
+    reason: "answered",
+    subagent: "review",
+    session_id: "review-child",
+    task_call_id: null,
+  })
+  const child = () => store.messages()[0]?.toolCalls[0]?.children?.[0]
+  expect(child()?.events).toEqual([
+    {
+      kind: "notice",
+      tone: "warning",
+      text: "Permission requested: bash · Run tests",
+    },
+    { kind: "notice", tone: "info", text: "Permission resolved · once" },
+  ])
+  expect(store.backgroundActors()[0]?.events).toEqual([
+    {
+      kind: "notice",
+      tone: "warning",
+      text: "Question requested: Confirm · Proceed?",
+    },
+    { kind: "notice", tone: "info", text: "Question resolved · answered" },
+  ])
+})
