@@ -58,7 +58,7 @@ prices, or limits.
   workflows (`siwah workflow`), and conversation branches with `/tree` lineage
   and `/summary`.
 - **Terminal:** OpenTUI + Solid document layout, flowing Markdown transcript,
-  compact tool cards with a full-output dialog, semantic diffs, inline
+  compact tool cards with inline expandable output, semantic diffs, inline
   permission, adaptive composer, two-line status footer, Mermaid art, session
   tree, image paste, custom themes, `NO_COLOR`, and persisted history. `/tasks`
   inspects daemon task activity and `/buddy` opens the optional read-only Buddy
