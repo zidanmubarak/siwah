@@ -39,6 +39,9 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     try:
         text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        reconfigure = getattr(sys.stdout, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(encoding="utf-8")
         print(extract_section(text, args[0]))
     except (OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)

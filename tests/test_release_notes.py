@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import importlib.util
+import io
+import sys
 from pathlib import Path
 
 import pytest
@@ -35,3 +37,18 @@ def test_extract_section_returns_only_the_requested_version():
 def test_extract_section_rejects_an_unknown_version():
     with pytest.raises(ValueError, match="no section"):
         release_notes.extract_section("# Changelog\n\n## [1.0.2]\n\n- old\n", "1.0.3")
+
+
+def test_main_writes_utf8_notes_even_when_stdout_defaults_to_ascii(tmp_path, monkeypatch):
+    (tmp_path / "CHANGELOG.md").write_text(
+        "## [1.0.3] — 2026-11-22\n\n- Collapse control `▾`.\n", encoding="utf-8"
+    )
+    buffer = io.BytesIO()
+    stream = io.TextIOWrapper(buffer, encoding="ascii")
+    monkeypatch.setattr(release_notes, "ROOT", tmp_path)
+    monkeypatch.setattr(sys, "stdout", stream)
+
+    assert release_notes.main(["1.0.3"]) == 0
+    stream.flush()
+    assert "▾" in buffer.getvalue().decode("utf-8")
+    stream.detach()
