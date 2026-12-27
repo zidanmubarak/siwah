@@ -5,6 +5,100 @@ Changelog, and the project uses semantic versioning.
 
 ## [Unreleased]
 
+### Added
+
+- Add structured `task` plans validated before dispatch (1–32 tasks): required
+  `id`, `title`, `description`, `objective`, `prompt`, `completion_criteria`,
+  `in_scope`, `out_of_scope`, `context`, `agent_type`, `dependencies`, and
+  `report_format`, plus optional `isolation` (`shared` or `worktree`),
+  `permission_mode` (`read`, `write`, or `bash`), narrower `allowed_tools`, and
+  `context_mode` (`fresh` or `fork`). Plan launch authorizes as the highest
+  capability any task requires, and dependency reports are bounded (4,000
+  characters each, 12,000 total).
+- Add `TaskCoordinator` bounded-concurrency scheduling with
+  `[subagents].max_concurrency` (default 3, range 1–16): dependencies gate
+  scheduling, failed or cancelled dependencies cancel dependents while
+  unrelated siblings continue, overlapping write scopes serialize, worktree
+  tasks create `task-<id>` session worktrees, and individual task errors are
+  isolated and redacted.
+- Add subagent `context_mode="fork"` with filtered, bounded parent history (at
+  most 40 messages and 16,000 characters; system messages, reasoning,
+  attachments, raw tool arguments, and orphaned or incomplete tool pairs are
+  dropped; long messages and tool results are truncated), per-call
+  `permission_mode`, narrower `allowed_tools`, and worktree isolation for
+  single and planned tasks.
+- Add default orchestration prompt guidance (`core.orchestration`) and tool
+  guidance for structured `task` plans, dependency handoffs, write scopes,
+  parallel read-only work, and background delegation.
+- Add the first-class daemon task runtime: persisted task records in
+  `state.db` (capped at 200 per session), lifecycle states `pending`,
+  `running`, `completed`, `failed`, and `cancelled`, task events (`task.created`,
+  `task.started`, `task.progress`, `task.output`, `task.permission_required`,
+  `task.completed`, `task.failed`, `task.cancelled`), bounded shell output
+  files under `~/.siwah/task-outputs/` (2,000,000 bytes per task, 4,000-character
+  preview, throttled output events), and agent task output resolved from the
+  child session's latest assistant message.
+- Add daemon task endpoints: `GET /v1/sessions/{id}/tasks`,
+  `GET /v1/sessions/{id}/tasks/{task_id}`,
+  `GET /v1/sessions/{id}/tasks/{task_id}/output` (paged up to 1,000,000
+  characters), and `POST /v1/sessions/{id}/tasks/{task_id}/cancel` with
+  confirmed cancellation and `task_not_cancellable`, retryable
+  `task_cancel_unconfirmed`, `task_state_error`, and `task_not_found` errors.
+  `subagent.start` gains `background`, and `/v1/meta` capabilities include
+  `tasks` and `buddy` alongside the existing feature list.
+- Add the optional read-only Buddy companion: `[buddy]` and `[roles].buddy`
+  settings read without rewriting `config.toml`, `POST /v1/sessions/{id}/buddy`
+  with bounded message, selected context, and history (stateless, no tools,
+  redacted errors), `/v1/meta` `buddy` status, and `buddy` capability; disabled
+  by default.
+- Add the TUI activity inspector (`/tasks`): task list and detail, child
+  session link, full child transcript on `t`, paged output on Enter or `o` up
+  to 1,000,000 characters with stored preview fallback, confirmed stop on `c`,
+  reload on `r`, and ordered idempotent task-event merging with immutable
+  terminal records.
+- Add the TUI Buddy dialog (`/buddy [question]`): read-only turns with bounded
+  local history (up to six turns), a static pixel hornbill with labeled
+  idle/thinking/success/caution/muted states (never animated), disabled-state
+  explanation with no model calls, retryable errors that keep the question,
+  `Alt+H` handoff brief into the composer without sending, and optional gated
+  local notifications for task and verifier activity.
+- Add "next" document layout refinements: centered shell capped at 132 content
+  columns (136 for the dock), welcome identity with version-only meta and
+  contextual setup hints inside the welcome body, long-reply collapse, removal
+  of `YOU`/`SIWAH` transcript labels with one shared left inset, gap-free
+  tool-only steps, a compact single-row footer with context usage, effort, and
+  workspace state plus transient notices only, activity-bar
+  runtime/cancel/background status, updated command discovery, and
+  narrow/monochrome readability.
+- Render diff-like tool output such as `git diff` as an embedded
+  syntax-colored diff with file headers and `+`/`-` counts in tool cards,
+  truncate oversized diffs and tool output inline with an omitted-lines notice
+  (up to 1,000 lines in tool cards and 200 in actor timelines), and add a
+  clickable `▾ collapse` control at the bottom of expanded `next` tool cards so
+  long output can be closed without scrolling back to the header.
+- Render expanded tool output flush with the row header, strip backend
+  `read_file` line numbers to a single gutter that preserves the starting line,
+  print duplicated failed-tool error/output text once, remove the separate
+  full-output dialog and its button, and hide the prompt-box status line during
+  an active run unless a prompt is queued or the run is cancelling.
+- Enable read-only shell inspection for the built-in non-mutating subagents:
+  `explore`, `plan`, and `review` now include `bash` (still excluding
+  mutating, verifier, and delegation tools) and cap at permission mode `bash`,
+  so delegated specialists can run commands such as `git status`, `git diff`,
+  and `git log` through the normal per-call permission checks and sandbox.
+  `permission_mode = "read"` still strips shell tools; custom
+  `read_only: true` specs stay strict; parallel batches accept bash-capable
+  non-mutating specialists and reject mutating specs.
+- Add mocked reliability regression coverage for provider, loop, runtime, child
+  subagent, task, coordinator, worktree, and Best-of-N error redaction and
+  containment; degraded task output; malformed task rows and event payloads;
+  EventBus secret redaction; permission timeout cleanup; and end-to-end child
+  permission attribution.
+- Announce batch subagent tasks waiting for a `[subagents].max_concurrency`
+  slot with `subagent.queued`, bounded `[queued]` card traces, and pending
+  agent tasks recorded before the child starts; linked and unlinked queued
+  children stay visible as `Queued` in TUI cards until a slot frees.
+
 ### Changed
 
 - Refocus siwah on local-first terminal coding by removing the evaluation
@@ -17,6 +111,10 @@ Changelog, and the project uses semantic versioning.
   sandbox, and taint modules are protected and covered by the kernel manifest;
   ordinary CLI, provider, and core files are editable during normal development
   again.
+- Split oversized CLI and server entrypoints into command and route modules and
+  move the agent loop into `src/siwah/core/loop/` while preserving existing
+  import paths; read new orchestration and Buddy settings directly from the
+  config file without changing the protected config model.
 - Load legacy configuration files containing removed sections
   (`[evolution]`, `[gate]`, `[canary]`, `[budget]`, `[roles.reflector]`,
   `[roles.eval_screen]`) without failing startup, and preserve those sections
@@ -26,6 +124,41 @@ Changelog, and the project uses semantic versioning.
   are treated as legacy data.
 - Move best-of-N and worktree helpers for `siwah run --ultra` into
   `src/siwah/core/`.
+- Redesign TUI subagent and background presentation: child rows sit on a
+  status-colored tree rail with a right-aligned activity chip and an expanded
+  summary of event and tool counts, tool timeline rows stay single-line with
+  clipped targets that reveal the full command on expansion, background job
+  output previews the last eight lines while copying the full tail, and
+  completion cards show `actor · events · tools` metadata, preview long
+  reports behind a `Show full report` disclosure, and combine the transcript
+  and activity actions in one row. The background activity summary now also
+  includes the latest child's current activity.
+
+### Fixed
+
+- Detect repeated tool calls with equivalent results across all registered
+  tools, including shell commands and outputs that differ only in volatile
+  numbers such as timing jitter, so agents and subagents looping the same probe
+  stop extending the run and finalize with a tools-disabled report instead of
+  looping until cancelled; successful shell results now also count as gathered
+  evidence and file changes reset repeat history.
+- Queue concurrent TUI permission requests in arrival order so each request
+  keeps its own child attribution label, the head prompt resolves before the
+  next, and the dialog reports how many more requests are waiting instead of
+  overwriting earlier subagent prompts.
+- Surface every batch subagent task from launch: children beyond
+  `[subagents].max_concurrency` now announce themselves with `subagent.queued`
+  and a `Queued` card state instead of staying hidden until a concurrency slot
+  frees, which made a four-task batch appear to run only three agents.
+- Redact registered literal secrets in sensitive SSE event payloads by using
+  `siwah.redaction.redact_data` for `diff`, `error`, `run.end`, `verifier`,
+  `tool.*`, `job.*`, `permission.*`, `question.*`, `subagent.*`, and `task.*`
+  events.
+- Contain and redact failures across background task observation, subagent
+  children, plan coordination, worktree creation, and best-of-N cleanup so
+  unrelated work continues, unexpected exceptions do not leak secrets, and
+  degraded task output or malformed task rows/event payloads fall back safely
+  instead of failing requests.
 
 ### Removed
 
