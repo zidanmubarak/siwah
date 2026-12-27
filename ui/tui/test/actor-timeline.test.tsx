@@ -123,6 +123,70 @@ test("expanded tool output stays expanded when events update", async () => {
   }
 })
 
+test("read_file events strip backend line numbers to one gutter", async () => {
+  ready()
+  const events: ActorEvent[] = [
+    {
+      kind: "tool",
+      id: "read-numbered",
+      name: "read_file",
+      summary: "src/app.py",
+      status: "ok",
+      output: "   41  def add(a, b):\n   42      return a - b",
+      durationMs: 4,
+    },
+  ]
+  const setup = await testRender(() => <ActorTimeline events={events} width={90} />, {
+    width: 90,
+    height: 14,
+  })
+  try {
+    await setup.renderOnce()
+    const row = setup.renderer.root.findDescendantById("actor-tool-read-numbered")
+    if (!row) throw new Error("Missing tool event row")
+    await setup.mockMouse.click(row.x + 2, row.y)
+    await setup.renderOnce()
+    const lines = setup.captureCharFrame().split("\n")
+    const firstRow = lines.find((line) => line.includes("def add(a, b):")) ?? ""
+    expect(firstRow.match(/41/g)?.length ?? 0).toBe(1)
+    const secondRow = lines.find((line) => line.includes("return a - b")) ?? ""
+    expect(secondRow.match(/42/g)?.length ?? 0).toBe(1)
+    expect(secondRow).not.toContain("42      return")
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
+test("failed tool events show duplicated error output once when expanded", async () => {
+  ready()
+  const events: ActorEvent[] = [
+    {
+      kind: "tool",
+      id: "fail-dup",
+      name: "read_file",
+      summary: "boom.py",
+      status: "error",
+      output: "assertion failed",
+      error: "assertion failed",
+    },
+  ]
+  const setup = await testRender(() => <ActorTimeline events={events} width={80} />, {
+    width: 80,
+    height: 12,
+  })
+  try {
+    await setup.renderOnce()
+    const row = setup.renderer.root.findDescendantById("actor-tool-fail-dup")
+    if (!row) throw new Error("Missing tool event row")
+    await setup.mockMouse.click(row.x + 2, row.y)
+    await setup.renderOnce()
+    const frame = setup.captureCharFrame()
+    expect(frame.match(/assertion failed/g)?.length ?? 0).toBe(1)
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
 test("tool errors expand with the shared error color", async () => {
   const store = ready()
   const theme = store.theme()
@@ -350,7 +414,7 @@ test("long report renders once when the last message is only a truncated prefix"
   }
 })
 
-test("narrow width wraps tool and report rows within the frame", async () => {
+test("narrow width wraps report rows and clips tool targets until expanded", async () => {
   ready()
   const events: ActorEvent[] = [
     {
@@ -376,15 +440,115 @@ test("narrow width wraps tool and report rows within the frame", async () => {
   })
   try {
     await setup.renderOnce()
-    const frame = setup.captureCharFrame()
+    let frame = setup.captureCharFrame()
     for (const line of frame.split("\n")) {
       expect(Bun.stringWidth(line)).toBeLessThanOrEqual(width)
     }
     expect(frame).toContain("several")
     expect(frame).toContain("frame")
-    expect(frame).toContain("inspect")
-    expect(frame).toContain("details")
     expect(frame).toContain("read")
+    expect(frame).not.toContain("inspect")
+    const row = setup.renderer.root.findDescendantById("actor-tool-inspect")
+    if (!row) throw new Error("Missing narrow tool row")
+    await setup.mockMouse.click(row.x + 2, row.y)
+    await setup.renderOnce()
+    frame = setup.captureCharFrame()
+    for (const line of frame.split("\n")) {
+      expect(Bun.stringWidth(line)).toBeLessThanOrEqual(width)
+    }
+    expect(frame.replace(/\s+/g, " ")).toContain(
+      "inspect the parser module for state handling details",
+    )
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
+test("multiline shell commands stay one line until expanded", async () => {
+  ready()
+  const script = `bun -e '\nimport { TuiStore } from "./src/state.ts"\nconsole.log("question", 1)\n'`
+  const events: ActorEvent[] = [
+    {
+      kind: "tool",
+      id: "probe",
+      name: "bash",
+      summary: JSON.stringify({ command: script }),
+      status: "ok",
+      durationMs: 42,
+    },
+  ]
+  const setup = await testRender(() => <ActorTimeline events={events} width={72} />, {
+    width: 72,
+    height: 16,
+  })
+  try {
+    await setup.renderOnce()
+    let frame = setup.captureCharFrame()
+    const rows = frame.split("\n").filter((line) => line.trim().length > 0)
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatch(/●\s+bash\s+bun -e/)
+    expect(rows[0]).toContain("42ms")
+    expect(frame).not.toContain("console.log")
+    const row = setup.renderer.root.findDescendantById("actor-tool-probe")
+    if (!row) throw new Error("Missing shell probe row")
+    await setup.mockMouse.click(row.x + 2, row.y)
+    await setup.renderOnce()
+    frame = setup.captureCharFrame()
+    expect(frame).toContain("command")
+    expect(frame).toContain("console.log")
+    expect(frame).toContain("TuiStore")
+    for (const line of frame.split("\n")) {
+      expect(Bun.stringWidth(line)).toBeLessThanOrEqual(72)
+    }
+    await setup.mockMouse.click(row.x + 2, row.y)
+    await setup.renderOnce()
+    frame = setup.captureCharFrame()
+    expect(frame).not.toContain("console.log")
+    expect(frame).toContain("bun -e")
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
+test("job output tail previews the last lines while copying the full tail", async () => {
+  ready()
+  const names = [
+    "first",
+    "second",
+    "third",
+    "fourth",
+    "fifth",
+    "sixth",
+    "seventh",
+    "eighth",
+    "ninth",
+    "tenth",
+    "eleventh",
+    "twelfth",
+  ]
+  const events: ActorEvent[] = [
+    {
+      kind: "job",
+      id: "long-job",
+      status: "completed",
+      command: "pytest -q",
+      lines: names.length,
+      exitCode: 0,
+      outputTail: names.join("\n"),
+    },
+  ]
+  const setup = await testRender(() => <ActorTimeline events={events} width={80} />, {
+    width: 80,
+    height: 20,
+  })
+  try {
+    await setup.renderOnce()
+    const frame = setup.captureCharFrame()
+    expect(frame).toContain("… 4 earlier lines")
+    expect(frame).toContain("last 8 of 12 lines")
+    for (const name of names.slice(0, 4)) expect(frame).not.toContain(name)
+    for (const name of names.slice(4)) expect(frame).toContain(name)
+    expect(frame).toContain("copy")
   } finally {
     setup.renderer.destroy()
   }

@@ -12,7 +12,7 @@ import sys
 from ..config import ConfigError, load_config
 from ..core.storage import CorruptStateDatabase
 from ..kernel.supervisor import STATE_DATABASE_CORRUPT_EXIT
-from ..paths import runtime_path, write_private
+from ..paths import config_path, runtime_path, write_private
 
 
 def _port_available(host: str, port: int) -> bool:
@@ -51,7 +51,7 @@ def run_daemon(*, host: str | None = None, port: int | None = None) -> int:
         print(f"Config error: {exc}", file=sys.stderr)
         return 2
     try:
-        runtime = DaemonRuntime(config)
+        runtime = DaemonRuntime(config, buddy_config_path=config_path())
     except CorruptStateDatabase as exc:
         print(str(exc), file=sys.stderr)
         return STATE_DATABASE_CORRUPT_EXIT

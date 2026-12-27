@@ -45,18 +45,24 @@ prices, or limits.
   `web_fetch`, `view_image` for vision models, `read_pdf` for text PDFs,
   `browser` for local Chrome automation, `execute_code` for programmatic tool
   calling, and optional post-edit LSP diagnostics.
-- **Multi-agent:** background subagents, `siwah workflow` DAGs, and a shared
-  team board with `team` tool tasks, teammate spawning, and inter-agent
-  messaging; open `/agents` in the TUI to inspect the board.
+- **Multi-agent:** background subagents, structured `task` plans with
+  dependencies, write scopes, bounded concurrency (`[subagents].max_concurrency`,
+  default 3), and optional worktree isolation, `siwah workflow` DAGs, and a
+  shared team board with `team` tool tasks, teammate spawning, and inter-agent
+  messaging; open `/agents` in the TUI to inspect the board and `/tasks` for the
+  task activity inspector (progress, paged output, child transcripts, and
+  confirmed cancellation).
 - **Review and isolation:** `siwah review` with Markdown/JSON/SARIF output,
   read-only review tools, GitHub PR workflow, persistent session worktrees
   (`siwah run --worktree`, `siwah worktree`), declarative parallel multi-agent
   workflows (`siwah workflow`), and conversation branches with `/tree` lineage
   and `/summary`.
 - **Terminal:** OpenTUI + Solid document layout, flowing Markdown transcript,
-  compact tool cards, semantic diffs, inline permission, adaptive composer,
-  two-line status footer, Mermaid art, session tree, image paste, custom themes,
-  `NO_COLOR`, and persisted history. `--ui plain` is the no-Bun fallback.
+  compact tool cards with a full-output dialog, semantic diffs, inline
+  permission, adaptive composer, two-line status footer, Mermaid art, session
+  tree, image paste, custom themes, `NO_COLOR`, and persisted history. `/tasks`
+  inspects daemon task activity and `/buddy` opens the optional read-only Buddy
+  companion (disabled by default). `--ui plain` is the no-Bun fallback.
 - **Providers:** OpenAI Chat Completions-compatible endpoints (including Azure
   OpenAI `api-key` and GitHub Copilot presets), native Anthropic Messages, native
   Gemini and Vertex AI Gemini, OpenAI Responses (ChatGPT plan or API key), and
@@ -89,13 +95,16 @@ prices, or limits.
 ## Terminal UI
 
 The default TUI is a single-column document layout. The top bar and per-message
-role labels are gone; the transcript flows directly, tools keep a compact
-left rule and expandable output, and permission requests appear inline.
+role labels are gone; the transcript flows directly on one left inset, tools
+keep a compact ledger row and expandable output, diff-like shell output renders
+as an embedded diff with a bottom collapse control, and permission requests
+appear inline.
 
 - The composer starts as one line and grows with wrapped input, capped and
   scrollable for long prompts.
-- Usage, context, model, mode, permission, repository, and shortcuts live in a
-  separate two-line footer.
+- Context usage, effort, and workspace state stay in a compact footer; model,
+  mode, and permission appear in the composer, while runtime activity, retries,
+  and cancel cues live in the activity line above it.
 - `Ctrl+P` opens the command palette; `/tree` shows conversation branches
   and fork lineage, and `/summary` summarizes the active branch.
 - `/theme` switches between nine built-in palettes (Obsidian Dark is the
@@ -105,6 +114,19 @@ left rule and expandable output, and permission requests appear inline.
   terminals get readable palette-approximated colors.
 - `SIWAH_TUI_LAYOUT=classic` or `"layout": "classic"` in
   `~/.siwah/harness/tui.json` restores the previous shell.
+- The `next` layout caps content at 132 columns (136 for the dock), centers the
+  shell on wide terminals, aligns all messages to one inset, stacks tool-only
+  steps without gaps, and keeps the footer to one compact row unless a notice
+  needs room.
+- `/tasks` opens the activity inspector (list/detail, `o` or Enter for paged
+  output, `t` for a child transcript, `c` to stop a cancellable background task,
+  `r` to reload).
+- `/buddy [question]` opens the optional read-only companion dialog. Buddy is
+  disabled by default (`[buddy] enabled = true` to enable; optional
+  `[roles] buddy = "provider/model-id"`), uses no tools, does not edit files or
+  persist turns, shows a static pixel hornbill with labeled states, keeps its
+  notifications off unless configured, and offers `Alt+H` to copy a bounded
+  advice brief into the composer without sending it.
 - Fenced `mermaid` blocks render as Unicode terminal art when they fit.
 
 ## Requirements
@@ -274,10 +296,28 @@ can fork, and `/checkpoints` lists snapshots (Enter restores, `f` forks).
 
 ## Subagents, MCP, hooks, and jobs
 
-`task` launches isolated child sessions. `explore` and `review` are read-only;
-`general` can implement. Custom specs live in
-`~/.siwah/harness/subagents/*.md` or `<repo>/.siwah/subagents/*.md`. Children
-cannot launch further children, and read-only batches can run in parallel.
+`task` launches isolated child sessions. `explore`, `plan`, and `review` are
+non-mutating specialists that can inspect files and run read-only shell
+inspection (such as `git status`, `git diff`, and `git log`) through normal
+permission checks; `verification` adds `verify`, and `general` can implement.
+Capping a task or launch to `permission_mode = "read"` removes shell tools.
+Custom specs live in `~/.siwah/harness/subagents/*.md` or
+`<repo>/.siwah/subagents/*.md`. Children cannot launch further children, and
+non-mutating batches can run in parallel.
+
+For multi-part work, `task` accepts a structured `plan` of 1–32 tasks with
+required fields (`id`, `title`, `description`, `objective`, `prompt`,
+`completion_criteria`, `in_scope`, `out_of_scope`, `context`, `agent_type`,
+`dependencies`, `report_format`) and optional `isolation` (`shared` or
+`worktree`), `permission_mode`, `allowed_tools`, and `context_mode` (`fresh` or
+`fork`). `TaskCoordinator` schedules ready tasks with bounded concurrency
+(`[subagents].max_concurrency`, default 3, range 1–16), cancels dependents of
+failed or cancelled tasks, serializes overlapping write scopes, and renders
+bounded dependency reports into each child prompt. Forked context seeds a child
+with filtered, bounded parent history rather than system instructions. Daemon
+task records (`agent`, `shell`) are exposed through `/v1/sessions/{id}/tasks`
+and `/tasks` in the TUI, with paged output under `~/.siwah/task-outputs/`
+(2,000,000 bytes per task).
 
 MCP servers are configured in `~/.siwah/harness/mcp.json` or managed with
 `siwah mcp add`, `list`, `status`, `show`, and `remove`. The client supports
@@ -354,6 +394,15 @@ headless surfaces.
 - A wheel install does not include the TUI binary.
 - Some model-specific harness overlays for complex model IDs may not resolve
   consistently.
+- Buddy is optional, disabled by default, and stateless: it gives read-only
+  advice through the main provider router without tools, does not persist its
+  own turns or mutate the session, and cannot inspect files or run commands.
+  Its notifications are TUI-local and gated by `[buddy]` settings.
+- Task runtime records live in `~/.siwah/state.db` and shell output in
+  `~/.siwah/task-outputs/`; background jobs and cancellable agent tasks are
+  process-local and do not survive a daemon restart. Only background agent
+  tasks and shell tasks can be cancelled through the task API, task records are
+  capped at 200 per session, and output is bounded to 2,000,000 bytes per task.
 
 ## Architecture
 
@@ -370,14 +419,15 @@ siwah (launcher)
 - `src/siwah/kernel/` — protected guard, manifest, audit, snapshot, supervisor,
   and path boundary.
 - `src/siwah/core/` — agent loop, SQLite sessions, checkpoints, context,
-  verifier, plan mode, subagents, workflows, worktrees, and trajectories.
+  verifier, plan mode, subagents, orchestration, task runtime, Buddy companion
+  settings, workflows, worktrees, and trajectories.
 - `src/siwah/providers/` — OpenAI Chat/Responses, Anthropic Messages, and Gemini
   adapters, streaming, tool calls, usage and allowance accounting, profiles,
   and repair.
 - `src/siwah/tools/` — filesystem, edit, search, shell, todo, web search/fetch,
   image/PDF, memory, skill, recall, repo-map, tool-output, task, jobs, MCP, and
   syntax tools.
-- `src/siwah/server/` — local HTTP + SSE protocol and OpenAPI.
+- `src/siwah/server/` — local HTTP + SSE protocol, route modules, and OpenAPI.
 - `ui/tui/` — TypeScript terminal interface with generated API types.
 
 The daemon owns one active run per session. Clients never call providers

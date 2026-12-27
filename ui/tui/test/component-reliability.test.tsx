@@ -894,6 +894,98 @@ test("a long single-line tool error remains expandable", async () => {
   }
 })
 
+test("expanded read_file strips backend line numbers to a single gutter", async () => {
+  const store = readyStore()
+  store.toggleTool("read-num")
+  const setup = await testRender(
+    () => (
+      <ToolCard
+        tool={{
+          ...tool("read-num", "math.py", "read_file"),
+          summary: "math.py",
+          output: "   41  def add(a, b):\n   42      return a - b",
+          status: "ok",
+          durationMs: 2,
+        }}
+      />
+    ),
+    { width: 80, height: 20 },
+  )
+  try {
+    await setup.renderOnce()
+    const lines = setup.captureCharFrame().split("\n")
+    expect(lines.some((line) => line.includes("41"))).toBe(true)
+    const firstRow = lines.find((line) => line.includes("def add(a, b):")) ?? ""
+    expect(firstRow).not.toContain("41  def add")
+    expect(firstRow.match(/41/g)?.length ?? 0).toBe(1)
+    const secondRow = lines.find((line) => line.includes("return a - b")) ?? ""
+    expect(secondRow).not.toContain("42      return")
+    expect(secondRow.match(/42/g)?.length ?? 0).toBe(1)
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
+test("failed tool cards show a duplicated error and output once", async () => {
+  const store = readyStore()
+  store.toggleTool("fail-dup")
+  const setup = await testRender(
+    () => (
+      <ToolCard
+        tool={{
+          ...tool("fail-dup", "boom.py", "read_file"),
+          summary: "boom.py",
+          status: "error",
+          output: "assertion failed",
+          error: "assertion failed",
+          durationMs: 3,
+        }}
+      />
+    ),
+    { width: 80, height: 20 },
+  )
+  try {
+    await setup.renderOnce()
+    const frame = setup.captureCharFrame()
+    expect(frame.match(/assertion failed/g)?.length ?? 0).toBe(1)
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
+test("expanded tool panels align flush with the tool header", async () => {
+  const store = readyStore()
+  store.toggleTool("align")
+  const setup = await testRender(
+    () => (
+      <ToolCard
+        tool={{
+          ...tool("align", "out.txt", "bash"),
+          summary: "$ printf 'first\\nsecond'",
+          output: "first\nsecond",
+          status: "ok",
+          durationMs: 2,
+        }}
+      />
+    ),
+    { width: 80, height: 20 },
+  )
+  try {
+    await setup.renderOnce()
+    const header = setup.renderer.root.findDescendantById("tool-header-align")
+    const output = setup.renderer.root.findDescendantById("tool-output-align")
+    if (!header || !output) throw new Error("Missing expanded tool panels")
+    expect(output.x).toBe(header.x)
+    expect(output.width).toBe(header.width)
+    const command = setup.renderer.root.findDescendantById("tool-command-align")
+    if (!command) throw new Error("Missing expanded command panel")
+    expect(command.x).toBe(header.x)
+    expect(command.width).toBe(header.width)
+  } finally {
+    setup.renderer.destroy()
+  }
+})
+
 test("JSON tool output renders as a pretty-printed code block with copy support", async () => {
   const store = readyStore()
   store.toggleTool("json")

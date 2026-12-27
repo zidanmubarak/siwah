@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import subprocess
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -10,6 +11,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ..redaction import redact_secrets
 from .worktree import Worktree
 
 AttemptRunner = Callable[[Path, int], Awaitable[bool]]
@@ -88,13 +90,15 @@ class BestOfN:
             return result
         finally:
             for attempt in created:
-                attempt.worktree.remove()
+                # A cleanup failure must not hide the result or skip other removals.
+                with contextlib.suppress(Exception):
+                    attempt.worktree.remove()
 
     async def _run_attempt(self, attempt: _Attempt) -> None:
         try:
             attempt.passed = await self.runner(attempt.worktree.path, attempt.index)
         except Exception as exc:
-            attempt.error = str(exc)
+            attempt.error = redact_secrets(str(exc))
             attempt.passed = False
 
     def _apply(self, diff: str) -> None:

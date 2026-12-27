@@ -103,6 +103,7 @@ export function CodeBlock(props: {
   width: number
   relative?: boolean
   source?: string
+  start?: number
 }) {
   const theme = useTheme()
   const language = () => normalizeLanguage(props.language)
@@ -112,7 +113,10 @@ export function CodeBlock(props: {
     const normalized = language()
     return normalized === "text" ? "code" : normalized
   }
-  const gutter = () => (props.width >= 24 ? Math.max(2, String(props.lines.length).length) : 0)
+  const firstNumber = () => props.start ?? 1
+  const lastNumber = () =>
+    firstNumber() + Math.max(0, props.lines.length > 0 ? props.lines.length - 1 : 0)
+  const gutter = () => (props.width >= 24 ? Math.max(2, String(lastNumber()).length) : 0)
   const source = () => props.source ?? props.lines.join("\n")
   return (
     <box
@@ -151,7 +155,7 @@ export function CodeBlock(props: {
           <CodeLine
             line={line()}
             segments={highlighted()[index] ?? []}
-            number={index + 1}
+            number={firstNumber() + index}
             gutter={gutter()}
             added={props.added}
           />

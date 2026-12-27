@@ -43,12 +43,26 @@ described here is an implementation detail.
     "permission_modes": ["ask", "auto-edit", "yolo"],
     "permission_profile": "default",
     "features": [
-      "sessions", "permissions", "openapi", "files", "fork", "shell",
-      "auth", "providers", "skills", "memory"
+      "sessions", "permissions", "interactive_questions", "openapi",
+      "files", "fork", "shell", "auth", "providers", "skills", "memory",
+      "checkpoints", "rewind", "compact", "plan", "verify", "repomap",
+      "tasks", "buddy", "update"
     ]
+  },
+  "buddy": {
+    "enabled": false,
+    "visible": true,
+    "notifications": false,
+    "muted": false,
+    "notification_frequency": "normal",
+    "style": "minimal",
+    "read_only": true
   }
 }
 ```
+
+`buddy` reports the daemon's current `[buddy]` configuration; default values are
+shown above, and `read_only` is always `true`.
 
 The TUI sends `X-Siwah-Protocol: 0.1` on HTTP and SSE requests. If a supplied
 header is incompatible, the daemon returns `409` with `code=protocol_mismatch`.
@@ -79,6 +93,11 @@ supervisor and the request carries `X-Siwah-Challenge`, the response includes
 | `GET` | `/v1/sessions/{session_id}/context` | Estimated context breakdown by section with cache and cost |
 | `GET` | `/v1/sessions/{session_id}/summary` | Deterministic branch summary with fork lineage and token estimate |
 | `POST` | `/v1/sessions/{session_id}/abort` | Cancel the active run |
+| `GET` | `/v1/sessions/{session_id}/tasks` | List task records (`include_terminal` default `true`, `limit` 1–200 default 100) |
+| `GET` | `/v1/sessions/{session_id}/tasks/{task_id}` | Read one task record |
+| `GET` | `/v1/sessions/{session_id}/tasks/{task_id}/output` | Page task output (`offset` ≥ 0, `limit` 1–1,000,000 default 200,000) |
+| `POST` | `/v1/sessions/{session_id}/tasks/{task_id}/cancel` | Cancel a cancellable background task |
+| `POST` | `/v1/sessions/{session_id}/buddy` | Ask the optional read-only Buddy companion |
 | `GET` | `/v1/sessions/{session_id}/events` | SSE stream (`after` / `Last-Event-ID`) |
 | `POST` | `/v1/sessions/{session_id}/fork` | Copy a session, optionally restore a checkpoint |
 | `POST` | `/v1/sessions/{session_id}/shell` | Direct shell command; `409` when approval is needed |
@@ -153,6 +172,37 @@ Notes:
   compaction. Model summaries include `efforts`, the values advertised by the
   provider. `/usage` and `/context` also report `cache_hit_percent`,
   `uncached_input_tokens`, and (for `/usage`) `avg_input_tokens`.
+- Task endpoints return `TaskView` records: `id`, `type` (`agent`, `shell`, or
+  `workflow`), `parent_session_id`, `child_session_id`,
+  `originating_tool_call_id`, `title`, `description`, `status` (`pending`,
+  `running`, `completed`, `failed`, or `cancelled`), `progress_message`,
+  `created_at`, `started_at`, `updated_at`, `completed_at`,
+  `output_reference`, `output_preview`, `error`, `cancel_supported`, and
+  `metadata`. Lists are newest first and omit other parent sessions' tasks.
+  `GET .../output` returns `task_id`, `kind` (`session`, `file`, or `none`),
+  `available`, paged `text`, `offset`, `bytes`, `truncated`, `complete`,
+  `preview`, `child_session_id`, and `output_reference`. Agent task output is
+  the child session's latest non-empty assistant message; shell task output is
+  the bounded file under `~/.siwah/task-outputs/` (2,000,000 bytes per task).
+  A missing or unreadable output file degrades to `available: false` with the
+  stored preview and reference.
+- `POST .../tasks/{task_id}/cancel` returns the updated `TaskView`. Cancelling
+  an already-terminal task returns that record unchanged. A task without
+  cancel support returns `409 task_not_cancellable`; cancellation that the
+  daemon cannot confirm within five seconds returns `409
+  task_cancel_unconfirmed` with `retryable: true`; other invalid task
+  operations return `409 task_state_error` or `400 task_error`. Unknown
+  sessions and tasks return `404 session_not_found` and `404 task_not_found`.
+- `POST /v1/sessions/{session_id}/buddy` accepts a strict body with `message`
+  (1–8,000 characters), optional `selected_context` (up to 8,000 characters),
+  and optional `history` (up to 12 `{role: "user" | "assistant", content}`
+  items of 1–4,000 characters). It returns `reply`, `provider`, `model`,
+  `read_only: true`, and `handoff_available: true`. Buddy is disabled by
+  default; disabled requests return `409 buddy_disabled`, missing provider
+  output or configuration returns `409 buddy_unavailable`, and provider
+  failures return `502 buddy_provider_error` with the provider's `retryable`
+  flag. Buddy turns are stateless: the endpoint never persists messages, emits
+  session events, or requests permissions.
 
 ## 4. SSE stream
 
@@ -190,9 +240,14 @@ uses the sequence number. `seq` is monotonic per session.
 | `provider.retry` | `{provider, model, attempt, max_attempts, delay_s, code, message}` |
 | `tool.start` | `{message_id, tool_call_id, name, arguments_summary}` |
 | `tool.progress` | `{tool_call_id, chunk}` — foreground shell output while the command runs |
-| `subagent.start` | `{task_call_id, session_id, subagent, description}` |
+| `subagent.queued` | `{task_call_id, session_id, subagent, description, background}` — a batch task waiting for a concurrency slot |
+| `subagent.start` | `{task_call_id, session_id, subagent, description, background}` |
 | `subagent.event` | `{task_call_id, session_id, subagent, event, data}` |
 | `subagent.end` | `{task_call_id, session_id, subagent, status, text?, text_truncated?, allowance?, error?}` |
+| `task.created`, `task.started`, `task.completed`, `task.failed`, `task.cancelled` | `TaskView` fields without `metadata` or `description`: `{id, type, parent_session_id, child_session_id, originating_tool_call_id, title, status, progress_message, created_at, started_at, updated_at, completed_at, output_reference, output_preview, error, cancel_supported}` |
+| `task.progress` | task event fields plus `message` |
+| `task.output` | task event fields plus `chunk`, `bytes`, `truncated` |
+| `task.permission_required` | task event fields plus `tool`, `preview`, `request_id`, `kind` |
 | `job.started`, `job.progress`, `job.completed` | `{id, tool_call_id, command, status, returncode, started_at, lines_read, output_tail?}` |
 | `tool.end` | `{message_id, tool_call_id, name, status, duration_ms, output, output_summary, output_handle, edited, error, error_kind}` |
 | `permission.request` | `{request_id, tool_call_id, kind, preview, patterns, choices}`; child subagent requests also carry `subagent`, `session_id`, and optional `task_call_id` |
@@ -237,10 +292,14 @@ the last non-empty `command` (up to 500 characters). Subagent snapshots include
 `description`, `start_seq`, and a bounded `trace` (up to 8,000 characters) of
 nested activity, alongside a bounded result (up to 32,000 characters, with
 `text_truncated: true` when the child report exceeded that limit) or error when
-complete. The legacy `trace` is retained for compatibility and clients that
-predate structured events. Session responses report a subagent child session as
-`running` while its task is active and settle stale rows to `idle` when no task
-owns them. Child-attributed `permission.request`/`permission.resolved` and
+complete. A batch child that must wait for a concurrency slot emits
+`subagent.queued` before `subagent.start`; its snapshot trace appends
+`[queued]` ahead of `[start]`, and its agent task is recorded as `pending`
+until the child starts. The legacy `trace` is retained for compatibility and
+clients that predate structured events. Session responses report a subagent
+child session as `running` while its task is active and settle stale rows to
+`idle` when no task owns them. Child-attributed
+`permission.request`/`permission.resolved` and
 `question.request`/`question.resolved` events append `[waiting]`/`[resolved]`
 entries to that trace, add a structured notice, and record the latest `activity`
 label, so reconnects do not lose child interaction history. Linked subagents are
@@ -278,6 +337,32 @@ When that child or a background shell job finishes, the daemon appends a
 `background.result`. If the parent is idle, it starts a continuation run
 without adding a synthetic user message. If the parent is still running, the
 result is delivered after the current run and any legacy queued prompts finish.
+
+### Task runtime and activity inspector
+
+The daemon records agent and shell tasks as they run and publishes task events
+on the parent session's SSE stream. `task.created` and `task.started` mark a
+task pending then running; `task.progress` updates the progress message;
+`task.output` carries throttled shell output chunks (at most one event per
+0.25 seconds) with cumulative `bytes` and a `truncated` flag.
+`task.permission_required` records a child's pending permission request with
+its `request_id`, tool, and preview. `task.completed`, `task.failed`, and
+`task.cancelled` are terminal; terminal records are immutable. Clients should
+treat task event payloads as snapshots for the task `id`, tolerate duplicates,
+and reload through the task endpoints after reconnect or snapshot limits.
+Output responses support paging; `complete` is false when more text follows
+`offset + len(text)`, and the TUI loads up to 1,000,000 characters per task.
+
+### Buddy companion
+
+Buddy is an optional read-only companion disabled by default. The daemon
+builds a bounded prompt from the session, recent conversation excerpts,
+selected context, supplied history, and the question, then calls the provider
+router with no tools. It does not inspect files, run commands, edit files,
+create sessions, request permissions, or persist its own turns; the client
+supplies history and displays the reply locally. `/v1/meta` advertises the
+current Buddy status. Provider and configuration errors are redacted before
+they are returned or displayed.
 
 ### Agent questions
 
@@ -425,6 +510,12 @@ negotiation header beyond `X-Siwah-Protocol`.
   database and resume from the returned sequence.
 - The OpenAPI document is a tooling and SDK contract, not a promise that every
   endpoint is stable outside the compatibility policy above.
+- Task cancellation is supported for background agent tasks and shell tasks
+  only; workflow tasks and foreground tasks are not cancellable through the
+  task endpoint, and background jobs do not survive a daemon restart.
+- Buddy is stateless and read-only: there is no server-side Buddy
+  conversation history, no Buddy tool use, and no daemon event stream for
+  Buddy; the TUI keeps bounded turns and sends them locally.
 
 
 A message submission during an active run defaults to steering. It may include

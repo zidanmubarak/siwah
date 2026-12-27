@@ -570,6 +570,32 @@ async def test_tool_activity_snapshot_records_diff_and_notices_and_prunes():
     assert len(snap["events"]) <= 80
 
 
+async def test_tool_activity_queued_subagent_trace_precedes_start():
+    bus = EventBus("session", retention=10)
+    child = {"task_call_id": "task", "session_id": "child", "subagent": "review"}
+    await bus.publish("subagent.queued", {**child, "description": "Audit core"})
+    queued = bus.tool_activity()[0]
+    assert queued["type"] == "subagent.queued"
+    assert queued["data"]["trace"] == "[queued] Audit core\n"
+    assert queued["data"]["description"] == "Audit core"
+    assert queued["data"]["start_seq"] == 1
+
+    await bus.publish("subagent.start", {**child, "description": "Audit core"})
+    started = bus.tool_activity()[0]
+    assert started["type"] == "subagent.start"
+    assert started["data"]["trace"] == "[queued] Audit core\n[start] Audit core\n"
+    assert started["data"]["start_seq"] == 1
+
+    await bus.publish(
+        "subagent.event",
+        {**child, "event": "tool.start", "data": {"name": "read_file"}},
+    )
+    await bus.publish("subagent.end", {**child, "status": "completed", "text": "ok"})
+    done = bus.tool_activity()[0]["data"]
+    assert done["trace"].startswith("[queued] Audit core\n[start] Audit core\n[tool] read_file")
+    assert done["status"] == "completed"
+
+
 async def test_subagent_tool_activity_trace_is_bounded():
     bus = EventBus("session", retention=10)
     child = {"task_call_id": "task", "session_id": "child", "subagent": "explore"}

@@ -317,12 +317,18 @@ def agents_context(workspace: Path, *, trust_project_prompt: bool = False) -> st
     return _join_instruction_blocks(entries)
 
 
-def memory_context(workspace: Path) -> str:
+def memory_context(workspace: Path, *, scope: str | None = None) -> str:
+    if scope not in (None, "all", "none", "user", "project"):
+        scope = None
+    if scope == "none":
+        return ""
     snapshot = read_memory(workspace)
+    include_user = scope in (None, "all", "user")
+    include_project = scope in (None, "all", "project")
     sections = [
-        _section("User memory", snapshot.user.content),
-        _section("Project memory", snapshot.project.content),
-        _section("Quick notes", snapshot.quick.content),
+        _section("User memory", snapshot.user.content) if include_user else "",
+        _section("Project memory", snapshot.project.content) if include_project else "",
+        _section("Quick notes", snapshot.quick.content) if include_user else "",
     ]
     text = "\n\n".join(part for part in sections if part)
     if len(text) > MAX_CONTEXT_CHARS:

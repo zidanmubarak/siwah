@@ -23,6 +23,39 @@ class SessionExportResponse(BaseModel):
     warnings: list[str]
 
 
+class BuddyStatus(BaseModel):
+    enabled: bool = False
+    visible: bool = True
+    notifications: bool = False
+    muted: bool = False
+    notification_frequency: Literal["low", "normal", "high"] = "normal"
+    style: Literal["minimal", "sprite"] = "minimal"
+    read_only: bool = True
+
+
+class BuddyHistoryItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=4_000)
+
+
+class BuddyChatRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    message: str = Field(min_length=1, max_length=8_000)
+    selected_context: str | None = Field(default=None, max_length=8_000)
+    history: list[BuddyHistoryItem] = Field(default_factory=list, max_length=12)
+
+
+class BuddyChatResponse(BaseModel):
+    reply: str
+    provider: str
+    model: str
+    read_only: bool = True
+    handoff_available: bool = True
+
+
 class MetaResponse(BaseModel):
     name: str = "siwah"
     version: str
@@ -31,6 +64,7 @@ class MetaResponse(BaseModel):
     default_effort: str | None = None
     config_warnings: list[str] | None = None
     capabilities: Capabilities
+    buddy: BuddyStatus | None = None
 
 
 class CreateSessionRequest(BaseModel):
@@ -332,6 +366,45 @@ class TeamBoardResponse(BaseModel):
     tasks: list[TeamTaskView] = Field(default_factory=list)
     members: list[TeamMemberView] = Field(default_factory=list)
     messages: list[TeamMessageView] = Field(default_factory=list)
+
+
+class TaskView(BaseModel):
+    id: str
+    type: str
+    parent_session_id: str
+    child_session_id: str | None = None
+    originating_tool_call_id: str | None = None
+    title: str = ""
+    description: str = ""
+    status: Literal["pending", "running", "completed", "failed", "cancelled"]
+    progress_message: str | None = None
+    created_at: str
+    started_at: str | None = None
+    updated_at: str
+    completed_at: str | None = None
+    output_reference: dict[str, Any] = Field(default_factory=dict)
+    output_preview: str | None = None
+    error: str | None = None
+    cancel_supported: bool = False
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class TaskListResponse(BaseModel):
+    tasks: list[TaskView] = Field(default_factory=list)
+
+
+class TaskOutputResponse(BaseModel):
+    task_id: str
+    kind: str
+    available: bool
+    text: str = ""
+    offset: int = 0
+    bytes: int = 0
+    truncated: bool = False
+    complete: bool = True
+    preview: str | None = None
+    child_session_id: str | None = None
+    output_reference: dict[str, Any] = Field(default_factory=dict)
 
 
 class AuthProviderStatus(BaseModel):

@@ -6,6 +6,7 @@ export function welcomeGeometry(columns: number, rows: number) {
     compact: rows < 30 || width < 42,
     padding: rows >= 24 && width >= 32 ? 1 : 0,
     showMark: rows >= 18 && width >= 14,
+    showMeta: rows >= 24 && width >= 44,
     showExtras: rows >= 30 && width >= 44,
   }
 }

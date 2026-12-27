@@ -38,6 +38,21 @@ test("actor trace reflects streamed tool actions and text", () => {
   )
 })
 
+test("child trace records queued work ahead of start", () => {
+  const queued = childTrace("", "subagent.queued", { description: "Audit core" })
+  expect(queued).toBe("[queued] Audit core\n")
+  const started = childTrace(queued, "subagent.start", { description: "Audit core" })
+  expect(started).toBe("[queued] Audit core\n[start] Audit core\n")
+  expect(childTrace(started, "subagent.queued", { description: "Audit core" })).toBe(
+    "[queued] Audit core\n[start] Audit core\n[queued] Audit core\n",
+  )
+  const blank = childTrace("", "subagent.queued", {})
+  expect(blank).toBe("[queued] Queued\n")
+  expect(childTrace("", "subagent.queued", { description: "\x1b[31mAudit" })).toBe(
+    "[queued] Audit\n",
+  )
+})
+
 test("child trace formats JSON tool arguments and appends bounded progress", () => {
   const start = childTrace("", "subagent.start", { description: "Inspect parser" })
   expect(start).toContain("[start] Inspect parser")

@@ -56,17 +56,56 @@ Environment:
   lines); expanded shell output has a copy control. Output is sanitized for
   ANSI/OSC/control sequences, JSON output is pretty-printed and copyable, live
   progress is bounded, and status glyphs distinguish running, ok, error,
-  cancelled, and skipped. One-line reasoning is plain text without a fold;
-  collapsed multi-line reasoning shows its line count.
+  cancelled, and skipped. Diff-like shell output renders as an embedded
+  syntax-colored diff with file headers and `+`/`-` counts, and expanded `next`
+  cards show a clickable `▾ collapse` control at the bottom so a long diff can
+  be closed without scrolling back to its header. One-line reasoning is plain
+  text without a fold; collapsed multi-line reasoning shows its line count.
+- Expanded tool cards render output inline up to 1,000 lines (200 in compact
+  actor timelines, 600 diff rows) with an omitted-lines notice; failed tool
+  cards print a shared error/output message once.
+- Next document layout: the shell is capped at 132 content columns (136 for the
+  dock) and centered on wider terminals. The welcome screen shows the hornbill
+  mark, version-only meta, and contextual setup hints inside the welcome body;
+  long replies collapse with an expand control and expanded tools separate from
+  the next reply. Transcript `YOU`/`SIWAH` labels are gone and messages and tool
+  rows share one left inset; consecutive tool-only steps stack without blank
+  gaps. A compact single-row footer shows context usage, effort, and workspace
+  state, adding a second row only for transient notices such as connection
+  loss, high context, or ChatGPT plan; runtime activity, provider retries,
+  cancellation cues, and background work live in the activity bar above the
+  composer. The footer keeps labeled controls readable on short terminals and
+  in monochrome/`NO_COLOR` output.
+- Activity inspector (`/tasks`): lists daemon task records with type, status,
+  elapsed time, and latest progress, with a detail pane and child-session link.
+  Enter or `o` opens paged output (`↑`/`↓`, `j`/`k`, Page Up/Page Down,
+  Home/End, `r` reload, Enter or `m` load more) up to 1,000,000 characters and
+  falls back to the stored preview when output is unavailable. `t` opens the
+  full child transcript on agent tasks (notifying when none exists), `c` stops
+  a cancellable background task only after daemon confirmation (keeping the
+  task and reloading when cancellation is unsupported or unconfirmed), and `r`
+  reloads the list. Empty, narrow, and uncancellable states are handled.
+- Buddy companion (`/buddy [question]`): optional and disabled by default. The
+  dialog is titled `buddy · read-only companion` and states that Buddy cannot
+  edit files or call tools. When enabled, it keeps up to six local turns,
+  sends bounded history/context, shows a static pixel hornbill with labeled
+  idle/thinking/success/caution/muted states (compact or text fallback on
+  narrow terminals, never animated), retries retryable failures with the
+  question kept, and offers `Alt+H` / "Hand off to main agent" to copy a
+  delimited advice brief into the composer without sending it. Local Buddy
+  notifications for task and verifier activity are off by default, respect
+  `muted`, `notifications`, `notification_frequency`, deduplication, and
+  suppressed while typing or in a dialog; disabled Buddy makes no model calls.
 - Custom motion language: a `▁▂▃▄` dune pulse for running tools and reasoning,
   and a moving sand wave beside the model in the status bar while a run is
   active.
-- Status bar and footer: the width-aware footer keeps mode and permission visible
+- Status bar and footer: the classic footer keeps mode and permission visible
   while fitting model, connection, context, effort, and ChatGPT plan fields when
-  they fit. Context percentages round consistently across the summary, pulse,
-  cost dialog, and footers, and plan notices appear in both layouts. Context
-  usage appears in the composer stats and footer; `/cost` reports tokens,
-  allowance, and cost.
+  they fit; the `next` footer stays on one row with context percent/size,
+  effort, and workspace unless a notice needs room. Context percentages round
+  consistently across the summary, pulse, cost dialog, and footers, and plan
+  notices appear in both layouts. Context usage appears in the composer stats
+  and footer; `/cost` reports tokens, allowance, and cost.
 - Multi-line prompt; Enter send; Ctrl+N newline (Shift+Enter where the terminal
   reports it, plus Alt+Enter and `\`+Enter fallbacks); `↑` recalls the last
   prompt and Ctrl+R opens the full history;
@@ -114,20 +153,24 @@ Environment:
 - `@` file completion works before the first session; the launcher pins the
   workspace to the directory where `siwah` was invoked.
 - Long transcripts render the latest 180 messages first, with a clickable
-  earlier-messages row to load older pages. While scrolled away the activity
-  line shows the scroll percentage and any off-screen run notice.
+  earlier-messages row to load older pages. The activity line above the composer
+  carries run state, retry and cancellation cues, active background work, and
+  the scroll percentage and any off-screen run notice while scrolled away.
 - Live todo/plan dock shows progress, the current task, and status; it hides
   itself once every task is done. Click the dock header to expand or collapse it
   (or open `/todos` when the terminal is too short), overflow shows
   `+N more · scroll`, and `/todos` opens the full filterable list.
 - `/connect` lists configured providers, explains where provider config lives,
   and masks typed or pasted API keys as `*` (the key is never rendered).
-- Panels: sessions, models, cost, checkpoints, skills, memory, connect,
-  doctor, theme. Model lists include context/output, tool support, privacy and
-  pricing hints; providers that fail are shown as unavailable instead of
-  silently disappearing. Resource dialogs show retryable errors instead of
-  indefinite loading, nested dialogs close back to their parent list, and the
-  command palette and inline completion menus support wheel navigation.
+- Panels: sessions, models, cost, checkpoints, skills, memory, agents, tasks,
+  buddy, connect, doctor, theme. Model lists include context/output, tool
+  support, privacy and pricing hints; providers that fail are shown as
+  unavailable instead of silently disappearing. Resource dialogs show
+  retryable errors instead of indefinite loading, nested dialogs close back to
+  their parent list, and the command palette and inline completion menus
+  support wheel navigation. The help overlay lists the current panel set
+  (`/skills /memory /mcp /agents /tasks /buddy /connect /doctor /theme`) and
+  the command palette omits removed legacy commands.
 - Nine built-in themes: `siwah-dark`, `siwah-light`, `obsidian-dark`,
   `ivory-light`, `classic-navy`, `tokyo-night`, `solarized`,
   `terminal-native`, and `mono`. The document layout defaults to `obsidian-dark`

@@ -134,7 +134,13 @@ test("child inspector labels include descriptions and sanitize trace output", as
   const setup = await testRender(() => <ToolCard tool={tool} />, { width: 100, height: 25 })
   try {
     await setup.renderOnce()
-    expect(setup.captureCharFrame()).toMatch(/◌\s+▸\s+explore · Inspect parser · read_file/)
+    const row =
+      setup
+        .captureCharFrame()
+        .split("\n")
+        .find((line) => line.includes("explore · Inspect parser")) ?? ""
+    expect(row).toMatch(/◌\s+▸\s+explore · Inspect parser/)
+    expect(row).toContain("read_file")
     const header = setup.renderer.root.findDescendantById("actor-header-delegate-child-a")
     if (!header) throw new Error("Missing child inspector header")
     await setup.mockMouse.click(header.x + 5, header.y)
@@ -170,7 +176,7 @@ test("actor header glyphs and colors distinguish statuses", async () => {
           .captureCharFrame()
           .split("\n")
           .find((row) => row.includes("explore")) ?? ""
-      expect(line.trimStart().startsWith(glyph)).toBe(true)
+      expect(line.trimStart().replace(/^│\s*/, "").startsWith(glyph)).toBe(true)
       const spans = setup.captureSpans().lines.flatMap((captured) => captured.spans)
       const glyphSpan = spans.find((span) => span.text.includes(glyph))
       expect(glyphSpan?.fg.equals(RGBA.fromHex(concrete(theme[tone], tone)))).toBe(true)
@@ -218,6 +224,7 @@ test("expanded child inspector renders structured events and keeps the detail no
     let frame = setup.captureCharFrame()
     expect(frame).toContain("Report")
     expect(frame).toContain("finding")
+    expect(frame).toContain("live activity · 1 event")
     expect(frame).not.toContain("# Report")
     expect(frame).not.toContain("- finding")
     expect(frame).not.toContain("legacy trace")
@@ -244,6 +251,7 @@ test("expanded child inspector renders structured events and keeps the detail no
     frame = setup.captureCharFrame()
     expect(frame).toContain("grep")
     expect(frame).toContain("parser")
+    expect(frame).toContain("live activity · 2 events · 1 tool")
     expect(
       setup.renderer.root.findDescendantById("actor-detail-delegate-events-child-events"),
     ).toBe(detail)

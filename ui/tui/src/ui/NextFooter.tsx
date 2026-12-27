@@ -1,6 +1,6 @@
 import { For, Show } from "solid-js"
 import type { ThemeColor } from "../theme"
-import { clipCells } from "../util"
+import { clipCells, gitBranch, gitDirty, projectName } from "../util"
 import { useDimensions, useStore, useTheme } from "./context"
 import {
   connectionLabel,
@@ -10,30 +10,44 @@ import {
   footerWidth,
   PulseFooter,
 } from "./PulseFooter"
+import { nextShellWidth } from "./shellLayout"
 
 /** Footer telemetry. Monolith already renders the model, mode and permissions. */
-export function NextFooter(props: { composerIdentity?: boolean } = {}) {
+export function NextFooter(props: { composerIdentity?: boolean; next?: boolean } = {}) {
   return (
-    <Show when={props.composerIdentity} fallback={<LegacyNextFooter />}>
-      <PulseFooter />
+    <Show when={props.composerIdentity} fallback={<LegacyNextFooter next={props.next} />}>
+      <PulseFooter next={props.next} />
     </Show>
   )
 }
 
 type Section = { text: string; color: ThemeColor; action?: () => void }
 
-function LegacyNextFooter() {
+function LegacyNextFooter(props: { next?: boolean }) {
   const store = useStore()
   const theme = useTheme()
   const dimensions = useDimensions()
   const mode = () => store.currentMode()
   const permission = () => store.permissionMode()
   const permissionText = () => (permission() === "yolo" ? "AUTO" : permission())
-  const modelLimit = () => (dimensions().width < 100 ? 28 : 40)
+  const columns = () =>
+    props.next
+      ? Math.min(dimensions().width, nextShellWidth(dimensions().width))
+      : dimensions().width
+  const modelLimit = () => (columns() < 100 ? 28 : 40)
   const fields = () => {
-    const width = footerWidth(dimensions().width)
+    const width = footerWidth(columns())
     const required = [mode(), permissionText()]
     const optional: Section[] = []
+    if (props.next) {
+      const cwd = store.session()?.cwd ?? process.env.SIWAH_WORKSPACE ?? process.cwd()
+      const branch = gitBranch(cwd)
+      const ref = branch === "no-git" ? "" : branch
+      const workspace = [projectName(cwd), ref && `${ref}${gitDirty(cwd) ? "*" : ""}`]
+        .filter(Boolean)
+        .join(" · ")
+      if (workspace) optional.push({ text: workspace, color: theme.muted })
+    }
     const connection = connectionLabel(store.connection())
     if (connection) {
       optional.push({

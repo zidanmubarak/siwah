@@ -28,6 +28,16 @@ function ready() {
   return store
 }
 
+function dispatch(store: TuiStore, seq: number, type: string, data: Record<string, unknown>) {
+  ;(store as unknown as { handleEvent: (event: unknown) => void }).handleEvent({
+    seq,
+    id: `event-${seq}`,
+    session_id: store.session()?.id ?? "gate-session",
+    type,
+    data,
+  })
+}
+
 for (const layout of ["classic", "next"] as const) {
   test(`Zen Gate pins permission to the dock and preserves the composer (${layout})`, async () => {
     const store = ready()
@@ -299,6 +309,53 @@ test("child-attributed permission requests show the subagent label", async () =>
     const frame = ui.captureCharFrame()
     expect(frame).toContain("explore")
     expect(frame).toContain("subagent")
+  } finally {
+    ui.renderer.destroy()
+  }
+})
+
+test("concurrent permission requests show the head label and waiting count", async () => {
+  const store = ready()
+  dispatch(store, 1, "permission.request", {
+    request_id: "p-one",
+    tool: "bash",
+    kind: "bash",
+    preview: "First command",
+    choices: ["once", "deny"],
+    subagent: "explore",
+    session_id: "child-1",
+    task_call_id: "delegate",
+  })
+  dispatch(store, 2, "permission.request", {
+    request_id: "p-two",
+    tool: "bash",
+    kind: "bash",
+    preview: "Second command",
+    choices: ["once", "deny"],
+    subagent: "review",
+    session_id: "child-2",
+    task_call_id: "delegate",
+  })
+  const ui = await testRender(() => <App store={store} initialize={false} layout="next" />, {
+    width: 100,
+    height: 32,
+  })
+  try {
+    await ui.renderOnce()
+    let frame = ui.captureCharFrame()
+    expect(frame).toContain("First command")
+    expect(frame).toContain("explore")
+    expect(frame).toContain("+1 more permission request waiting")
+    expect(frame).not.toContain("Second command")
+
+    dispatch(store, 3, "permission.resolved", { request_id: "p-one", decision: "once" })
+    await Bun.sleep(20)
+    await ui.renderOnce()
+    frame = ui.captureCharFrame()
+    expect(frame).toContain("Second command")
+    expect(frame).toContain("review")
+    expect(frame).not.toContain("First command")
+    expect(frame).not.toContain("more permission request")
   } finally {
     ui.renderer.destroy()
   }

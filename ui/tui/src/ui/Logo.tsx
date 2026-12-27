@@ -7,7 +7,7 @@ const tagline = "a coding agent that learns with you"
 const name = "siwah"
 
 // Each grid row is half a terminal cell. X is the body, + is the bill.
-const hornbill = [
+export const hornbill = [
   ".......XXX.....",
   "......XXXXX++..",
   ".....XXXX+++++.",
@@ -19,7 +19,7 @@ const hornbill = [
   "XXXX.XX........",
   "XX...XXX.......",
 ]
-const compactHornbill = [
+export const compactHornbill = [
   "....XX....",
   "...XXX+++.",
   "...X.X++++",
@@ -32,7 +32,7 @@ const compactWidth = compactHornbill[0].length
 const gap = 2
 const welcomePadding = 4
 
-function packRows(pixels: readonly string[]) {
+export function packRows(pixels: readonly string[]) {
   return Array.from({ length: pixels.length / 2 }, (_, row) =>
     Array.from(pixels[row * 2], (top, column) => ({ top, bottom: pixels[row * 2 + 1][column] })),
   )
@@ -42,7 +42,13 @@ const normalRows = packRows(hornbill)
 const compactRows = packRows(compactHornbill)
 
 export function Logo(
-  props: { compact?: boolean; animated?: boolean; vertical?: boolean; hideMark?: boolean } = {},
+  props: {
+    compact?: boolean
+    animated?: boolean
+    vertical?: boolean
+    hideMark?: boolean
+    uppercase?: boolean
+  } = {},
 ) {
   const theme = useTheme()
   const dimensions = useDimensions()
@@ -109,7 +115,7 @@ export function Logo(
       </Show>
       <box flexDirection="column" flexShrink={0} alignItems={vertical() ? "center" : "flex-start"}>
         <text fg={theme.text} attributes={TextAttributes.BOLD} selectable wrapMode="none">
-          {name}
+          {props.uppercase ? name.toUpperCase() : name}
         </text>
         <Show when={!compact()}>
           <text fg={theme.muted} selectable wrapMode="none">

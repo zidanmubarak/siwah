@@ -384,7 +384,9 @@ test("completed unlinked actors expand and collapse their activity timeline", as
     expect(collapsed).toContain("Review")
     expect(collapsed).toContain("Found issue")
     expect(collapsed).not.toContain("# Review")
-    expect(collapsed).toContain("▸ activity · 1 events")
+    expect(collapsed).toContain("activity-child · 1 event · 1 tool")
+    expect(collapsed).toContain("▸ open full transcript")
+    expect(collapsed).toContain("▸ activity")
     expect(collapsed).not.toContain("src/a.ts")
     expect(store.messages()).toHaveLength(1)
     expect(store.messages().some((message) => message.role === "system")).toBe(false)
@@ -394,7 +396,7 @@ test("completed unlinked actors expand and collapse their activity timeline", as
     await ui.mockMouse.click(row.x + 2, row.y)
     await ui.renderOnce()
     const expanded = ui.captureCharFrame()
-    expect(expanded).toContain("▾ activity · 1 events")
+    expect(expanded).toContain("▾ activity")
     expect(expanded).toContain("Review")
     expect(expanded).toContain("Found issue")
     expect(expanded).toMatch(/read\s+src\/a\.ts/)
@@ -402,7 +404,7 @@ test("completed unlinked actors expand and collapse their activity timeline", as
     await ui.mockMouse.click(row.x + 2, row.y)
     await ui.renderOnce()
     const collapsedAgain = ui.captureCharFrame()
-    expect(collapsedAgain).toContain("▸ activity · 1 events")
+    expect(collapsedAgain).toContain("▸ activity")
     expect(collapsedAgain).not.toContain("src/a.ts")
     expect(store.messages()).toHaveLength(1)
     expect(store.backgroundActors()[0]?.events).toHaveLength(1)
@@ -508,6 +510,48 @@ test("failed unlinked background actors render their error in the completion car
     expect(store.messages()).toHaveLength(1)
   } finally {
     await ui.dispose()
+  }
+})
+
+test("long background reports preview ten lines and expand on click", async () => {
+  ready()
+  const lines = Array.from({ length: 14 }, (_, index) => `report line ${index + 1}`)
+  const text = lines.join("\n")
+  const setup = await testRender(
+    () => (
+      <BackgroundResultCard
+        kind="subagent"
+        status="completed"
+        title="Long review"
+        actorId="ses_long_report"
+        text={text}
+      />
+    ),
+    { width: 90, height: 26 },
+  )
+  try {
+    await setup.renderOnce()
+    let frame = setup.captureCharFrame()
+    expect(frame).toContain("report line 10")
+    expect(frame).not.toContain("report line 11")
+    expect(frame).not.toContain("report line 14")
+    expect(frame).toContain("▸ Show full report · 14 lines")
+    const toggle = setup.renderer.root.findDescendantById(
+      "background-report-toggle-ses_long_report",
+    )
+    if (!toggle) throw new Error("Missing report disclosure")
+    await setup.mockMouse.click(toggle.x + 2, toggle.y)
+    await setup.renderOnce()
+    frame = setup.captureCharFrame()
+    expect(frame).toContain("report line 14")
+    expect(frame).toContain("▾ Collapse report · 14 lines")
+    await setup.mockMouse.click(toggle.x + 2, toggle.y)
+    await setup.renderOnce()
+    frame = setup.captureCharFrame()
+    expect(frame).not.toContain("report line 14")
+    expect(frame).toContain("▸ Show full report · 14 lines")
+  } finally {
+    setup.renderer.destroy()
   }
 })
 

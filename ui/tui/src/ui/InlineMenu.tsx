@@ -2,7 +2,7 @@ import { TextAttributes } from "@opentui/core"
 import { For, Show } from "solid-js"
 import { overlaySurface, type ThemeColor } from "../theme"
 import { clipCells, windowStart } from "../util"
-import { useDimensions, useTheme } from "./context"
+import { useDimensions, useLayout, useTheme } from "./context"
 import { matchSegments } from "./dock"
 
 export type InlineItem = { label: string; detail?: string; value: string; icon?: string }
@@ -24,6 +24,8 @@ export function InlineMenu(props: {
 }) {
   const theme = useTheme()
   const dimensions = useDimensions()
+  const layout = useLayout()
+  const next = () => layout === "next"
   const width = () => Math.max(1, props.width ?? dimensions().width - 4)
   const padding = () => (width() >= 8 ? 1 : 0)
   const usable = () => width() - 2 * padding()
@@ -51,24 +53,27 @@ export function InlineMenu(props: {
     const base = props.hint ?? "↑↓ navigate · enter select · esc dismiss"
     return windowed() ? `↕ ${base}` : base
   }
-  const highlight = (value: string, color: ThemeColor) => (
-    <For each={matchSegments(value, props.query ?? "")}>
-      {(segment) => (
-        <span
-          style={{
-            fg: segment.match ? theme.accent : color,
-            attributes: segment.match ? TextAttributes.BOLD : 0,
-          }}
-        >
-          {segment.text}
-        </span>
-      )}
-    </For>
-  )
+  const highlight = (value: string, color: ThemeColor, active: boolean) => {
+    if (next() && !active) return <span style={{ fg: color }}>{value}</span>
+    return (
+      <For each={matchSegments(value, props.query ?? "")}>
+        {(segment) => (
+          <span
+            style={{
+              fg: segment.match ? theme.accent : color,
+              attributes: segment.match ? TextAttributes.BOLD : 0,
+            }}
+          >
+            {segment.text}
+          </span>
+        )}
+      </For>
+    )
+  }
   return (
     <box
       id={props.search ? "dock-palette-menu" : "inline-menu"}
-      backgroundColor={overlaySurface(theme)}
+      backgroundColor={overlaySurface(theme, next() ? "panelAlt" : "panel")}
       flexDirection="column"
       flexShrink={0}
       paddingX={padding()}
@@ -86,7 +91,7 @@ export function InlineMenu(props: {
           flexDirection="row"
           gap={showCounter() ? 1 : 0}
           height={1}
-          backgroundColor={props.search ? overlaySurface(theme, "panelAlt") : undefined}
+          backgroundColor={props.search && !next() ? overlaySurface(theme, "panelAlt") : undefined}
         >
           <text
             fg={props.search ? theme.text : theme.muted}
@@ -137,7 +142,7 @@ export function InlineMenu(props: {
                   {prefix()}
                   {fileIcon()}
                 </span>
-                {highlight(label(), active() ? theme.accent : theme.text)}
+                {highlight(label(), active() ? theme.accent : theme.text, active())}
               </text>
               <Show when={item.detail && showDetail()}>
                 <text
@@ -153,6 +158,7 @@ export function InlineMenu(props: {
                       props.showCompactDetail,
                     ),
                     active() ? theme.text : theme.muted,
+                    active(),
                   )}
                 </text>
               </Show>

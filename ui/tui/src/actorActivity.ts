@@ -23,7 +23,8 @@ export function appendActorTrace(previous: string, entry: string): string {
 
 export function childTrace(previous: string, type: string, data: Record<string, unknown>): string {
   let entry = ""
-  if (type === "subagent.start")
+  if (type === "subagent.queued") entry = `[queued] ${actorText(data.description) || "Queued"}`
+  else if (type === "subagent.start")
     entry = `[start] ${actorText(data.description) || "Subagent started"}`
   else if (type === "subagent.end") {
     entry = `[${actorText(data.status) || "finished"}] ${actorText(data.error)}`.trimEnd()

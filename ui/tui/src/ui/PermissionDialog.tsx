@@ -92,6 +92,7 @@ export function PermissionDialog(props: { cancelKey: string }) {
   const dimensions = useDimensions()
   const geometry = () => gateGeometry(dimensions().width, dimensions().height)
   const permission = () => store.permission()
+  const waiting = () => store.permissionQueue().length
   const available = () => Boolean(permission()) && !store.dialog() && !store.cancelling()
   const submitting = () => store.permissionSubmitting()
   const [denying, setDenying] = createSignal(false)
@@ -219,6 +220,14 @@ export function PermissionDialog(props: { cancelKey: string }) {
           <Show when={attributionLabel(request())}>
             <text fg={theme.muted} wrapMode="none">
               {clipCells(attributionLabel(request()), geometry().width)}
+            </text>
+          </Show>
+          <Show when={waiting() > 0}>
+            <text fg={theme.dim} wrapMode="none">
+              {clipCells(
+                `+${waiting()} more permission ${waiting() === 1 ? "request" : "requests"} waiting`,
+                geometry().width,
+              )}
             </text>
           </Show>
           <box

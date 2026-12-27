@@ -417,8 +417,11 @@ test("delegated work and background jobs show live status on their own tool card
     push(3, "subagent.start", reviewer)
     push(4, "subagent.event", { ...explorer, event: "tool.start", data: { name: "read_file" } })
     await setup.renderOnce()
-    expect(setup.captureCharFrame()).toContain("explore · read_file")
-    expect(setup.captureCharFrame()).toContain("review · Starting")
+    let frame = setup.captureCharFrame()
+    let row = frame.split("\n").find((line) => line.includes("explore")) ?? ""
+    expect(row).toContain("read_file")
+    row = frame.split("\n").find((line) => line.includes("review")) ?? ""
+    expect(row).toContain("Starting")
 
     push(5, "subagent.end", { ...explorer, status: "completed" })
     push(6, "subagent.end", { ...reviewer, status: "cancelled" })
@@ -429,9 +432,12 @@ test("delegated work and background jobs show live status on their own tool card
     push(11, "run.end", { reason: "completed" })
     push(12, "job.progress", { ...job, status: "running", lines_read: 3 })
     await setup.renderOnce()
-    expect(setup.captureCharFrame()).toContain("explore · Done")
-    expect(setup.captureCharFrame()).toContain("review · Cancelled")
-    expect(setup.captureCharFrame()).toContain("Background job running · 3 output lines")
+    frame = setup.captureCharFrame()
+    row = frame.split("\n").find((line) => line.includes("explore")) ?? ""
+    expect(row).toContain("Done")
+    row = frame.split("\n").find((line) => line.includes("review")) ?? ""
+    expect(row).toContain("Cancelled")
+    expect(frame).toContain("Background job running · 3 output lines")
     expect(store.running()).toBe(false)
 
     push(13, "job.completed", { ...job, status: "failed", lines_read: 4, returncode: 7 })

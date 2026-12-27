@@ -244,12 +244,13 @@ def _placeholder_values(
     *,
     trust_project_prompt: bool = False,
     omit_project_instructions: bool = False,
+    memory_scope: str | None = None,
 ) -> dict[str, str]:
     allow_project = trust_project_prompt and not omit_project_instructions
     return {
         "workspace": str(workspace),
         "model": model_ref or "not configured",
-        "memory": memory_context(workspace),
+        "memory": memory_context(workspace, scope=memory_scope),
         "profile": profile_context(),
         "lessons": lessons_context(workspace),
         "skills": skill_index_text(workspace),
@@ -417,6 +418,7 @@ def build_prompt_bundle(
     edit_format: str | None = None,
     trust_project_prompt: bool = False,
     omit_project_instructions: bool = False,
+    memory_scope: str | None = None,
 ) -> PromptBundle:
     """Build a deterministic prompt bundle from harness data and current memory.
 
@@ -430,7 +432,8 @@ def build_prompt_bundle(
     ``trust_project_prompt`` is true; user harness versions are always read.
     ``omit_project_instructions`` skips workspace instruction files, project
     append/rules, and instruction sections while keeping the core prompt, tool
-    guidance, and memory.
+    guidance, and memory. ``memory_scope`` narrows which memory layers are
+    included (``all``, ``none``, ``user``, or ``project``).
     """
 
     template = prompt_template(
@@ -443,6 +446,7 @@ def build_prompt_bundle(
         model_ref,
         trust_project_prompt=trust_project_prompt,
         omit_project_instructions=omit_project_instructions,
+        memory_scope=memory_scope,
     )
     if template.strip() == DEFAULT_SYSTEM_PROMPT.strip():
         sections = _default_sections(
@@ -475,6 +479,7 @@ def build_system_prompt(
     edit_format: str | None = None,
     trust_project_prompt: bool = False,
     omit_project_instructions: bool = False,
+    memory_scope: str | None = None,
 ) -> str:
     """Build a deterministic prompt string; returns the bundle text."""
 
@@ -485,4 +490,5 @@ def build_system_prompt(
         edit_format=edit_format,
         trust_project_prompt=trust_project_prompt,
         omit_project_instructions=omit_project_instructions,
+        memory_scope=memory_scope,
     ).text

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import sqlite3
 import threading
@@ -123,6 +124,29 @@ CREATE TABLE IF NOT EXISTS traces (
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS traces_session ON traces(session_id, id);
+CREATE TABLE IF NOT EXISTS tasks (
+    id TEXT PRIMARY KEY,
+    type TEXT NOT NULL,
+    parent_session_id TEXT NOT NULL,
+    child_session_id TEXT,
+    originating_tool_call_id TEXT,
+    title TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending',
+    progress_message TEXT,
+    created_at TEXT NOT NULL,
+    started_at TEXT,
+    updated_at TEXT NOT NULL,
+    completed_at TEXT,
+    output_reference TEXT NOT NULL DEFAULT '{}',
+    output_preview TEXT,
+    error TEXT,
+    cancel_supported INTEGER NOT NULL DEFAULT 0,
+    metadata TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS tasks_parent_created ON tasks(parent_session_id, created_at);
+CREATE INDEX IF NOT EXISTS tasks_parent_status ON tasks(parent_session_id, status);
+CREATE INDEX IF NOT EXISTS tasks_child ON tasks(child_session_id);
 """
 
 
@@ -678,6 +702,10 @@ class Store:
         """Remove a session and its rows (used to undo a failed fork)."""
 
         with self._lock:
+            task_rows = self._connection.execute(
+                "SELECT id FROM tasks WHERE parent_session_id = ? OR child_session_id = ?",
+                (session_id, session_id),
+            ).fetchall()
             cursor = self._connection.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
             for table in (
                 "messages",
@@ -688,9 +716,97 @@ class Store:
                 "traces",
             ):
                 self._connection.execute(f"DELETE FROM {table} WHERE session_id = ?", (session_id,))
+            self._connection.execute(
+                "DELETE FROM tasks WHERE parent_session_id = ? OR child_session_id = ?",
+                (session_id, session_id),
+            )
             self._connection.execute("DELETE FROM messages_fts WHERE session_id = ?", (session_id,))
             self._connection.commit()
+        for row in task_rows:
+            self._remove_task_output(str(row[0]))
         return cursor.rowcount > 0
+
+    # ------------------------------------------------------------------
+    # Tasks
+    # ------------------------------------------------------------------
+    def _remove_task_output(self, task_id: str) -> None:
+        if not task_id.startswith("task_") or not all(ch.isalnum() or ch == "_" for ch in task_id):
+            return
+        root = (self.path.parent / "task-outputs").resolve()
+        path = (root / f"{task_id}.log").resolve()
+        if path.parent != root:
+            return
+        with contextlib.suppress(OSError):
+            path.unlink(missing_ok=True)
+
+    def create_task(self, task: dict[str, Any]) -> None:
+        values = _task_row_values(task)
+        with self._lock:
+            self._connection.execute(
+                "INSERT OR IGNORE INTO tasks (id, type, parent_session_id, child_session_id,"
+                " originating_tool_call_id, title, description, status, progress_message,"
+                " created_at, started_at, updated_at, completed_at, output_reference,"
+                " output_preview, error, cancel_supported, metadata)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                values,
+            )
+            self._connection.commit()
+
+    def get_task(self, task_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT * FROM tasks WHERE id = ?", (task_id,)
+            ).fetchone()
+        return _task_from_row(row) if row else None
+
+    def list_tasks(self, parent_session_id: str, limit: int = 100) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT * FROM tasks WHERE parent_session_id = ?"
+                " ORDER BY created_at DESC, rowid DESC LIMIT ?",
+                (parent_session_id, max(1, int(limit))),
+            ).fetchall()
+        return [_task_from_row(row) for row in rows]
+
+    def save_task(self, task: dict[str, Any]) -> None:
+        values = _task_row_values(task)
+        with self._lock:
+            self._connection.execute(
+                "UPDATE tasks SET type = ?, parent_session_id = ?, child_session_id = ?,"
+                " originating_tool_call_id = ?, title = ?, description = ?, status = ?,"
+                " progress_message = ?, created_at = ?, started_at = ?, updated_at = ?,"
+                " completed_at = ?, output_reference = ?, output_preview = ?, error = ?,"
+                " cancel_supported = ?, metadata = ? WHERE id = ?",
+                (*values[1:], values[0]),
+            )
+            self._connection.commit()
+
+    def delete_task(self, task_id: str) -> bool:
+        with self._lock:
+            cursor = self._connection.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
+            self._connection.commit()
+        return cursor.rowcount > 0
+
+    def open_tasks(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT * FROM tasks WHERE status NOT IN"
+                " ('completed', 'failed', 'cancelled', 'ok', 'done', 'finished',"
+                " 'error', 'killed', 'aborted', 'canceled')"
+                " ORDER BY created_at, rowid"
+            ).fetchall()
+        return [_task_from_row(row) for row in rows]
+
+    def terminal_task_ids(self, parent_session_id: str) -> list[str]:
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT id FROM tasks WHERE parent_session_id = ? AND status IN"
+                " ('completed', 'failed', 'cancelled', 'ok', 'done', 'finished',"
+                " 'error', 'killed', 'aborted', 'canceled')"
+                " ORDER BY updated_at ASC, rowid ASC",
+                (parent_session_id,),
+            ).fetchall()
+        return [str(row[0]) for row in rows]
 
     # ------------------------------------------------------------------
     # Tool calls and usage
@@ -937,6 +1053,47 @@ def _session_from_row(row: sqlite3.Row) -> Session:
     raw = dict(row)
     raw["metadata"] = json.loads(raw.get("metadata") or "{}")
     return Session.model_validate(raw)
+
+
+def _task_row_values(task: dict[str, Any]) -> tuple[Any, ...]:
+    now = _now()
+    output_reference = task.get("output_reference")
+    metadata = task.get("metadata")
+    return (
+        str(task["id"]),
+        str(task.get("type") or "agent"),
+        str(task["parent_session_id"]),
+        task.get("child_session_id"),
+        task.get("originating_tool_call_id"),
+        str(task.get("title") or ""),
+        str(task.get("description") or ""),
+        str(task.get("status") or "pending"),
+        task.get("progress_message"),
+        str(task.get("created_at") or now),
+        task.get("started_at"),
+        str(task.get("updated_at") or task.get("created_at") or now),
+        task.get("completed_at"),
+        json.dumps(
+            output_reference if isinstance(output_reference, dict) else {},
+            ensure_ascii=False,
+        ),
+        task.get("output_preview"),
+        task.get("error"),
+        1 if task.get("cancel_supported") else 0,
+        json.dumps(metadata if isinstance(metadata, dict) else {}, ensure_ascii=False),
+    )
+
+
+def _task_from_row(row: sqlite3.Row) -> dict[str, Any]:
+    item = dict(row)
+    for key in ("output_reference", "metadata"):
+        try:
+            parsed = json.loads(item.get(key) or "{}")
+        except json.JSONDecodeError:
+            parsed = {}
+        item[key] = parsed if isinstance(parsed, dict) else {}
+    item["cancel_supported"] = bool(item.get("cancel_supported"))
+    return item
 
 
 def _now() -> str:

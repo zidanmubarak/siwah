@@ -18,6 +18,8 @@ import {
   type ContextBreakdown,
   type MessageAttachment,
   type Session,
+  type TaskOutput,
+  type TaskView,
 } from "../api/client"
 import { fuzzyMatch, helpText } from "../commands"
 import type { DialogState, Effort, UiMessage } from "../state"
@@ -33,19 +35,21 @@ import {
   windowStart,
 } from "../util"
 import { ActorTranscriptDialog } from "./ActorTranscriptDialog"
+import { BuddyDialog } from "./Buddy"
 import {
   checkpointCaption,
   checkpointForTurn,
   isTurnCheckpoint,
   localCheckpointTime,
 } from "./checkpointLabels"
-import { useDimensions, useStore, useTheme } from "./context"
+import { useDimensions, useLayout, useStore, useTheme } from "./context"
 import { DiffView } from "./DiffView"
 import { DockPalette } from "./DockPalette"
 import { ExportDialog } from "./ExportDialog"
 import { effortLevel, floatBounds } from "./float"
 import { Modal } from "./Modal"
 import { Pulse } from "./Motion"
+import { NextTasksDialog } from "./NextTasksDialog"
 import { contextPulse } from "./pulse"
 import { MetricRow, Notice, SectionLabel } from "./Surface"
 import { TodoPanel } from "./TodoPanel"
@@ -472,6 +476,7 @@ export function DialogHost(
   props: RestorePromptProps & {
     onCommand: (name: string) => void
     onHistory: (text: string) => void
+    onBuddyHandoff: (brief: string) => void
     dockBottom?: number
     dockLeft?: number
     dockWidth?: number
@@ -480,6 +485,8 @@ export function DialogHost(
   const store = useStore()
   const dialog = () => store.dialog()
   const theme = useTheme()
+  const layout = useLayout()
+  const next = () => layout === "next"
   const close = () => store.closeDialog()
 
   const content = (current: Exclude<DialogState, null>) => {
@@ -582,6 +589,16 @@ export function DialogHost(
         return <McpDialog onClose={close} />
       case "agents":
         return <AgentsDialog onClose={close} />
+      case "tasks":
+        return next() ? <NextTasksDialog onClose={close} /> : <TasksDialog onClose={close} />
+      case "buddy":
+        return (
+          <BuddyDialog
+            question={current.question}
+            onClose={close}
+            onHandoff={props.onBuddyHandoff}
+          />
+        )
       case "context":
         return <ContextDialog onClose={close} />
       case "summary":
@@ -2148,6 +2165,429 @@ function AgentsDialog(props: { onClose: () => void }) {
       </Modal>
       <EscapeHint onClose={props.onClose} />
     </>
+  )
+}
+
+const TASK_STATUS_GLYPHS: Record<string, string> = {
+  pending: "○",
+  running: "●",
+  completed: "✓",
+  failed: "✗",
+  cancelled: "⊘",
+}
+
+function taskIsTerminal(status: string): boolean {
+  return status === "completed" || status === "failed" || status === "cancelled"
+}
+
+function TasksDialog(props: { onClose: () => void }) {
+  const store = useStore()
+  const theme = useTheme()
+  const dimensions = useDimensions()
+  const [selected, setSelected] = createSignal(0)
+  const [view, setView] = createSignal<"tasks" | "output">("tasks")
+  const [output, setOutput] = createSignal<TaskOutput | null>(null)
+  const [outputText, setOutputText] = createSignal("")
+  const [outputScroll, setOutputScroll] = createSignal(0)
+  const [outputLoading, setOutputLoading] = createSignal(false)
+  const [stopping, setStopping] = createSignal<string | null>(null)
+  const tasks = () => store.tasks()
+  const selectedTask = (): TaskView | undefined => {
+    const items = tasks()
+    if (items.length === 0) return undefined
+    return items[Math.max(0, Math.min(selected(), items.length - 1))]
+  }
+  const modalWidth = () => Math.max(48, Math.min(96, dimensions().width - 4))
+  const modalHeight = () => Math.max(14, Math.min(30, dimensions().height - 6))
+  const contentWidth = () => Math.max(20, modalWidth() - 6)
+  const statusColor = (status: string) => {
+    if (status === "running") return theme.accent
+    if (status === "completed") return theme.success
+    if (status === "failed") return theme.error
+    if (status === "cancelled") return theme.warning
+    return theme.muted
+  }
+  const visibleTasks = createMemo(() => {
+    const items = tasks()
+    const start = windowStart(selected(), items.length, 7)
+    return items.slice(start, start + 7).map((task, offset) => ({ task, index: start + offset }))
+  })
+  const previewLines = () => {
+    const value = sanitizeTerminalText(selectedTask()?.output_preview ?? "").trimEnd()
+    if (!value) return []
+    return value.split("\n").slice(-4)
+  }
+  const errorText = () => sanitizeTerminalText(selectedTask()?.error ?? "").trim()
+  const outputHeader = () => {
+    const task = selectedTask()
+    if (!task) return "No task selected."
+    const current = output()
+    const parts = [sanitizeTerminalText(task.id), sanitizeTerminalText(task.status)]
+    if (current?.kind) parts.push(sanitizeTerminalText(current.kind))
+    if (current) parts.push(`${current.bytes} bytes`)
+    if (current?.truncated) parts.push("truncated")
+    return parts.join(" · ")
+  }
+  const referenceSummary = () => {
+    const reference = selectedTask()?.output_reference ?? {}
+    if (Object.keys(reference).length === 0) return ""
+    const parts: string[] = []
+    if (typeof reference.kind === "string") parts.push(reference.kind)
+    if (typeof reference.bytes === "number") parts.push(`${reference.bytes} bytes`)
+    if (reference.truncated === true) parts.push("truncated")
+    return parts.join(" · ")
+  }
+  const outputLines = createMemo(() => outputText().split("\n"))
+  const outputViewport = () => Math.max(4, modalHeight() - 9)
+  const maxOutputScroll = () => Math.max(0, outputLines().length - outputViewport())
+  const visibleOutput = createMemo(() => {
+    const lines = outputLines()
+    const start = Math.max(0, Math.min(outputScroll(), maxOutputScroll()))
+    return lines.slice(start, start + outputViewport())
+  })
+  const scrollOutput = (delta: number) => {
+    setOutputScroll((value) => Math.max(0, Math.min(maxOutputScroll(), value + delta)))
+  }
+  const loadOutput = async (task: TaskView, append: boolean) => {
+    if (outputLoading()) return
+    setOutputLoading(true)
+    try {
+      const offset = append ? outputText().length : 0
+      const result = await store.taskOutput(task.id, offset, 200_000)
+      if (!result) return
+      if (!append) {
+        setOutput(result)
+        setOutputText(result.text.slice(0, 1_000_000))
+        setOutputScroll(0)
+      } else {
+        setOutput(result)
+        setOutputText((current) => (current + result.text).slice(0, 1_000_000))
+      }
+    } finally {
+      setOutputLoading(false)
+    }
+  }
+  const openOutput = (task: TaskView) => {
+    setView("output")
+    setOutput(null)
+    setOutputText("")
+    setOutputScroll(0)
+    void loadOutput(task, false)
+  }
+  const loadMoreOutput = () => {
+    const task = selectedTask()
+    const current = output()
+    if (!task || !current || current.complete) return
+    void loadOutput(task, true)
+  }
+  const openTranscript = (task: TaskView) => {
+    if (!task.child_session_id) {
+      store.notify(`Task ${task.id} has no child transcript`, "info")
+      return
+    }
+    store.openDialog({
+      type: "actor-transcript",
+      sessionId: task.child_session_id,
+      title: task.title,
+      status: task.status,
+    })
+  }
+  const stopSelected = async () => {
+    const task = selectedTask()
+    if (!task || stopping()) return
+    if (taskIsTerminal(task.status)) {
+      store.notify(`Task ${task.id} is already ${task.status}`, "info")
+      return
+    }
+    if (!task.cancel_supported) {
+      store.notify(`Task ${task.id} cannot be cancelled`, "warning")
+      return
+    }
+    setStopping(task.id)
+    try {
+      await store.cancelTask(task.id)
+    } finally {
+      setStopping(null)
+    }
+  }
+  createEffect(() => {
+    const count = tasks().length
+    if (count === 0) setSelected(0)
+    else setSelected((value) => Math.min(value, count - 1))
+  })
+  useKeyboard((key) => {
+    if (key.ctrl || key.meta) return
+    if (view() === "output") {
+      if (key.name === "escape") {
+        key.stopPropagation()
+        setView("tasks")
+      } else if (key.name === "up" || key.name === "k") {
+        key.stopPropagation()
+        scrollOutput(-1)
+      } else if (key.name === "down" || key.name === "j") {
+        key.stopPropagation()
+        scrollOutput(1)
+      } else if (key.name === "pageup") {
+        key.stopPropagation()
+        scrollOutput(-Math.max(1, outputViewport() - 1))
+      } else if (key.name === "pagedown") {
+        key.stopPropagation()
+        scrollOutput(Math.max(1, outputViewport() - 1))
+      } else if (key.name === "home") {
+        key.stopPropagation()
+        setOutputScroll(0)
+      } else if (key.name === "end") {
+        key.stopPropagation()
+        setOutputScroll(maxOutputScroll())
+      } else if (key.name === "r") {
+        key.stopPropagation()
+        const task = selectedTask()
+        if (task) void loadOutput(task, false)
+      } else if (key.name === "return" || key.name === "m") {
+        key.stopPropagation()
+        loadMoreOutput()
+      }
+      return
+    }
+    if (key.name === "escape") {
+      key.stopPropagation()
+      props.onClose()
+    } else if (key.name === "up" || key.name === "k") {
+      key.stopPropagation()
+      setSelected((value) => Math.max(0, value - 1))
+    } else if (key.name === "down" || key.name === "j") {
+      key.stopPropagation()
+      setSelected((value) => Math.min(Math.max(0, tasks().length - 1), value + 1))
+    } else if (key.name === "pageup") {
+      key.stopPropagation()
+      setSelected((value) => Math.max(0, value - 7))
+    } else if (key.name === "pagedown") {
+      key.stopPropagation()
+      setSelected((value) => Math.min(Math.max(0, tasks().length - 1), value + 7))
+    } else if (key.name === "home") {
+      key.stopPropagation()
+      setSelected(0)
+    } else if (key.name === "end") {
+      key.stopPropagation()
+      setSelected(Math.max(0, tasks().length - 1))
+    } else if (key.name === "r") {
+      key.stopPropagation()
+      void store.reloadTasks()
+    } else if (key.name === "return" || key.name === "o") {
+      key.stopPropagation()
+      const task = selectedTask()
+      if (task) openOutput(task)
+    } else if (key.name === "t") {
+      key.stopPropagation()
+      const task = selectedTask()
+      if (task) openTranscript(task)
+    } else if (key.name === "c") {
+      key.stopPropagation()
+      void stopSelected()
+    }
+  })
+  return (
+    <Modal
+      title={view() === "output" ? "task output" : "task inspector"}
+      width={modalWidth()}
+      height={modalHeight()}
+      escapeCloses={false}
+      onClose={props.onClose}
+    >
+      <Show
+        when={view() === "tasks"}
+        fallback={
+          <box flexDirection="column" minWidth={0} gap={0}>
+            <text fg={theme.muted} wrapMode="word">
+              {outputHeader()}
+            </text>
+            <Show
+              when={!outputLoading()}
+              fallback={<text fg={theme.dim}>Loading task output…</text>}
+            >
+              <Show
+                when={output()?.available || output()?.preview}
+                fallback={
+                  <text fg={theme.dim} wrapMode="word">
+                    No output has been captured for this task yet.
+                  </text>
+                }
+              >
+                <Show when={output()?.available}>
+                  <For each={visibleOutput()}>
+                    {(line) => (
+                      <text fg={theme.text} wrapMode="none">
+                        {clipCells(line || " ", contentWidth())}
+                      </text>
+                    )}
+                  </For>
+                </Show>
+                <Show when={!output()?.available && output()?.preview}>
+                  <text fg={theme.text} wrapMode="word">
+                    {sanitizeTerminalText(output()?.preview ?? "")}
+                  </text>
+                </Show>
+              </Show>
+            </Show>
+            <text fg={theme.dim} wrapMode="word">
+              {`${
+                outputText()
+                  ? `${Math.min(outputScroll() + 1, maxOutputScroll() + 1)}/${
+                      maxOutputScroll() + 1
+                    } · `
+                  : ""
+              }${
+                output() && !output()?.complete ? "m load more · " : ""
+              }↑/↓ scroll · PgUp/PgDn · r reload · Esc back`}
+            </text>
+          </box>
+        }
+      >
+        <box flexDirection="column" minWidth={0} gap={0}>
+          <box flexDirection="row" gap={1} minWidth={0}>
+            <text fg={theme.accent}>tasks</text>
+            <text fg={theme.muted}>
+              {`${tasks().length} ${tasks().length === 1 ? "task" : "tasks"}${
+                tasks().filter((task) => task.status === "running").length
+                  ? ` · ${tasks().filter((task) => task.status === "running").length} running`
+                  : ""
+              }`}
+            </text>
+            <Show when={stopping()}>
+              <text fg={theme.warning}>{`· stopping ${stopping()}…`}</text>
+            </Show>
+            <Show when={store.tasksLoading()}>
+              <text fg={theme.dim}>· refreshing…</text>
+            </Show>
+          </box>
+          <Show when={store.tasksError()}>
+            <text fg={theme.error} wrapMode="word">
+              {`Error: ${sanitizeTerminalText(store.tasksError() ?? "")}`}
+            </text>
+          </Show>
+          <Show
+            when={tasks().length > 0}
+            fallback={
+              <text fg={theme.dim} wrapMode="word">
+                No background agents or shell tasks yet. Background work appears here with progress,
+                output, and transcript links.
+              </text>
+            }
+          >
+            <For each={visibleTasks()}>
+              {(entry) => (
+                <box
+                  flexDirection="row"
+                  gap={1}
+                  height={1}
+                  paddingX={1}
+                  backgroundColor={entry.index === selected() ? theme.selection : undefined}
+                  onMouseDown={(event) => {
+                    event.stopPropagation()
+                    if (event.button === 0) setSelected(entry.index)
+                  }}
+                >
+                  <text fg={statusColor(entry.task.status)} width={1} flexShrink={0}>
+                    {TASK_STATUS_GLYPHS[entry.task.status] ?? "?"}
+                  </text>
+                  <text
+                    fg={entry.index === selected() ? theme.accent : theme.muted}
+                    width={10}
+                    flexShrink={0}
+                    wrapMode="none"
+                  >
+                    {clipCells(sanitizeTerminalText(entry.task.status), 10)}
+                  </text>
+                  <text
+                    fg={entry.index === selected() ? theme.accent : theme.text}
+                    wrapMode="none"
+                    flexGrow={1}
+                    minWidth={0}
+                  >
+                    {clipCells(
+                      `${sanitizeTerminalText(entry.task.type)} · ${sanitizeTerminalText(
+                        entry.task.title,
+                      )}`,
+                      Math.max(8, contentWidth() - 18),
+                    )}
+                  </text>
+                </box>
+              )}
+            </For>
+            <Show when={selectedTask()}>
+              {(task) => (
+                <box
+                  flexDirection="column"
+                  marginTop={1}
+                  paddingX={1}
+                  border={["left"]}
+                  borderColor={statusColor(task().status)}
+                  minWidth={0}
+                >
+                  <text fg={theme.text} wrapMode="word">
+                    {sanitizeTerminalText(task().title) || "untitled task"}
+                  </text>
+                  <text fg={theme.muted} wrapMode="word">
+                    {`${sanitizeTerminalText(task().id)} · ${sanitizeTerminalText(
+                      task().type,
+                    )} · ${sanitizeTerminalText(task().status)}${
+                      task().progress_message
+                        ? ` · ${sanitizeTerminalText(task().progress_message ?? "")}`
+                        : ""
+                    }`}
+                  </text>
+                  <Show when={task().description?.trim()}>
+                    <text fg={theme.text} wrapMode="word">
+                      {sanitizeTerminalText(task().description)}
+                    </text>
+                  </Show>
+                  <Show when={task().originating_tool_call_id}>
+                    <text fg={theme.dim} wrapMode="word">
+                      {`tool call: ${sanitizeTerminalText(task().originating_tool_call_id ?? "")}`}
+                    </text>
+                  </Show>
+                  <Show when={referenceSummary()}>
+                    <text fg={theme.dim} wrapMode="word">
+                      {`output: ${referenceSummary()}`}
+                    </text>
+                  </Show>
+                  <Show when={previewLines().length > 0}>
+                    <text fg={theme.dim}>output preview</text>
+                    <For each={previewLines()}>
+                      {(line) => (
+                        <text fg={theme.text} wrapMode="word">
+                          {line || " "}
+                        </text>
+                      )}
+                    </For>
+                  </Show>
+                  <Show when={errorText()}>
+                    <text fg={theme.error} wrapMode="word">
+                      {`error: ${errorText()}`}
+                    </text>
+                  </Show>
+                  <Show when={task().child_session_id}>
+                    <text fg={theme.dim} wrapMode="word">
+                      {`transcript: ${sanitizeTerminalText(task().child_session_id ?? "")} · t to open`}
+                    </text>
+                  </Show>
+                  <text fg={theme.dim} wrapMode="word">
+                    {taskIsTerminal(task().status)
+                      ? "Task finished."
+                      : task().cancel_supported
+                        ? "c stops this task; status updates only after the daemon confirms."
+                        : "This task cannot be stopped from the inspector."}
+                  </text>
+                </box>
+              )}
+            </Show>
+          </Show>
+          <text fg={theme.dim} wrapMode="word">
+            ↑/↓ move · Enter output · t transcript · c stop · r refresh · Esc close
+          </text>
+        </box>
+      </Show>
+    </Modal>
   )
 }
 

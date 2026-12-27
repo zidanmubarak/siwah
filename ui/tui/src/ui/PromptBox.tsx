@@ -16,7 +16,7 @@ import type { MessageAttachment } from "../api/client"
 import type { PromptImage } from "../state"
 import type { ThemeColor } from "../theme"
 import { clipCells } from "../util"
-import { useDimensions, useStore, useTheme } from "./context"
+import { useDimensions, useStore, useTheme, useTokens } from "./context"
 
 function concreteColor(color: ThemeColor): color is string {
   return typeof color === "string" && color !== "transparent"
@@ -55,6 +55,7 @@ export function PromptBox(props: {
   embedded?: boolean
   minimal?: boolean
   monolith?: boolean
+  next?: boolean
   modeKey?: string
   layoutWidth?: number
   placeholder?: string
@@ -71,6 +72,7 @@ export function PromptBox(props: {
   onFocusChange?: (focused: boolean) => void
 }) {
   const theme = useTheme()
+  const tokens = useTokens()
   const store = useStore()
   const dimensions = useDimensions()
   const permission = () => store.permissionMode()
@@ -346,7 +348,20 @@ export function PromptBox(props: {
     const limit = Math.max(1, Math.min(8, Math.floor(dimensions().height / 4)))
     return Math.min(limit, wrapped)
   }
-  createEffect(() => props.onHeightChange?.(height() + chipRows().length))
+  const statusLine = () => {
+    if (!props.next) return null
+    const queued = store.queuedPrompts().length
+    if (store.cancelling()) return { text: "cancelling run…", tone: "muted" as const }
+    if (store.running()) {
+      if (store.activeRunId()) {
+        return queued > 0 ? { text: `${queued} queued`, tone: "warning" as const } : null
+      }
+      return { text: "starting run…", tone: "muted" as const }
+    }
+    if (queued > 0) return { text: `${queued} queued for the next run`, tone: "warning" as const }
+    return null
+  }
+  createEffect(() => props.onHeightChange?.(height() + chipRows().length + (statusLine() ? 1 : 0)))
   // Match the direct-shell submit branch, including the attachment restriction.
   const shellInput = () => images().length === 0 && value().trimStart().startsWith("!")
   const modeTone = () => (props.mode === "plan" ? theme.warning : theme.accent)
@@ -596,6 +611,16 @@ export function PromptBox(props: {
               </text>
             </Show>
           </box>
+        </Show>
+        <Show when={statusLine()}>
+          {(line) => (
+            <text
+              fg={line().tone === "warning" ? tokens.warning : tokens.textTertiary}
+              wrapMode="none"
+            >
+              {line().text}
+            </text>
+          )}
         </Show>
       </box>
     </box>

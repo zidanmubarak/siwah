@@ -39,11 +39,26 @@ import {
   type SkillContent,
   type SkillList,
   SUPPORTED_PROTOCOL,
+  type TaskOutput,
+  type TaskView,
   type TeamBoard,
   type UpdateStatus,
   type Usage,
 } from "./api/client"
 import { type BackgroundResultDisplay, parseBackgroundResult } from "./backgroundResult"
+import {
+  BUDDY_DISABLED_MESSAGE,
+  BUDDY_REPLY_LIMIT,
+  type BuddyErrorInfo,
+  BuddyNotifier,
+  type BuddyTurn,
+  buddyErrorInfo,
+  buddyEventNotification,
+  buddyStatusFromMeta,
+  buildBuddyRequest,
+  clipBuddyText,
+  MAX_BUDDY_TURNS,
+} from "./buddy"
 import { renderCommandBody } from "./commands"
 import { saveTheme } from "./config"
 import { toastDuration } from "./flow"
@@ -211,6 +226,8 @@ export type DialogState =
   | { type: "history" }
   | { type: "mcp" }
   | { type: "agents" }
+  | { type: "tasks" }
+  | { type: "buddy"; question?: string }
   | { type: "context" }
   | { type: "summary" }
   | { type: "actor-transcript"; sessionId: string; title?: string; status?: string }
@@ -316,6 +333,114 @@ const MAX_BACKGROUND_ACTOR_RESULT = ACTOR_REPORT_LIMIT
 const MAX_BACKGROUND_ACTOR_ERROR = 1_000
 const MAX_BACKGROUND_JOB_COMMAND = 500
 const MAX_COMPLETED_BACKGROUND_ACTORS = 4
+const MAX_INSPECTOR_TASKS = 200
+const TASK_STATUS_VALUES: readonly TaskView["status"][] = [
+  "pending",
+  "running",
+  "completed",
+  "failed",
+  "cancelled",
+]
+const TERMINAL_TASK_STATUSES: ReadonlySet<string> = new Set(["completed", "failed", "cancelled"])
+
+function taskStatusValue(value: unknown): TaskView["status"] | null {
+  const clean = text(value)
+  return (TASK_STATUS_VALUES as readonly string[]).includes(clean)
+    ? (clean as TaskView["status"])
+    : null
+}
+
+function boundedTaskText(value: unknown, limit: number, fallback = ""): string {
+  const raw = text(value, fallback)
+  return sanitizeTerminalText(raw).slice(0, limit)
+}
+
+function optionalTaskText(value: unknown, limit: number): string | null {
+  if (value === null || value === undefined) return null
+  if (typeof value !== "string") return null
+  const clean = sanitizeTerminalText(value).slice(0, limit)
+  return clean ? clean : null
+}
+
+function taskFromEvent(
+  current: TaskView | undefined,
+  data: Record<string, unknown>,
+): TaskView | null {
+  const id = text(data.id)
+  const status = taskStatusValue(data.status)
+  if (!id || !status) return null
+  const base: TaskView = current ?? {
+    id,
+    type: text(data.type, "agent"),
+    parent_session_id: text(data.parent_session_id),
+    child_session_id: null,
+    originating_tool_call_id: null,
+    title: boundedTaskText(data.title, 200, "task") || "task",
+    description: "",
+    status: "pending",
+    progress_message: null,
+    created_at: text(data.created_at, new Date().toISOString()),
+    started_at: null,
+    updated_at: text(data.updated_at, new Date().toISOString()),
+    completed_at: null,
+    output_reference: {},
+    output_preview: null,
+    error: null,
+    cancel_supported: false,
+    metadata: {},
+  }
+  const reference =
+    data.output_reference &&
+    typeof data.output_reference === "object" &&
+    !Array.isArray(data.output_reference)
+      ? (data.output_reference as TaskView["output_reference"])
+      : (base.output_reference ?? {})
+  const metadata =
+    data.metadata && typeof data.metadata === "object" && !Array.isArray(data.metadata)
+      ? (data.metadata as TaskView["metadata"])
+      : (base.metadata ?? {})
+  return {
+    ...base,
+    type: text(data.type) || base.type,
+    parent_session_id: text(data.parent_session_id) || base.parent_session_id,
+    child_session_id:
+      "child_session_id" in data
+        ? typeof data.child_session_id === "string"
+          ? data.child_session_id
+          : null
+        : (base.child_session_id ?? null),
+    originating_tool_call_id:
+      "originating_tool_call_id" in data
+        ? typeof data.originating_tool_call_id === "string"
+          ? data.originating_tool_call_id
+          : null
+        : (base.originating_tool_call_id ?? null),
+    title:
+      "title" in data ? boundedTaskText(data.title, 200, base.title) || base.title : base.title,
+    status,
+    progress_message:
+      "progress_message" in data
+        ? optionalTaskText(data.progress_message, 500)
+        : (base.progress_message ?? null),
+    created_at: text(data.created_at) || base.created_at,
+    started_at:
+      "started_at" in data ? optionalTaskText(data.started_at, 64) : (base.started_at ?? null),
+    updated_at: text(data.updated_at) || base.updated_at,
+    completed_at:
+      "completed_at" in data
+        ? optionalTaskText(data.completed_at, 64)
+        : (base.completed_at ?? null),
+    output_reference: reference,
+    output_preview:
+      "output_preview" in data
+        ? optionalTaskText(data.output_preview, 4_000)
+        : (base.output_preview ?? null),
+    error: "error" in data ? optionalTaskText(data.error, 1_000) : (base.error ?? null),
+    cancel_supported:
+      "cancel_supported" in data ? data.cancel_supported === true : Boolean(base.cancel_supported),
+    metadata,
+  }
+}
 
 function boundedBackgroundActorText(value: unknown, maxChars: number): string | undefined {
   const clean = sanitizeTerminalText(text(value)).trim()
@@ -395,6 +520,7 @@ export class TuiStore {
   })
   readonly todos = callableSignal<TodoItem[]>([])
   readonly permission = callableSignal<PermissionState | null>(null)
+  readonly permissionQueue = callableSignal<PermissionState[]>([])
   readonly question = callableSignal<QuestionState | null>(null)
   readonly backgroundActors = callableSignal<BackgroundActor[]>([])
   readonly questionSubmitting = callableSignal(false)
@@ -459,6 +585,12 @@ export class TuiStore {
   readonly teamBoard = callableSignal<TeamBoard | null>(null)
   readonly teamLoading = callableSignal(false)
   readonly teamError = callableSignal<string | null>(null)
+  readonly tasks = callableSignal<TaskView[]>([])
+  readonly tasksLoading = callableSignal(false)
+  readonly tasksError = callableSignal<string | null>(null)
+  readonly buddyTurns = callableSignal<BuddyTurn[]>([])
+  readonly buddySubmitting = callableSignal(false)
+  readonly buddyError = callableSignal<BuddyErrorInfo | null>(null)
   readonly contextBreakdown = callableSignal<ContextBreakdown | null>(null)
   readonly contextLoading = callableSignal(false)
   readonly contextError = callableSignal<string | null>(null)
@@ -504,6 +636,7 @@ export class TuiStore {
   private updateNotified = ""
   private streamBuffers = new Map<string, { content: string; reasoning: string }>()
   private streamTimer: ReturnType<typeof setTimeout> | null = null
+  private readonly buddyNotifier = new BuddyNotifier()
 
   activeMessage = () =>
     [...this.messages()].reverse().find((message) => message.role === "assistant") ?? null
@@ -611,6 +744,8 @@ export class TuiStore {
   }
   workspacePath = () => this.session()?.cwd ?? process.env.SIWAH_WORKSPACE ?? process.cwd()
 
+  buddyStatus = () => buddyStatusFromMeta(this.meta())
+
   /** Async work may only publish into the session generation that started it. */
   private scope(): () => boolean {
     const epoch = this.sessionEpoch
@@ -651,6 +786,13 @@ export class TuiStore {
     this.plan(null)
     if (resetExpanded) this.expandedTools([])
     this.backgroundActors([])
+    this.tasks([])
+    this.tasksLoading(false)
+    this.tasksError(null)
+    this.buddyTurns([])
+    this.buddySubmitting(false)
+    this.buddyError(null)
+    this.buddyNotifier.reset()
     this.focusMessage(null)
     this.runtimeError(null)
     this.runNotice(null)
@@ -1165,6 +1307,88 @@ export class TuiStore {
     } finally {
       this.teamLoading(false)
     }
+  }
+
+  async reloadTasks(): Promise<void> {
+    const api = this.api
+    const session = this.session()
+    if (!api || !session) {
+      this.tasks([])
+      return
+    }
+    const current = this.scope()
+    this.tasksLoading(true)
+    this.tasksError(null)
+    try {
+      const response = await api.tasks(session.id, { includeTerminal: true, limit: 100 })
+      if (!current()) return
+      this.tasks((response.tasks ?? []).slice(0, MAX_INSPECTOR_TASKS))
+    } catch (error) {
+      if (current()) this.tasksError(errorSuggestion(error))
+    } finally {
+      if (current()) this.tasksLoading(false)
+    }
+  }
+
+  async taskOutput(taskId: string, offset = 0, limit = 200_000): Promise<TaskOutput | null> {
+    const api = this.api
+    const session = this.session()
+    if (!api || !session) return null
+    try {
+      return await api.taskOutput(session.id, taskId, offset, limit)
+    } catch (error) {
+      this.notify(errorSuggestion(error), "error")
+      return null
+    }
+  }
+
+  async cancelTask(taskId: string): Promise<TaskView | null> {
+    const api = this.api
+    const session = this.session()
+    if (!api || !session) return null
+    try {
+      const updated = await api.cancelTask(session.id, taskId)
+      if (session.id !== this.session()?.id) return null
+      this.upsertTask(updated)
+      const tone = updated.status === "cancelled" ? "info" : "warning"
+      this.notify(`Task ${updated.id} · ${updated.status}`, tone)
+      return updated
+    } catch (error) {
+      this.notify(errorSuggestion(error), "warning")
+      if (session.id === this.session()?.id) void this.reloadTasks()
+      return null
+    }
+  }
+
+  private upsertTask(task: TaskView): void {
+    this.tasks((items) => {
+      const index = items.findIndex((item) => item.id === task.id)
+      if (index < 0) return [task, ...items].slice(0, MAX_INSPECTOR_TASKS)
+      const copy = items.slice()
+      copy[index] = task
+      return copy
+    })
+  }
+
+  private applyTaskEvent(type: string, data: Record<string, unknown>): void {
+    const id = text(data.id)
+    if (!id) return
+    const current = this.tasks().find((task) => task.id === id)
+    if (current && TERMINAL_TASK_STATUSES.has(current.status)) return
+    const next = taskFromEvent(current, data)
+    if (!next) return
+    if (current) {
+      if (next.updated_at < current.updated_at) return
+      if (
+        next.updated_at === current.updated_at &&
+        next.status === current.status &&
+        next.progress_message === current.progress_message &&
+        type !== "task.created"
+      ) {
+        return
+      }
+    }
+    this.upsertTask(next)
   }
 
   async restartMcp(name: string): Promise<void> {
@@ -1733,9 +1957,9 @@ export class TuiStore {
       if (!current()) return
       if (error instanceof ApiError && error.code === "permission_required") {
         const details = record(error.details)
-        this.permission({
+        this.enqueuePermission({
           sessionId: session.id,
-          requestId: "shell",
+          requestId: `shell_${Date.now()}`,
           tool: "bash",
           kind: "shell",
           preview: text(details.preview, `$ ${command}`),
@@ -1748,9 +1972,40 @@ export class TuiStore {
     }
   }
 
+  private showPermission(next: PermissionState | null): void {
+    this.permissionDecision = null
+    this.permissionSubmitting(false)
+    this.permission(next)
+  }
+
+  private enqueuePermission(next: PermissionState): void {
+    const head = this.permission()
+    if (head?.requestId === next.requestId) return
+    const queued = this.permissionQueue()
+    if (queued.some((item) => item.requestId === next.requestId)) return
+    if (!head) {
+      this.showPermission(next)
+      return
+    }
+    this.permissionQueue([...queued, next])
+  }
+
+  private advancePermission(): void {
+    const [next, ...rest] = this.permissionQueue()
+    this.permissionQueue(rest)
+    this.showPermission(next ?? null)
+  }
+
+  private removeQueuedPermission(requestId: string): void {
+    const queued = this.permissionQueue()
+    if (!queued.some((item) => item.requestId === requestId)) return
+    this.permissionQueue(queued.filter((item) => item.requestId !== requestId))
+  }
+
   private resetPermission(): void {
     this.permissionDecision = null
     this.permissionSubmitting(false)
+    this.permissionQueue([])
     this.permission(null)
   }
 
@@ -1762,16 +2017,12 @@ export class TuiStore {
     if (this.decidingPermissions.has(permission)) return
     const current = this.scope()
     if (permission.shellCommand) {
-      this.permissionDecision = permission
-      this.permissionSubmitting(true)
+      this.decidingPermissions.add(permission)
       try {
-        this.permission(null)
+        this.advancePermission()
         if (decision !== "deny") await this.runShell(permission.shellCommand, true)
       } finally {
-        if (this.permissionDecision === permission) {
-          this.permissionDecision = null
-          this.permissionSubmitting(false)
-        }
+        this.decidingPermissions.delete(permission)
       }
       return
     }
@@ -1780,7 +2031,7 @@ export class TuiStore {
     this.permissionSubmitting(true)
     try {
       await this.api.decidePermission(permission.sessionId, permission.requestId, decision, reason)
-      if (current() && this.permission() === permission) this.permission(null)
+      if (current() && this.permission() === permission) this.advancePermission()
     } catch (error) {
       if (current()) this.notify(errorSuggestion(error), "error")
     } finally {
@@ -2372,7 +2623,82 @@ export class TuiStore {
     return response
   }
 
+  async askBuddy(question: string, selectedContext?: string | null): Promise<boolean> {
+    const status = this.buddyStatus()
+    if (!status.enabled) {
+      this.buddyError({
+        code: "buddy_disabled",
+        message: BUDDY_DISABLED_MESSAGE,
+        retryable: false,
+      })
+      return false
+    }
+    const session = this.session()
+    const api = this.api
+    if (!session) {
+      this.buddyError({
+        code: "session_required",
+        message: "Open a session before asking Buddy.",
+        retryable: false,
+      })
+      return false
+    }
+    if (!api) {
+      this.buddyError({
+        code: "runtime_unavailable",
+        message: "Daemon unavailable. Start `siwah serve` and retry.",
+        retryable: false,
+      })
+      return false
+    }
+    if (this.buddySubmitting()) return false
+    const request = buildBuddyRequest(question, {
+      selectedContext,
+      turns: this.buddyTurns(),
+    })
+    if (!request) {
+      this.buddyError({
+        code: "buddy_empty_question",
+        message: "Ask Buddy a question.",
+        retryable: false,
+      })
+      return false
+    }
+    const current = this.scope()
+    this.buddySubmitting(true)
+    this.buddyError(null)
+    try {
+      const response = await api.buddyChat(session.id, request)
+      if (!current()) return false
+      const reply = clipBuddyText(response.reply, BUDDY_REPLY_LIMIT)
+      if (!reply) {
+        this.buddyError({
+          code: "buddy_unavailable",
+          message: "Buddy did not return a text reply.",
+          retryable: true,
+        })
+        return false
+      }
+      const turn: BuddyTurn = {
+        question: request.message,
+        reply,
+        provider: clipBuddyText(response.provider, 80) || "provider",
+        model: clipBuddyText(response.model, 120) || "model",
+        readOnly: response.read_only !== false,
+        handoffAvailable: response.handoff_available !== false,
+      }
+      this.buddyTurns((turns) => [...turns, turn].slice(-MAX_BUDDY_TURNS))
+      return true
+    } catch (error) {
+      if (current()) this.buddyError(buddyErrorInfo(error))
+      return false
+    } finally {
+      if (current()) this.buddySubmitting(false)
+    }
+  }
+
   openDialog(dialog: DialogState): void {
+    if (dialog?.type === "buddy") this.buddyError(null)
     this.dialog(dialog)
   }
 
@@ -2604,6 +2930,25 @@ export class TuiStore {
     }
   }
 
+  private buddyInputActive(): boolean {
+    return Boolean(
+      this.dialog() ||
+        this.question() ||
+        this.permissionSubmitting() ||
+        this.questionSubmitting() ||
+        this.promptText().length > 0,
+    )
+  }
+
+  private maybeNotifyBuddy(type: string, data: Record<string, unknown>): void {
+    const status = this.buddyStatus()
+    if (!status.enabled || !status.notifications || status.muted) return
+    const candidate = buddyEventNotification(type, data)
+    if (!candidate) return
+    const emitted = this.buddyNotifier.consider(candidate, status, this.buddyInputActive())
+    if (emitted) this.notify(emitted.message, emitted.tone)
+  }
+
   private handleEvent(event: EventEnvelope): void {
     if (event.session_id && event.session_id !== this.session()?.id) return
     if (Number.isFinite(event.seq)) {
@@ -2774,6 +3119,7 @@ export class TuiStore {
         }))
         break
       }
+      case "subagent.queued":
       case "subagent.start":
       case "subagent.event":
       case "subagent.end":
@@ -2866,9 +3212,7 @@ export class TuiStore {
         const attribution = this.eventAttribution(data)
         const tool = text(data.tool)
         const preview = text(data.preview)
-        this.permissionDecision = null
-        this.permissionSubmitting(false)
-        this.permission({
+        this.enqueuePermission({
           sessionId: this.session()?.id,
           requestId: text(data.request_id),
           toolCallId: text(data.tool_call_id) || undefined,
@@ -2898,13 +3242,18 @@ export class TuiStore {
       }
       case "permission.resolved": {
         const requestId = text(data.request_id)
-        const current = this.permission()?.requestId === requestId ? this.permission() : null
+        const head = this.permission()?.requestId === requestId ? this.permission() : null
+        const queued =
+          head === null
+            ? (this.permissionQueue().find((item) => item.requestId === requestId) ?? null)
+            : null
         const eventFields = this.eventAttribution(data)
         const attribution = {
-          ...this.attributionFromState(current),
+          ...this.attributionFromState(head ?? queued),
           ...eventFields,
         }
-        if (current) this.resetPermission()
+        if (head) this.advancePermission()
+        else if (queued) this.removeQueuedPermission(requestId)
         if (attribution.childSessionId) {
           const decision = sanitizeTerminalText(text(data.decision))
           const reason = sanitizeTerminalText(text(data.reason))
@@ -2993,6 +3342,17 @@ export class TuiStore {
           `${kind} ${status}${title ? ` · ${title}` : ""}`,
           status === "completed" ? "info" : "warning",
         )
+        break
+      }
+      case "task.created":
+      case "task.started":
+      case "task.progress":
+      case "task.output":
+      case "task.permission_required":
+      case "task.completed":
+      case "task.failed":
+      case "task.cancelled": {
+        this.applyTaskEvent(event.type, data)
         break
       }
       case "provider.retry": {
@@ -3167,6 +3527,7 @@ export class TuiStore {
       default:
         break
     }
+    this.maybeNotifyBuddy(event.type, data)
   }
 
   private updateMessage(id: string, update: (message: UiMessage) => UiMessage): void {
@@ -3358,7 +3719,12 @@ export class TuiStore {
     options: { hydrated?: boolean } = {},
   ): void {
     const hydrated = options.hydrated === true
-    if (type === "subagent.start" || type === "subagent.event" || type === "subagent.end") {
+    if (
+      type === "subagent.queued" ||
+      type === "subagent.start" ||
+      type === "subagent.event" ||
+      type === "subagent.end"
+    ) {
       const taskId = text(data.task_call_id)
       const childId = text(data.session_id)
       if (!childId) return
@@ -3367,7 +3733,9 @@ export class TuiStore {
       const snapshotTrace = text(data.trace)
       let activity: string
       let status: ChildProgress["status"] = "running"
-      if (type === "subagent.start") {
+      if (type === "subagent.queued") {
+        activity = "Queued"
+      } else if (type === "subagent.start") {
         activity = "Starting"
       } else if (type === "subagent.end") {
         status =

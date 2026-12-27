@@ -40,7 +40,7 @@ export function splitDiffRows(rows: DiffRow[]): SplitRow[] {
   return result
 }
 
-const MAX_ROWS = 600
+export const MAX_DIFF_ROWS = 600
 const COLLAPSED_ROWS = 2
 
 function gitDiffPath(line: string): string | undefined {
@@ -144,12 +144,12 @@ export function DiffView(props: {
   const parsed = createMemo(() => parseUnifiedDiff(props.patch))
   const rows = createMemo(() => {
     const all = parsed()
-    if (all.length <= MAX_ROWS) return all
+    if (all.length <= MAX_DIFF_ROWS) return all
     return [
-      ...all.slice(0, MAX_ROWS),
+      ...all.slice(0, MAX_DIFF_ROWS),
       {
         kind: "meta" as const,
-        text: `… truncated at ${MAX_ROWS} lines (${all.length - MAX_ROWS} more lines hidden)`,
+        text: `… truncated at ${MAX_DIFF_ROWS} lines (${all.length - MAX_DIFF_ROWS} more lines hidden)`,
         oldNumber: null,
         newNumber: null,
       },

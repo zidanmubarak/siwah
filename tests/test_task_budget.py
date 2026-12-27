@@ -274,6 +274,8 @@ async def test_compaction_retries_count_usage_reported_by_each_attempt(config, s
 async def test_subagent_usage_blocks_remaining_parent_tools(config, store, sample_repo):
     config.agent.interactive_max_spend = 0.1
     config.subagents.enabled = True
+    # Launching a shell-capable specialist asks for approval under auto-edit.
+    config.permissions.mode = "yolo"
     runtime, adapter = _runtime(
         config,
         store,

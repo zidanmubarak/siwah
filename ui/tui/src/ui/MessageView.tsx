@@ -5,10 +5,33 @@ import type { DiffBlock, ToolView, UiMessage } from "../state"
 import { sanitizeTerminalText } from "../terminalText"
 import { clipCells, ellipsis, lineCount, previewLines, toolCallSummary } from "../util"
 import { BackgroundResultCard } from "./BackgroundResultCard"
-import { useDimensions, useStore, useTheme } from "./context"
+import { useDimensions, useLayout, useStore, useTheme, useTokens } from "./context"
 import { DiffView } from "./DiffView"
 import { MarkdownText } from "./MarkdownText"
 import { MAX_TOOL_LINES, ToolCard } from "./ToolCard"
+
+const ASSISTANT_COLLAPSE_LINES = 16
+const ASSISTANT_COLLAPSE_CHARS = 1600
+const ASSISTANT_PREVIEW_LINES = 12
+const ASSISTANT_PREVIEW_CHARS = 1400
+
+function assistantPreview(content: string): string {
+  let lines = content.split("\n").slice(0, ASSISTANT_PREVIEW_LINES)
+  const fences: number[] = []
+  lines.forEach((line, index) => {
+    if (/^\s*```/.test(line)) fences.push(index)
+  })
+  if (fences.length % 2 === 1) {
+    const open = fences[fences.length - 1] ?? -1
+    if (open > 0) lines = lines.slice(0, open)
+  }
+  let preview = lines.join("\n")
+  if (preview.length > ASSISTANT_PREVIEW_CHARS) {
+    preview = `${preview.slice(0, ASSISTANT_PREVIEW_CHARS - 1).trimEnd()}…`
+  }
+  if (lines.length === 1 && /^\s*```/.test(lines[0] ?? "")) preview = lines[0] ?? ""
+  return preview
+}
 
 export function MessageView(props: {
   message: UiMessage
@@ -17,10 +40,14 @@ export function MessageView(props: {
 }) {
   const store = useStore()
   const theme = useTheme()
+  const tokens = useTokens()
   const dimensions = useDimensions()
+  const layout = useLayout()
+  const next = () => layout === "next"
   const message = () => props.message
   let userDown: { x: number; y: number } | null = null
   let reasoningDown: { x: number; y: number } | null = null
+  let assistantDown: { x: number; y: number } | null = null
   let toolDown: { x: number; y: number } | null = null
   const isClick = (down: { x: number; y: number } | null, event: MouseEvent): boolean => {
     if (!down || event.button !== 0) return false
@@ -92,9 +119,16 @@ export function MessageView(props: {
     }
   })
   const [expanded, setExpanded] = createSignal(false)
+  const [assistantExpanded, setAssistantExpanded] = createSignal(false)
   const longUserMessage = () =>
     message().role === "user" &&
     (lineCount(message().content) > 3 || message().content.length > 600)
+  const longAssistant = () =>
+    next() &&
+    message().role === "assistant" &&
+    !message().streaming &&
+    (lineCount(message().content) > ASSISTANT_COLLAPSE_LINES ||
+      message().content.length > ASSISTANT_COLLAPSE_CHARS)
 
   return (
     <box
@@ -103,12 +137,25 @@ export function MessageView(props: {
       width="100%"
       flexGrow={0}
       flexShrink={0}
-      marginTop={props.separateFromTools ? 1 : 0}
-      marginBottom={toolOnly() ? 0 : 1}
+      marginTop={props.separateFromTools ? (next() ? 2 : 1) : 0}
+      marginBottom={
+        next()
+          ? message().role === "assistant" && message().toolCalls.length > 0
+            ? 0
+            : 1
+          : toolOnly()
+            ? 0
+            : 1
+      }
     >
       <Show when={message().unapplied}>
         <text fg={theme.warning} paddingX={1}>
           Correction not applied · recover with /pending
+        </text>
+      </Show>
+      <Show when={next() && message().role === "system"}>
+        <text fg={tokens.textSecondary} attributes={TextAttributes.BOLD} wrapMode="none">
+          {"SPECIALIST"}
         </text>
       </Show>
       <Show when={message().role === "system"}>
@@ -149,8 +196,8 @@ export function MessageView(props: {
           width="100%"
           minWidth={0}
           flexShrink={0}
-          paddingX={1}
-          backgroundColor={theme.panelAlt}
+          paddingX={next() ? 0 : 1}
+          backgroundColor={next() ? tokens.surface : theme.panelAlt}
           gap={1}
           onMouseDown={(event) => {
             if (event.button === 0) userDown = { x: event.x, y: event.y }
@@ -163,7 +210,7 @@ export function MessageView(props: {
           }}
         >
           <text
-            fg={theme.accent}
+            fg={next() ? tokens.accent : theme.accent}
             attributes={TextAttributes.BOLD}
             width={1}
             flexShrink={0}
@@ -268,7 +315,8 @@ export function MessageView(props: {
       <Show when={message().role === "assistant"}>
         <box
           flexDirection="column"
-          paddingX={props.document ? 0 : 1}
+          paddingLeft={next() || props.document ? 0 : 1}
+          paddingRight={props.document ? 0 : 1}
           width="100%"
           minWidth={0}
           flexShrink={0}
@@ -314,7 +362,43 @@ export function MessageView(props: {
 
           <Show when={message().content.trim().length > 0}>
             <box flexDirection="column" width="100%" minWidth={0} flexGrow={0} flexShrink={0}>
-              <MarkdownText content={message().content} streaming={message().streaming} />
+              <Show
+                when={!longAssistant() || assistantExpanded()}
+                fallback={
+                  <MarkdownText content={assistantPreview(message().content)} streaming={false} />
+                }
+              >
+                <MarkdownText content={message().content} streaming={message().streaming} />
+              </Show>
+              <Show when={longAssistant()}>
+                <box
+                  flexDirection="row"
+                  gap={1}
+                  height={1}
+                  flexShrink={0}
+                  minWidth={0}
+                  onMouseDown={(event) => {
+                    if (event.button === 0) {
+                      assistantDown = { x: event.x, y: event.y }
+                    }
+                  }}
+                  onMouseUp={(event) => {
+                    if (isClick(assistantDown, event)) {
+                      setAssistantExpanded((value) => !value)
+                    }
+                    assistantDown = null
+                  }}
+                >
+                  <text fg={tokens.accent} wrapMode="none" flexShrink={0}>
+                    {assistantExpanded() ? "▾" : "▸"}
+                  </text>
+                  <text fg={tokens.textTertiary} wrapMode="none" flexShrink={1} minWidth={0}>
+                    {assistantExpanded()
+                      ? `Collapse response · ${lineCount(message().content)} lines`
+                      : `Show full response · ${lineCount(message().content)} lines`}
+                  </text>
+                </box>
+              </Show>
             </box>
           </Show>
 

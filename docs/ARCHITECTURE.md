@@ -73,19 +73,21 @@ siwah/
 │  ├─ kernel/        protected guard, boundary, manifest, audit, snapshot,
 │  │                 supervisor
 │  ├─ core/          agent loop, sessions, checkpoints, context, compaction,
-│  │                 working memory, verifier, plan mode, subagents, workflows,
-│  │                 worktrees, trajectories
+│  │                 working memory, verifier, plan mode, subagents,
+│  │                 orchestration, task runtime, Buddy companion settings,
+│  │                 workflows, worktrees, trajectories
 │  ├─ providers/     OpenAI-compatible adapter, streaming, accounting,
 │  │                 profiles, repair, fixtures
 │  ├─ tools/         read/edit/search/bash/todo/web, file state, memory, skills,
 │  │                 recall, repo map, tool output, task, jobs, MCP, syntax
 │  ├─ repo/          file index, tree-sitter symbols, repo map, git, LSP
 │  ├─ permissions/   path guard and permission rules
-│  ├─ server/        FastAPI app, schemas, SSE bus, runtime
+│  ├─ server/        FastAPI app, route modules, dependency wiring, schemas,
+│  │                 SSE bus, runtime
 │  ├─ harness/       bootstrap, prompt composition, memory, skills,
 │  │                 skill source install and provenance lockfile
 │  ├─ mcp/           stdio and HTTP JSON-RPC, generic OAuth 2.1
-│  ├─ cli/           Typer commands and plain/JSON renderers
+│  ├─ cli/           Typer command modules and plain/JSON renderers
 │  ├─ sandbox.py     Docker/bubblewrap command sandbox
 │  ├─ acp.py         Agent Client Protocol stdio bridge
 │  ├─ hooks.py       local hook runner
@@ -180,7 +182,10 @@ built on ordinary child sessions and the normal permission policy:
 1. **Launch.** The lead session starts a child through `task` or a `team`
    `spawn`. Launch authorization matches the child's effective tools (`read`,
    `bash`, or `write`). Read-only tasks can run together in a `tasks` batch;
-   `team` spawn is available from the lead session only.
+   batch tasks beyond `[subagents].max_concurrency` wait in FIFO order,
+   announce themselves with `subagent.queued`, and appear as `pending` agent
+   tasks until a slot frees and `subagent.start` fires. `team` spawn is
+   available from the lead session only.
 2. **Child session.** Each child is a session row with `parent_session_id`,
    `subagent`, and `depth = 1`, its own tool allowlist, checkpoints and nested
    subagents disabled, `[subagents]` step and allowance limits, and the
@@ -204,6 +209,40 @@ built on ordinary child sessions and the normal permission policy:
    dependency layers with per-step `read_only` or `worktree` isolation, roles,
    and limits. It is a CLI batch runner over the same `AgentLoop` and session
    store, not a second runtime.
+7. **Structured plans.** `task` with a structured `plan` validates 1–32 tasks
+   before dispatch. Each task supplies an id, title, description, objective,
+   prompt, completion criteria, in-scope and out-of-scope paths, context, agent
+   type, dependencies, and report format, plus optional isolation (`shared` or
+   `worktree`), `permission_mode` (`read`, `write`, or `bash`), a narrower
+   `allowed_tools` subset, and `context_mode` (`fresh` or `fork`). Plan launch
+   authorizes as the highest capability required by any task.
+8. **Scheduling.** `TaskCoordinator` runs a plan with bounded concurrency
+   (`[subagents].max_concurrency`, default 3, range 1–16). Dependencies are
+   satisfied only by completed tasks; a failed or cancelled dependency cancels
+   its dependents while unrelated siblings continue. Tasks with overlapping
+   write scopes are serialized through conflict predecessors. Dependency
+   reports fed into a dependent child's prompt are bounded (4,000 characters
+   per dependency, 12,000 total). Worktree-isolated tasks create a session
+   worktree named `task-<id>`.
+9. **Forked context.** `context_mode = "fork"` seeds a child session with a
+   filtered copy of the parent transcript (at most 40 messages and 16,000
+   characters, dropping system messages, reasoning, attachments, raw tool
+   arguments, and orphaned or incomplete tool pairs, and truncating long
+   entries and tool results). Forked history is context data, not system
+   instruction; `fresh` remains the default.
+10. **Task runtime.** The daemon records task rows in the `tasks` SQLite table
+    (capped at 200 per session) and owns their lifecycle: `pending`,
+    `running`, and terminal `completed`, `failed`, or `cancelled`. It publishes
+    `task.created`, `task.started`, `task.progress`, `task.output`,
+    `task.permission_required`, `task.completed`, `task.failed`, and
+    `task.cancelled` on the parent session's SSE stream. Shell output is stored
+    under `~/.siwah/task-outputs/` up to 2,000,000 bytes per task with a
+    4,000-character preview and output events throttled to at most one every
+    0.25 seconds; agent task output resolves to the child session's latest
+    assistant message. Output can be paged through the daemon API up to
+    1,000,000 characters per request. Background agent tasks and shell tasks
+    can be cancelled, and cancellation is reported only after the daemon
+    confirms a terminal state.
 
 Built-in subagents are `explore`, `plan`, `review`, and `verification`
 (read-only; `verification` also has `verify` and `bash` under the normal
@@ -211,6 +250,26 @@ permission and sandbox policy), plus `general` for implementation. Custom
 subagents load from `~/.siwah/harness/subagents/`, project
 `.siwah/subagents/`, and plugins; project entries override global entries with
 the same name.
+
+## Buddy companion (optional)
+
+Buddy is a daemon-owned, read-only companion, disabled by default. It is not a
+second runtime or an autonomous agent:
+
+- Settings come from `[buddy]` and optional `[roles].buddy` in the harness
+  config, loaded without rewriting the file (`enabled`, `visible`,
+  `notifications`, `muted`, `notification_frequency`, `style`, and `role`).
+- `POST /v1/sessions/{id}/buddy` builds a bounded prompt from workspace and
+  session identity, recent conversation excerpts, optional selected context,
+  bounded history, and the question, then calls the existing provider router
+  with no tools and a read-only contract.
+- It does not persist turns, create sessions, mutate messages, inspect files,
+  or request permissions. Provider and configuration errors are redacted and
+  reported without leaking secrets.
+- The TUI renders Buddy as a static pixel hornbill (never animated), offers
+  `Alt+H` to copy a delimited advice brief into the composer (never sends or
+  applies it), and emits optional local notifications only when enabled,
+  unmuted, and the user is not typing or inside a dialog.
 
 ## Provider layer
 
@@ -239,10 +298,11 @@ Design rules:
 
 | Path | Contents |
 |---|---|
-| `~/.siwah/state.db` | SQLite sessions, messages, tool calls, traces, usage |
+| `~/.siwah/state.db` | SQLite sessions, messages, tool calls, tasks, traces, usage |
 | `~/.siwah/trajectories/` | JSONL trajectory sidecars |
 | `~/.siwah/checkpoints/<session-id>/` | Shadow git snapshots per session |
 | `~/.siwah/tool_outputs/<session>/` | Offloaded tool output |
+| `~/.siwah/task-outputs/` | Bounded shell task output files |
 | `~/.siwah/harness/` | Git-backed editable harness |
 | `~/.siwah/audit.jsonl` | Hash-chained audit events |
 | `~/.siwah/runtime.json` | Current daemon endpoint and token |
@@ -291,9 +351,13 @@ elsewhere. See [Security](SECURITY.md).
 
 The tool layer also authorizes team mutations as write requests and serializes
 team board read-modify-write with a cross-process file lock; MCP discovery
-actions that contact a server require network permission first. When a command
-sandbox is configured, `execute_code` refuses to run and background commands
-fail closed rather than falling back to the host.
+actions that contact a server require network permission first. Task plans
+authorize as the highest capability (`read`, `bash`, or `write`) required by
+any task in the plan; child tool calls still pass through their own permission
+checks, and forwarded child permission or question requests resolve only
+through the parent session. Buddy has no tools and cannot request permission.
+When a command sandbox is configured, `execute_code` refuses to run and
+background commands fail closed rather than falling back to the host.
 
 ## Kernel, supervisor, and rollback
 
@@ -324,6 +388,13 @@ code.
 The TUI is a TypeScript client built with OpenTUI and Solid. It can run as a
 compiled binary or from Bun source with `--conditions=browser`. It consumes only
 the generated API client and does not hand-write HTTP calls.
+
+The default `next` document layout centers a bounded shell (content width up to
+132 columns, dock up to 136) and offers `/tasks` for the daemon activity
+inspector (task list and detail, paged output, child transcripts, and confirmed
+cancellation) and `/buddy` for the optional read-only companion dialog. Both
+rely only on the daemon API; local dialog state is cleared across session and
+snapshot boundaries.
 
 The launcher searches for the binary in this order:
 
@@ -366,9 +437,19 @@ If no binary and no Bun source are available, `siwah` exits with a clear message
 - Declarative parallel workflows remain CLI batch workflows (`siwah workflow`);
   this architecture does not add an interactive workflow runtime or change
   workflow semantics.
-- A persistent companion persona (“Buddy”) is a later enhancement and is not
-  implemented. If added, it should be an ordinary session or subagent profile
-  using the existing daemon session architecture and permission policy, not a
-  second runtime.
+- Buddy is optional, disabled by default, and stateless: it gives read-only
+  advice through the main provider router without tools and does not persist
+  its own turns or act on the workspace. "Hand off to main agent" only copies
+  a bounded brief into the composer. Buddy notifications are client-side TUI
+  notices, not daemon events, and are suppressed while disabled, muted, or the
+  user is interacting.
+- Task records live in the daemon database and task output files beside it;
+  background shell jobs and cancellable agent tasks remain process-local and do
+  not survive a daemon restart. Task plans are single-level (children cannot
+  launch further children), and only background agent tasks and shell tasks
+  can be cancelled. Task output is bounded to 2,000,000 bytes per task and
+  previews to 4,000 characters; task records are capped at 200 per session.
+  The TUI activity inspector loads up to 100 recent tasks per reload and pages
+  task output up to 1,000,000 characters.
 - State is not encrypted at rest. Use full-disk encryption and appropriate file
   permissions if that matters for your threat model.

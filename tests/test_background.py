@@ -194,6 +194,9 @@ async def test_background_result_starts_a_continuation_run(
 async def test_background_task_tool_runs_while_the_parent_continues(
     config: Config, store: Store, sample_repo: Path
 ):
+    # Launching a shell-capable specialist asks for approval under auto-edit.
+    config.permissions.mode = "yolo"
+
     class FlowAdapter(ScriptedAdapter):
         def __init__(self, provider_config):
             super().__init__([], provider_config)

@@ -58,6 +58,7 @@ class BackgroundReview:
         emit: EventSink,
         permission_resolver: Callable[[PermissionRequest, str], Awaitable[Approval]] | None = None,
         track_background: BackgroundTracker | None = None,
+        track_child: Callable[[str, Any], None] | None = None,
         task_budget: TaskBudget | None = None,
     ) -> None:
         self.config = config
@@ -68,6 +69,7 @@ class BackgroundReview:
         self.emit = emit
         self.permission_resolver = permission_resolver
         self.track_background = track_background
+        self.track_child = track_child
         self.task_budget = task_budget
 
     async def start(self, prompt: str) -> None:
@@ -92,6 +94,7 @@ class BackgroundReview:
             permission_resolver=self.permission_resolver,
             background_sink=None,
             track_background=self.track_background,
+            track_child=self.track_child,
             task_budget=self.task_budget,
         )
         await manager.run(

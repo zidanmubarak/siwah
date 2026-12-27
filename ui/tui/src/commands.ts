@@ -55,6 +55,14 @@ export const commands: Command[] = [
   { name: "/mcp", description: "List MCP servers and reconnect one" },
   { name: "/agents", description: "Show the team task board and members" },
   {
+    name: "/tasks",
+    description: "Inspect background agents and shell tasks, progress, output, and stop",
+  },
+  {
+    name: "/buddy",
+    description: "Ask the read-only Buddy companion for a second opinion",
+  },
+  {
     name: "/update",
     description: "Check GitHub and install a newer siwah version",
   },
@@ -198,7 +206,7 @@ Sessions
 
 Panels
   /sessions /models /cost /checkpoints
-  /skills /memory /mcp /agents /connect /doctor /theme
+  /skills /memory /mcp /agents /tasks /buddy /connect /doctor /theme
 
 Layout
   tui.json layout         next (default) or classic

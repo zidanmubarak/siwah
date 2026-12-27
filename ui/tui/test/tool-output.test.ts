@@ -3,7 +3,12 @@ import type { EventEnvelope } from "../src/api/client"
 import { hydrateMessages, TuiStore } from "../src/state"
 import { boundTail, createTerminalStreamSanitizer, sanitizeTerminalText } from "../src/terminalText"
 import { terminalStatus } from "../src/ui/terminalTool"
-import { formatToolOutput, MAX_LIVE_PROGRESS_CHARS } from "../src/ui/toolOutput"
+import {
+  dedupeToolErrorOutput,
+  formatToolOutput,
+  MAX_LIVE_PROGRESS_CHARS,
+  stripReadFileLineNumbers,
+} from "../src/ui/toolOutput"
 
 type Internals = { handleEvent: (event: Partial<EventEnvelope>) => void }
 const internal = (store: TuiStore) => store as unknown as Internals
@@ -108,6 +113,44 @@ test("tool.progress sanitizes escape sequences split across events per tool", ()
   const tools = store.messages()[0]?.toolCalls ?? []
   expect(tools.find((tool) => tool.id === "call-a")?.output).toBe("ared")
   expect(tools.find((tool) => tool.id === "call-b")?.output).toBe("blinkdone")
+})
+
+test("read_file output strips backend line numbers and preserves offset start", () => {
+  expect(stripReadFileLineNumbers(["    1  def add(a, b):", "    2      return a - b"])).toEqual({
+    lines: ["def add(a, b):", "    return a - b"],
+    start: 1,
+    stripped: true,
+  })
+  expect(stripReadFileLineNumbers(["   41  x = 1", "   42  y = 2"])).toEqual({
+    lines: ["x = 1", "y = 2"],
+    start: 41,
+    stripped: true,
+  })
+  const fallback = ["    1  x", "no number"]
+  expect(stripReadFileLineNumbers(fallback)).toEqual({
+    lines: fallback,
+    start: 1,
+    stripped: false,
+  })
+  const placeholder = ["(empty or offset beyond end of file)"]
+  expect(stripReadFileLineNumbers(placeholder)).toEqual({
+    lines: placeholder,
+    start: 1,
+    stripped: false,
+  })
+  expect(stripReadFileLineNumbers([])).toEqual({ lines: [], start: 1, stripped: false })
+})
+
+test("failed tool results deduplicate repeated error output without hiding distinct details", () => {
+  expect(dedupeToolErrorOutput("boom", "boom")).toEqual({ error: "", output: "boom" })
+  expect(dedupeToolErrorOutput("boom", "prefix boom suffix")).toEqual({
+    error: "",
+    output: "prefix boom suffix",
+  })
+  expect(dedupeToolErrorOutput("boom detail", "boom")).toEqual({ error: "boom detail", output: "" })
+  expect(dedupeToolErrorOutput("boom", "log line")).toEqual({ error: "boom", output: "log line" })
+  expect(dedupeToolErrorOutput("", "log line")).toEqual({ error: "", output: "log line" })
+  expect(dedupeToolErrorOutput("boom", "   ")).toEqual({ error: "boom", output: "   " })
 })
 
 test("tool status glyphs are distinct", () => {

@@ -108,6 +108,61 @@ export function overlayBorderColor(theme: Theme): string {
   return "#888888"
 }
 
+/**
+ * Scrim painted behind overlays. Only color-capable themes dim the background;
+ * monochrome and terminal-default themes keep it unchanged.
+ */
+export function overlayScrim(theme: Theme, opacity = 0.72): RGBA | undefined {
+  if (process.env.NO_COLOR !== undefined) return undefined
+  if (theme.name === "mono" || isTerminalDefaultTheme(theme)) return undefined
+  const color = theme.background
+  if (typeof color !== "string" || color === "transparent") return undefined
+  const scrim = RGBA.fromHex(color)
+  scrim.a = opacity
+  return scrim
+}
+
+/** Palette roles by intent so the next layout does not consume raw color keys. */
+export type SemanticTokens = {
+  background: ThemeColor
+  surface: ThemeColor
+  surfaceElevated: ThemeColor
+  borderSubtle: ThemeColor
+  borderActive: ThemeColor
+  textPrimary: ThemeColor
+  textSecondary: ThemeColor
+  textTertiary: ThemeColor
+  accent: ThemeColor
+  accentAlt: ThemeColor
+  success: ThemeColor
+  warning: ThemeColor
+  error: ThemeColor
+  selection: ThemeColor
+  onAccent: ThemeColor
+  onWarning: ThemeColor
+}
+
+export function semanticTokens(theme: Theme): SemanticTokens {
+  return {
+    background: theme.background,
+    surface: theme.panel,
+    surfaceElevated: theme.panelAlt,
+    borderSubtle: theme.border,
+    borderActive: theme.borderFocus,
+    textPrimary: theme.text,
+    textSecondary: theme.muted,
+    textTertiary: theme.dim,
+    accent: theme.accent,
+    accentAlt: theme.accentAlt,
+    success: theme.success,
+    warning: theme.warning,
+    error: theme.error,
+    selection: theme.selection,
+    onAccent: theme.onAccent,
+    onWarning: theme.onWarning,
+  }
+}
+
 const themes: Record<BuiltinThemeName, Theme> = {
   "siwah-dark": {
     name: "siwah-dark",

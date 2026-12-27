@@ -3,7 +3,7 @@ import { createContext, useContext } from "solid-js"
 
 import type { TuiLayout } from "../config"
 import type { TuiStore } from "../state"
-import type { Theme } from "../theme"
+import { type SemanticTokens, semanticTokens, type Theme } from "../theme"
 
 export const StoreContext = createContext<TuiStore>()
 export const ThemeContext = createContext<Theme>()
@@ -44,4 +44,12 @@ export function useTheme(): Theme {
   const theme = useContext(ThemeContext) ?? fallbackTheme
   if (!theme) throw new Error("ThemeContext is missing")
   return theme
+}
+
+/** Semantic tokens read through the live theme so theme switches stay reactive. */
+export function useTokens(): SemanticTokens {
+  const theme = useTheme()
+  return new Proxy({} as SemanticTokens, {
+    get: (_target, key) => Reflect.get(semanticTokens(theme), key),
+  })
 }

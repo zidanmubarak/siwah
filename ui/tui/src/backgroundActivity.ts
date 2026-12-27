@@ -9,9 +9,12 @@ function clean(value: string): string {
 }
 
 function actorLabel(name: string, description?: string, activity?: string): string {
-  const primary = clean(name) || "background"
-  const detail = clean(description ?? "") || clean(activity ?? "")
-  return detail ? `${primary} · ${detail}` : primary
+  const parts = [clean(name) || "background"]
+  const detail = clean(description ?? "")
+  const state = clean(activity ?? "")
+  if (detail) parts.push(detail)
+  if (state && state !== detail) parts.push(state)
+  return parts.join(" · ")
 }
 
 function jobLabel(name: string, summary: string): string {

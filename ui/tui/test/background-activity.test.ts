@@ -116,7 +116,7 @@ test("background work summary counts running jobs and children under ok tools", 
   )
   expect(summary?.count).toBe(2)
   expect(summary?.label).toContain("2 background tasks")
-  expect(summary?.label).toContain("explore · Inspect parser")
+  expect(summary?.label).toContain("explore · Inspect parser · read_file")
 })
 
 test("background work summary ignores finished work and includes running actors", () => {
@@ -158,7 +158,7 @@ test("background work summary ignores finished work and includes running actors"
   )
   expect(summary?.count).toBe(2)
   expect(summary?.label).toContain("2 background tasks")
-  expect(summary?.label).toContain("explore · Inspect parser")
+  expect(summary?.label).toContain("explore · Inspect parser · read_file")
 })
 
 test("completed run.end keeps background jobs and children visible while idle", () => {

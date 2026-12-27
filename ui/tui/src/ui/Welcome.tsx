@@ -1,6 +1,8 @@
 import { TextAttributes } from "@opentui/core"
-import { Show } from "solid-js"
-import { useDimensions, useStore, useTheme } from "./context"
+import { For, Show } from "solid-js"
+import { buddyVisualState } from "../buddy"
+import { clipCells } from "../util"
+import { useDimensions, useStore, useTheme, useTokens } from "./context"
 import { Logo } from "./Logo"
 import { welcomeGeometry, welcomeSetup } from "./welcomeLayout"
 
@@ -52,9 +54,45 @@ export function UpdateNotice(props: { spaced?: boolean } = {}) {
   )
 }
 
-export function Welcome(props: { animated?: boolean; zen?: boolean } = {}) {
+/** Up to three static shortcuts inside the welcome body; hidden when space is short. */
+function WelcomeHints() {
+  const store = useStore()
+  const tokens = useTokens()
+  const dimensions = useDimensions()
+  const geometry = () => welcomeGeometry(dimensions().width, dimensions().height)
+  const hints = [
+    ["/help", "commands"],
+    ["/tasks", "activity"],
+    ["/review", "changes"],
+  ] as const
+  return (
+    <Show when={geometry().showExtras && !store.runtimeError()}>
+      <box
+        flexDirection="row"
+        flexWrap="wrap"
+        justifyContent="center"
+        gap={2}
+        paddingX={2}
+        width="100%"
+        flexShrink={0}
+      >
+        <For each={hints}>
+          {([command, label]) => (
+            <text wrapMode="none">
+              <span style={{ fg: tokens.accent }}>{command}</span>
+              <span style={{ fg: tokens.textTertiary }}>{` ${label}`}</span>
+            </text>
+          )}
+        </For>
+      </box>
+    </Show>
+  )
+}
+
+export function Welcome(props: { animated?: boolean; zen?: boolean; next?: boolean } = {}) {
   const store = useStore()
   const theme = useTheme()
+  const tokens = useTokens()
   const dimensions = useDimensions()
   const geometry = () => welcomeGeometry(dimensions().width, dimensions().height)
   const compact = () => geometry().compact || Boolean(store.permission())
@@ -65,6 +103,24 @@ export function Welcome(props: { animated?: boolean; zen?: boolean } = {}) {
       store.auth()?.providers ?? null,
       store.projectSessions().length > 0,
     )
+  }
+  const buddy = () => {
+    const status = store.buddyStatus()
+    return status.enabled && status.visible && geometry().showExtras && !store.runtimeError()
+  }
+  const buddyVisual = () =>
+    buddyVisualState({
+      enabled: store.buddyStatus().enabled,
+      muted: store.buddyStatus().muted,
+      submitting: store.buddySubmitting(),
+      error: Boolean(store.buddyError()),
+      turns: store.buddyTurns().length,
+    })
+  const meta = () => {
+    if (!props.next || !geometry().showMeta || store.runtimeError()) return ""
+    const version = store.meta()?.version?.trim()
+    if (!version) return ""
+    return clipCells(version.startsWith("v") ? version : `v${version}`, geometry().width)
   }
 
   return (
@@ -86,7 +142,13 @@ export function Welcome(props: { animated?: boolean; zen?: boolean } = {}) {
         animated={props.animated}
         vertical={props.zen}
         hideMark={props.zen && !geometry().showMark}
+        uppercase={props.next}
       />
+      <Show when={meta()}>
+        <text fg={tokens.textTertiary} wrapMode="none">
+          {meta()}
+        </text>
+      </Show>
       <Show when={action()}>
         {(item) => (
           <box
@@ -105,6 +167,34 @@ export function Welcome(props: { animated?: boolean; zen?: boolean } = {}) {
             </text>
           </box>
         )}
+      </Show>
+
+      <Show when={buddy()}>
+        <box
+          flexDirection="row"
+          alignItems="center"
+          gap={1}
+          onMouseDown={(event) => {
+            event.stopPropagation()
+            if (event.button === 0 && !store.dialog()) store.openDialog({ type: "buddy" })
+          }}
+        >
+          <text fg={theme.accent} wrapMode="none">
+            /buddy
+          </text>
+          <text fg={theme.muted} wrapMode="none">
+            read-only companion
+          </text>
+          <Show when={props.next}>
+            <text fg={tokens.textSecondary} wrapMode="none">
+              {`${buddyVisual().symbol} ${buddyVisual().label}`}
+            </text>
+          </Show>
+        </box>
+      </Show>
+
+      <Show when={props.next}>
+        <WelcomeHints />
       </Show>
 
       <Show when={!props.zen}>

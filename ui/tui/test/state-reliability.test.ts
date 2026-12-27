@@ -279,6 +279,98 @@ test("reentrant permission decisions submit only once", async () => {
   await first
 })
 
+test("concurrent permission requests queue FIFO and keep child attribution", async () => {
+  const decisions: Array<[string, string]> = []
+  const store = ready({
+    decidePermission: async (_sessionId: string, requestId: string, decision: string) => {
+      decisions.push([requestId, decision])
+    },
+  })
+  const request = (requestId: string, subagent: string, sessionId: string) => ({
+    request_id: requestId,
+    tool: "bash",
+    kind: "bash",
+    preview: `Run ${requestId}`,
+    choices: ["once", "deny"],
+    subagent,
+    session_id: sessionId,
+    task_call_id: "delegate",
+  })
+  event(store, 1, "permission.request", request("first", "explore", "child-1"))
+  event(store, 2, "permission.request", request("second", "review", "child-2"))
+  event(store, 3, "permission.request", request("second", "review", "child-2"))
+  event(store, 4, "permission.request", request("third", "plan", "child-3"))
+  expect(store.permission()).toMatchObject({ requestId: "first", subagent: "explore" })
+  expect(store.permissionQueue().map((item) => item.requestId)).toEqual(["second", "third"])
+  await store.resolvePermission("once")
+  expect(decisions).toEqual([["first", "once"]])
+  expect(store.permission()).toMatchObject({ requestId: "second", subagent: "review" })
+  await store.resolvePermission("deny")
+  expect(store.permission()).toMatchObject({ requestId: "third", subagent: "plan" })
+  await store.resolvePermission("once")
+  expect(store.permission()).toBeNull()
+  expect(store.permissionQueue()).toEqual([])
+  expect(decisions).toEqual([
+    ["first", "once"],
+    ["second", "deny"],
+    ["third", "once"],
+  ])
+})
+
+test("out-of-order permission resolution removes only the queued request", () => {
+  const store = ready()
+  const request = (requestId: string) => ({ request_id: requestId, choices: ["once", "deny"] })
+  event(store, 1, "permission.request", request("first"))
+  event(store, 2, "permission.request", request("second"))
+  event(store, 3, "permission.request", request("third"))
+  event(store, 4, "permission.resolved", { request_id: "unknown" })
+  event(store, 5, "permission.resolved", { request_id: "third" })
+  expect(store.permission()?.requestId).toBe("first")
+  expect(store.permissionQueue().map((item) => item.requestId)).toEqual(["second"])
+  event(store, 6, "permission.resolved", { request_id: "first" })
+  expect(store.permission()?.requestId).toBe("second")
+  expect(store.permissionQueue()).toEqual([])
+  event(store, 7, "permission.resolved", { request_id: "second" })
+  expect(store.permission()).toBeNull()
+})
+
+test("session changes and run completion clear queued permission requests", async () => {
+  const store = ready()
+  event(store, 1, "permission.request", { request_id: "first", choices: ["once"] })
+  event(store, 2, "permission.request", { request_id: "second", choices: ["once"] })
+  expect(store.permissionQueue()).toHaveLength(1)
+  await store.openSession("b")
+  expect(store.permission()).toBeNull()
+  expect(store.permissionQueue()).toEqual([])
+  event(store, 3, "permission.request", { request_id: "third", choices: ["once"] })
+  event(store, 4, "permission.request", { request_id: "fourth", choices: ["once"] })
+  expect(store.permissionQueue()).toHaveLength(1)
+  event(store, 5, "run.end", { reason: "completed" })
+  expect(store.permission()).toBeNull()
+  expect(store.permissionQueue()).toEqual([])
+})
+
+test("shell approval fallback queues behind an active permission request", async () => {
+  const decisions: string[] = []
+  const store = ready({
+    shell: async () => {
+      throw new ApiError("approval needed", 409, "permission_required")
+    },
+    decidePermission: async (_sessionId: string, requestId: string) => {
+      decisions.push(requestId)
+    },
+  })
+  event(store, 1, "permission.request", { request_id: "head", choices: ["once", "deny"] })
+  await store.runShell("echo hi")
+  expect(store.permission()?.requestId).toBe("head")
+  expect(store.permissionQueue()).toHaveLength(1)
+  expect(store.permissionQueue()[0]?.shellCommand).toBe("echo hi")
+  await store.resolvePermission("once")
+  expect(decisions).toEqual(["head"])
+  expect(store.permission()?.shellCommand).toBe("echo hi")
+  expect(store.permissionQueue()).toEqual([])
+})
+
 test("late usage cannot overwrite the newly selected session", async () => {
   const response = deferred<Usage>()
   const store = ready({ usage: (id: string) => (id === "a" ? response.promise : usage(2)) })
@@ -591,6 +683,126 @@ test("subagent events carry descriptions, start order, and readable traces", () 
   })
   expect(child()?.trace?.length).toBeLessThanOrEqual(ACTOR_TRACE_LIMIT)
   expect(child()?.trace?.endsWith("last-chunk")).toBe(true)
+})
+
+test("queued subagent shows waiting state until start and settles when cancelled", () => {
+  const store = ready()
+  event(store, 1, "message.start", { message_id: "m", role: "assistant" })
+  event(store, 2, "tool.start", { message_id: "m", tool_call_id: "delegate", name: "task" })
+  event(store, 3, "subagent.queued", {
+    task_call_id: "delegate",
+    session_id: "child-q",
+    subagent: "explore",
+    description: "Inspect parser",
+    background: false,
+  })
+  const child = () => store.messages()[0]?.toolCalls[0]?.children?.[0]
+  expect(child()).toMatchObject({
+    id: "child-q",
+    status: "running",
+    activity: "Queued",
+    description: "Inspect parser",
+    startSeq: 3,
+  })
+  expect(child()?.trace).toBe("[queued] Inspect parser\n")
+  event(store, 4, "subagent.start", {
+    task_call_id: "delegate",
+    session_id: "child-q",
+    subagent: "explore",
+    description: "Inspect parser",
+    background: false,
+  })
+  expect(child()?.activity).toBe("Starting")
+  expect(child()?.status).toBe("running")
+  expect(child()?.trace).toBe("[queued] Inspect parser\n[start] Inspect parser\n")
+  event(store, 5, "subagent.end", {
+    task_call_id: "delegate",
+    session_id: "child-q",
+    subagent: "explore",
+    status: "cancelled",
+  })
+  expect(child()?.status).toBe("cancelled")
+  expect(child()?.activity).toBe("Cancelled")
+})
+
+test("queued unlinked subagent stays visible as a background actor", () => {
+  const store = ready()
+  event(store, 1, "subagent.queued", {
+    task_call_id: null,
+    session_id: "review-q",
+    subagent: "review",
+    description: "Background audit",
+    background: true,
+  })
+  expect(store.backgroundActors()).toMatchObject([
+    {
+      id: "review-q",
+      status: "running",
+      activity: "Queued",
+      name: "review",
+      description: "Background audit",
+      startSeq: 1,
+    },
+  ])
+  expect(store.backgroundActors()[0]?.trace).toBe("[queued] Background audit\n")
+  event(store, 2, "subagent.start", {
+    task_call_id: null,
+    session_id: "review-q",
+    subagent: "review",
+    description: "Background audit",
+    background: true,
+  })
+  expect(store.backgroundActors()[0]?.activity).toBe("Starting")
+  event(store, 3, "subagent.end", {
+    task_call_id: null,
+    session_id: "review-q",
+    subagent: "review",
+    status: "cancelled",
+  })
+  expect(store.backgroundActors()).toMatchObject([
+    { id: "review-q", status: "cancelled", activity: "Cancelled" },
+  ])
+})
+
+test("opening a session restores queued subagent activity from tool_activity", async () => {
+  const linked = {
+    task_call_id: "delegate",
+    session_id: "child-q",
+    subagent: "explore",
+    description: "Inspect parser",
+    start_seq: 3,
+  }
+  const store = ready({
+    session: async () =>
+      session("a", {
+        metadata: {
+          tool_activity: [
+            {
+              seq: 4,
+              type: "subagent.queued",
+              data: { ...linked, trace: "[queued] Inspect parser\n", events: [] },
+            },
+          ],
+        },
+      }),
+    messages: async () => ({
+      messages: [
+        {
+          id: "answer",
+          role: "assistant",
+          content: "",
+          created_at: "",
+          tool_calls: [{ id: "delegate", name: "task", arguments: {} }],
+          tool_outputs: { delegate: "queued" },
+        },
+      ],
+    }),
+  })
+  await store.openSession("a")
+  const child = store.messages()[0]?.toolCalls[0]?.children?.[0]
+  expect(child?.activity).toBe("Queued")
+  expect(child?.trace).toBe("[queued] Inspect parser\n")
+  expect(child?.startSeq).toBe(3)
 })
 
 test("unlinked subagent events update background actors instead of being dropped", () => {

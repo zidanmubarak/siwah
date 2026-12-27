@@ -2,7 +2,7 @@
 
 exports[`next layout removes the top bar and renders user prompts as cards: next-conversation-100x32 1`] = `
 "                                                                                                    
-   › Fix the cancellation path so a pending approval leaves no dangling tool call.                  
+  › Fix the cancellation path so a pending approval leaves no dangling tool call.                   
                                                                                                     
   The loop persists the assistant tool call before dispatch. Cancellation must settle every         
   unrecorded call.                                                                                  
@@ -25,20 +25,20 @@ exports[`next layout removes the top bar and renders user prompts as cards: next
                                                                                                     
                                                                                                     
                                                                                                     
-                                                                                                    
-                                                                                                    
-                                                                                                    
-     › Ask anything about your code…                                                                
-                                                                                                    
-      build  · mock/model-a · ask                                               tab switch mode     
-                                                                                                    
-  ctx ░░░░░░░░░░ — · effort auto                                                             siwah  
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────╮  
+  │                                                                                              │  
+  │   › Ask anything about your code…                                                            │  
+  │                                                                                              │  
+  │    build  · mock/model-a · ask                                             tab switch mode   │  
+  │                                                                                              │  
+  ╰──────────────────────────────────────────────────────────────────────────────────────────────╯  
+  ctx — · effort auto                                                                        siwah  
 "
 `;
 
 exports[`next layout keeps tool cards outside the assistant rule: next-tools-120x34 1`] = `
 "                                                                                                                        
-   › Fix the cancellation path so a pending approval leaves no dangling tool call.                                      
+  › Fix the cancellation path so a pending approval leaves no dangling tool call.                                       
                                                                                                                         
   I found the subtraction bug.                                                                                          
                                                                                                                         
@@ -63,14 +63,14 @@ exports[`next layout keeps tool cards outside the assistant rule: next-tools-120
                                                                                                                         
                                                                                                                         
                                                                                                                         
-                                                                                                                        
-                                                                                                                        
-                                                                                                                        
-     › Ask anything about your code…                                                                                    
-                                                                                                                        
-      build  · mock/model-a · ask                                                                   tab switch mode     
-                                                                                                                        
-  ctx ░░░░░░░░░░░░░░░░ — · effort auto                                                                           siwah  
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮  
+  │                                                                                                                  │  
+  │   › Ask anything about your code…                                                                                │  
+  │                                                                                                                  │  
+  │    build  · mock/model-a · ask                                                                 tab switch mode   │  
+  │                                                                                                                  │  
+  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯  
+  ctx — · effort auto                                                                                            siwah  
 "
 `;
 
@@ -99,20 +99,20 @@ exports[`next layout renders a mermaid fence as diagram art: next-mermaid-100x32
                                                                                                     
                                                                                                     
                                                                                                     
-                                                                                                    
-                                                                                                    
-                                                                                                    
-     › Ask anything about your code…                                                                
-                                                                                                    
-      build  · mock/model-a · ask                                               tab switch mode     
-                                                                                                    
-  ctx ░░░░░░░░░░ — · effort auto                                                             siwah  
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────╮  
+  │                                                                                              │  
+  │   › Ask anything about your code…                                                            │  
+  │                                                                                              │  
+  │    build  · mock/model-a · ask                                             tab switch mode   │  
+  │                                                                                              │  
+  ╰──────────────────────────────────────────────────────────────────────────────────────────────╯  
+  ctx — · effort auto                                                                        siwah  
 "
 `;
 
 exports[`next layout places permission in the transcript and styles the help modal: next-inline-permission-100x30 1`] = `
 "                                                                                                    
-   › Fix the cancellation path so a pending approval leaves no dangling tool call.                  
+  › Fix the cancellation path so a pending approval leaves no dangling tool call.                   
                                                                                                     
   The loop persists the assistant tool call before dispatch. Cancellation must settle every         
   unrecorded call.                                                                                  
@@ -140,16 +140,16 @@ exports[`next layout places permission in the transcript and styles the help mod
     Enter allow once · Esc deny                                                                     
                                                                                                     
                                                                                                     
-  ctx ░░░░░░░░░░ — · effort auto                                                             siwah  
+  ctx — · effort auto                                                                        siwah  
 "
 `;
 
 exports[`next layout places permission in the transcript and styles the help modal: next-help-modal-100x30 1`] = `
 "                                                                                                    
-                                                                                                    
+  › Fix the cancellation path so a pending approval leaves no dangling tool call.                   
          ╭────────────────────────────────────────────────────────────────────────────────╮         
-         │  help                                                                   esc ×  │         
-         │                                                                                │         
+  The loo│  help                                                                   esc ×  │         
+  unrecor│                                                                                │         
          │  siwah TUI                                                                     │         
          │                                                                                │         
          │  Prompt                                                                        │         
@@ -167,13 +167,13 @@ exports[`next layout places permission in the transcript and styles the help mod
          │    /init          agent reads the repo and updates AGENTS.md                   │         
          │    /changes       review latest turn diffs (use workspace for Git changes)     │         
          │    /review        review uncommitted changes, a commit, branch, or PR          │         
-         │    /permissions   cycle ask -> auto-edit -> yolo (AUTO badge in yolo)          │         
-         │    /reasoning     show or hide model reasoning                                 │         
-         │    /context       break down the current context window                        │         
-         │    /summary       summarize the current conversation branch                    │         
-         │    /update        check GitHub and install a newer version                     │         
-         ╰────────────────────────────────────────────────────────────────────────────────╯         
-                                                                                                    
-                                                                                                    
+  ╭──────│    /permissions   cycle ask -> auto-edit -> yolo (AUTO badge in yolo)          │──────╮  
+  │      │    /reasoning     show or hide model reasoning                                 │      │  
+  │   › A│    /context       break down the current context window                        │      │  
+  │      │    /summary       summarize the current conversation branch                    │      │  
+  │    bu│    /update        check GitHub and install a newer version                     │ode   │  
+  │      ╰────────────────────────────────────────────────────────────────────────────────╯      │  
+  ╰──────────────────────────────────────────────────────────────────────────────────────────────╯  
+  ctx — · effort auto                                                                        siwah  
 "
 `;

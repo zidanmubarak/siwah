@@ -22,6 +22,7 @@ from .shell import captured_argv, captured_spawn_options, shell_argv, terminate_
 
 JobEmitter = Callable[[str, dict[str, Any]], Awaitable[None]]
 JobSink = Callable[["Job"], Awaitable[None]]
+JobOutput = Callable[["Job", str], Awaitable[None]]
 
 _OUTPUT_TAIL_LIMIT = 8_000
 _TERMINAL_ESCAPES = re.compile(
@@ -63,12 +64,14 @@ class JobManager:
         emit: JobEmitter | None = None,
         environment: dict[str, str] | None = None,
         on_complete: JobSink | None = None,
+        on_output: JobOutput | None = None,
     ) -> None:
         self.config = config
         self.cwd = Path(cwd)
         self.emit = emit
         self.environment = environment
         self.on_complete = on_complete
+        self.on_output = on_output
         self.jobs: dict[str, Job] = {}
         self._tasks: set[asyncio.Task[Any]] = set()
 
@@ -139,15 +142,24 @@ class JobManager:
                     break
                 lines = (buffer + chunk).split(b"\n")
                 buffer = lines.pop()
-                for line in lines:
-                    job.output.append(line.decode("utf-8", errors="replace") + "\n")
+                decoded_lines = [line.decode("utf-8", errors="replace") for line in lines]
+                for line in decoded_lines:
+                    job.output.append(line + "\n")
                 job.lines_read += len(lines)
+                if decoded_lines and self.on_output is not None:
+                    text = "".join(line + "\n" for line in decoded_lines)
+                    with contextlib.suppress(Exception):
+                        await self.on_output(job, text)
                 if lines and time.monotonic() - last_progress >= 0.25:
                     last_progress = time.monotonic()
                     await self._publish(sink, "job.progress", job)
             if buffer:
-                job.output.append(buffer.decode("utf-8", errors="replace"))
+                text = buffer.decode("utf-8", errors="replace")
+                job.output.append(text)
                 job.lines_read += 1
+                if self.on_output is not None:
+                    with contextlib.suppress(Exception):
+                        await self.on_output(job, text)
             job.returncode = await job.process.wait()
             if job.status == "running":
                 job.status = (

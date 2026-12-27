@@ -13,11 +13,13 @@ import {
   type TerminalToolStatus,
   terminalAction,
   terminalDuration,
+  terminalFileTarget,
   terminalStatus,
 } from "./terminalTool"
-import { formatToolOutput } from "./toolOutput"
+import { dedupeToolErrorOutput, formatToolOutput, stripReadFileLineNumbers } from "./toolOutput"
 
 const MAX_ACTOR_TOOL_LINES = 200
+const MAX_ACTOR_JOB_LINES = 8
 const MAX_ACTOR_LEGACY_LINES = 200
 
 export function actorTerminalStatus(status: string): TerminalToolStatus {
@@ -110,27 +112,59 @@ function ToolEventView(props: {
   }
   const status = () => terminalStatus(props.event.status)
   const statusColor = () => theme[status().tone]
+  const flatTarget = createMemo(() =>
+    target()
+      .replace(/[\r\n\t]+/g, " ")
+      .replace(/ {2,}/g, " ")
+      .trim(),
+  )
+  const targetMultiline = () => /[\r\n\t]/.test(target())
   const formatted = createMemo(() => formatToolOutput(props.event.output ?? ""))
   const errorText = createMemo(() => sanitizeTerminalText(props.event.error ?? "").trimEnd())
-  const hasError = () => errorText().trim().length > 0
-  const hasOutput = () => formatted().source.trim().length > 0
-  const canExpand = () => hasOutput() || hasError()
+  const failure = createMemo(() => {
+    if (props.event.status !== "error") {
+      return { error: errorText(), output: formatted().source }
+    }
+    return dedupeToolErrorOutput(errorText(), formatted().source)
+  })
+  const hasError = () => failure().error.trim().length > 0
+  const hasOutput = () => failure().output.trim().length > 0
+  const hasDetail = () => hasOutput() || hasError()
   const duration = () => terminalDuration(props.event.durationMs, props.event.status)
-  const metadata = () => {
-    const value = [duration(), canExpand() ? (props.expanded ? "▾" : "▸") : ""]
-      .filter(Boolean)
-      .join(" · ")
-    return clipCells(value, Math.max(0, Math.min(24, props.width - 20)))
-  }
-  const columns = () =>
-    ledgerColumns(
+  const metadataBudget = () => Math.max(0, Math.min(26, props.width - 16))
+  const metadataValue = (chevron: boolean) =>
+    [duration(), chevron ? (props.expanded ? "▾" : "▸") : ""].filter(Boolean).join(" · ")
+  const columnsFor = (chevron: boolean) => {
+    const meta = clipCells(metadataValue(chevron), metadataBudget())
+    return ledgerColumns(
       props.width,
       Bun.stringWidth(displayAction()),
-      metadata() ? Bun.stringWidth(metadata()) + 1 : 0,
+      meta ? Bun.stringWidth(meta) + 1 : 0,
     )
+  }
+  const targetFits = () => {
+    const columns = columnsFor(hasDetail() || targetMultiline())
+    return (
+      clipCells(flatTarget(), columns.target, terminalFileTarget(props.event.name)) === flatTarget()
+    )
+  }
+  const canExpand = () => hasDetail() || targetMultiline() || !targetFits()
+  const metadata = () => clipCells(metadataValue(canExpand()), metadataBudget())
+  const columns = () => columnsFor(canExpand())
   const actionText = () => clipCells(displayAction(), columns().action)
-  const outputLines = createMemo(() => formatted().lines.slice(0, MAX_ACTOR_TOOL_LINES))
-  const totalLines = () => formatted().lines.length
+  const targetText = () =>
+    clipCells(flatTarget(), columns().target, terminalFileTarget(props.event.name))
+  const hiddenTarget = () => targetMultiline() || targetText() !== flatTarget()
+  const readOutput = createMemo(() =>
+    props.event.name === "read_file" ? stripReadFileLineNumbers(formatted().lines) : null,
+  )
+  const displayLines = () => readOutput()?.lines ?? formatted().lines
+  const displaySource = () => {
+    const read = readOutput()
+    return read ? read.lines.join("\n") : formatted().source
+  }
+  const outputLines = createMemo(() => displayLines().slice(0, MAX_ACTOR_TOOL_LINES))
+  const totalLines = () => displayLines().length
   const innerWidth = () => Math.max(1, props.width - 2)
   const isCodeTool = () => props.event.name === "read_file" || props.event.name === "write_file"
   const jsonHeader = () => `output · json · ${lineLabel(totalLines())}`
@@ -180,8 +214,8 @@ function ToolEventView(props: {
         >
           {actionText()}
         </text>
-        <text fg={theme.text} flexGrow={1} flexShrink={1} minWidth={0} wrapMode="word">
-          {target() || " "}
+        <text fg={theme.text} flexGrow={1} flexShrink={1} minWidth={0} wrapMode="none">
+          {targetText() || " "}
         </text>
         <Show when={metadata()}>
           <text fg={theme.dim} wrapMode="none" flexShrink={0}>
@@ -190,17 +224,29 @@ function ToolEventView(props: {
         </Show>
       </box>
       <Show when={props.expanded && canExpand()}>
-        <box flexDirection="column" marginLeft={2} minWidth={0} flexShrink={0}>
+        <box flexDirection="column" minWidth={0} flexShrink={0}>
+          <Show when={hiddenTarget()}>
+            <box flexDirection="column" minWidth={0} paddingX={1}>
+              <text fg={theme.dim} wrapMode="none">
+                {action() === "$" ? "command" : displayAction()}
+              </text>
+              <text fg={theme.text} wrapMode="word">
+                {target().trimEnd() || " "}
+              </text>
+            </box>
+          </Show>
           <Show when={hasError()}>
-            <text fg={theme.error} wrapMode="word">
-              {errorText()}
-            </text>
+            <box paddingX={1} minWidth={0}>
+              <text fg={theme.error} wrapMode="word">
+                {failure().error}
+              </text>
+            </box>
           </Show>
           <Show when={hasOutput()}>
             <Show
               when={formatted().kind === "json" || isCodeTool()}
               fallback={
-                <box flexDirection="column" width="100%" minWidth={0}>
+                <box flexDirection="column" width="100%" minWidth={0} paddingX={1}>
                   <box
                     flexDirection="row"
                     gap={1}
@@ -214,7 +260,7 @@ function ToolEventView(props: {
                         Math.max(1, innerWidth() - 10),
                       )}
                     </text>
-                    <CopyControl source={() => formatted().source} />
+                    <CopyControl source={displaySource} />
                   </box>
                   <Index each={outputLines()}>
                     {(line) => (
@@ -231,14 +277,17 @@ function ToolEventView(props: {
                 language={formatted().kind === "json" ? "json" : fileType(summary())}
                 header={formatted().kind === "json" ? jsonHeader() : undefined}
                 width={innerWidth()}
-                source={formatted().source}
+                source={displaySource()}
+                start={readOutput()?.start}
               />
             </Show>
           </Show>
-          <Show when={totalLines() > MAX_ACTOR_TOOL_LINES}>
-            <text fg={theme.dim} wrapMode="none">
-              {`… ${totalLines() - MAX_ACTOR_TOOL_LINES} lines omitted (display limit ${MAX_ACTOR_TOOL_LINES})`}
-            </text>
+          <Show when={hasOutput() && totalLines() > MAX_ACTOR_TOOL_LINES}>
+            <box paddingX={1}>
+              <text fg={theme.dim} wrapMode="none">
+                {`… ${totalLines() - MAX_ACTOR_TOOL_LINES} lines omitted (display limit ${MAX_ACTOR_TOOL_LINES})`}
+              </text>
+            </box>
           </Show>
         </box>
       </Show>
@@ -272,7 +321,15 @@ function JobEventView(props: { event: Extract<ActorEvent, { kind: "job" }>; widt
   const tail = createMemo(() =>
     sanitizeTerminalText(props.event.outputTail ?? "").replace(/\n+$/, ""),
   )
-  const tailLines = () => (tail() ? tail().split("\n") : [])
+  const tailAll = () => (tail() ? tail().split("\n") : [])
+  const hiddenTail = () => Math.max(0, tailAll().length - MAX_ACTOR_JOB_LINES)
+  const tailLines = () => tailAll().slice(-MAX_ACTOR_JOB_LINES)
+  const tailHeader = () =>
+    hiddenTail() > 0
+      ? `bash · last ${tailLines().length} of ${tailAll().length} lines`
+      : `bash · ${lineLabel(tailAll().length)}`
+  const commandText = () =>
+    clipCells(command(), Math.max(1, props.width - 7 - Bun.stringWidth(metadata())))
   const innerWidth = () => Math.max(1, props.width - 2)
   return (
     <box
@@ -289,8 +346,8 @@ function JobEventView(props: { event: Extract<ActorEvent, { kind: "job" }>; widt
         <text fg={theme.muted} bg={theme.panelAlt} flexShrink={0} wrapMode="none">
           {"job"}
         </text>
-        <text fg={theme.text} flexGrow={1} flexShrink={1} minWidth={0} wrapMode="word">
-          {command() || "background job"}
+        <text fg={theme.text} flexGrow={1} flexShrink={1} minWidth={0} wrapMode="none">
+          {commandText() || "background job"}
         </text>
         <Show when={metadata()}>
           <text fg={theme.dim} flexShrink={0} wrapMode="none">
@@ -299,8 +356,21 @@ function JobEventView(props: { event: Extract<ActorEvent, { kind: "job" }>; widt
         </Show>
       </box>
       <Show when={tailLines().length > 0}>
-        <box flexDirection="column" marginLeft={2} minWidth={0} flexShrink={0}>
-          <CodeBlock lines={tailLines()} language="bash" width={innerWidth()} source={tail()} />
+        <box flexDirection="column" minWidth={0} flexShrink={0}>
+          <Show when={hiddenTail() > 0}>
+            <box paddingX={1}>
+              <text fg={theme.dim} wrapMode="none">
+                {`… ${hiddenTail()} earlier ${hiddenTail() === 1 ? "line" : "lines"}`}
+              </text>
+            </box>
+          </Show>
+          <CodeBlock
+            lines={tailLines()}
+            language="bash"
+            header={tailHeader()}
+            width={innerWidth()}
+            source={tail()}
+          />
         </box>
       </Show>
     </box>

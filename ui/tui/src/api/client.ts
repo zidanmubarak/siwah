@@ -44,9 +44,15 @@ type EffortResponse = Schemas["EffortResponse"]
 export type McpServerStatus = Schemas["McpServerStatus"]
 export type McpStatus = Schemas["McpStatusResponse"]
 export type TeamBoard = Schemas["TeamBoardResponse"]
+export type TaskView = Schemas["TaskView"]
+export type TaskOutput = Schemas["TaskOutputResponse"]
 export type ContextBreakdown = Schemas["ContextBreakdownResponse"]
 export type BranchSummary = Schemas["BranchSummaryResponse"]
 export type MessageAttachment = Schemas["MessageAttachment"]
+export type BuddyStatus = Schemas["BuddyStatus"]
+export type BuddyChatRequest = Schemas["BuddyChatRequest"]
+export type BuddyChatResponse = Schemas["BuddyChatResponse"]
+export type BuddyHistoryItem = Schemas["BuddyHistoryItem"]
 type SessionExport = Schemas["SessionExportResponse"]
 export type ExportFormat = "markdown" | "json" | "jsonl" | "html" | "patch" | "handoff"
 
@@ -248,6 +254,36 @@ export class SiwahApi {
     return this.request<TeamBoard>(`/v1/sessions/${encodeURIComponent(sessionId)}/team`)
   }
 
+  tasks(sessionId: string, options: { includeTerminal?: boolean; limit?: number } = {}) {
+    const query = new URLSearchParams()
+    if (options.includeTerminal === false) query.set("include_terminal", "false")
+    if (options.limit !== undefined) query.set("limit", String(options.limit))
+    const suffix = query.toString() ? `?${query.toString()}` : ""
+    return this.request<Schemas["TaskListResponse"]>(
+      `/v1/sessions/${encodeURIComponent(sessionId)}/tasks${suffix}`,
+    )
+  }
+
+  task(sessionId: string, taskId: string) {
+    return this.request<TaskView>(
+      `/v1/sessions/${encodeURIComponent(sessionId)}/tasks/${encodeURIComponent(taskId)}`,
+    )
+  }
+
+  taskOutput(sessionId: string, taskId: string, offset = 0, limit = 200_000) {
+    const query = new URLSearchParams({ offset: String(offset), limit: String(limit) })
+    return this.request<TaskOutput>(
+      `/v1/sessions/${encodeURIComponent(sessionId)}/tasks/${encodeURIComponent(taskId)}/output?${query.toString()}`,
+    )
+  }
+
+  cancelTask(sessionId: string, taskId: string) {
+    return this.request<TaskView>(
+      `/v1/sessions/${encodeURIComponent(sessionId)}/tasks/${encodeURIComponent(taskId)}/cancel`,
+      { method: "POST" },
+    )
+  }
+
   createSession(body: CreateSession) {
     return this.request<Session>("/v1/sessions", {
       method: "POST",
@@ -396,6 +432,14 @@ export class SiwahApi {
         body: JSON.stringify({ content, steer_run_id: runId }),
       },
     )
+  }
+
+  buddyChat(sessionId: string, body: BuddyChatRequest) {
+    return this.request<BuddyChatResponse>(`/v1/sessions/${encodeURIComponent(sessionId)}/buddy`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    })
   }
 
   sendMessage(sessionId: string, content: string, attachments: MessageAttachment[] = []) {

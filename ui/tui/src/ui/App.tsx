@@ -20,6 +20,7 @@ import {
   useDimensions,
   useStore,
   useTheme,
+  useTokens,
 } from "./context"
 import { DialogHost } from "./Dialogs"
 import { InlineHost } from "./InlineHost"
@@ -33,6 +34,7 @@ import { QuestionPanel } from "./QuestionPanel"
 import { RunNotice } from "./RunNotice"
 import { StatusBar } from "./StatusBar"
 import { createSerialPoller } from "./serialPoller"
+import { nextContentInset, nextShellWidth } from "./shellLayout"
 import { ToastStack } from "./ToastStack"
 import { TodoPanel } from "./TodoPanel"
 import { UpdateNotice, Welcome } from "./Welcome"
@@ -75,6 +77,7 @@ function Shell(props: { layout: TuiLayout }) {
   const store = useStore()
   const renderer = useRenderer()
   const theme = useTheme()
+  const tokens = useTokens()
   const keybinds = loadTuiConfig().keybinds
   const dimensions = useDimensions()
   const next = () => props.layout === "next"
@@ -86,7 +89,7 @@ function Shell(props: { layout: TuiLayout }) {
   const renderWelcome = () => {
     const animated = !welcomeShown
     welcomeShown = true
-    return <Welcome animated={animated} zen={zen()} />
+    return <Welcome animated={animated} zen={zen()} next={next()} />
   }
   let promptHandle: PromptHandle | undefined
   let lastEscape = 0
@@ -295,6 +298,16 @@ function Shell(props: { layout: TuiLayout }) {
     }
   }
 
+  const handoffBuddy = (brief: string) => {
+    const value = brief.trim()
+    if (!value) return
+    const existing = promptHandle?.value() ?? store.promptText()
+    const next = existing.trim().length > 0 ? `${existing.trimEnd()}\n\n${value}` : value
+    store.closeDialog()
+    promptHandle?.setText(next)
+    store.notify("Buddy suggestion added to the prompt; review and send when ready.", "info")
+  }
+
   const dispatchCommand = async (raw: string): Promise<boolean | undefined> => {
     const name = raw.trim().split(/\s+/)[0] ?? raw.trim()
     switch (name.toLowerCase()) {
@@ -395,6 +408,19 @@ function Shell(props: { layout: TuiLayout }) {
         store.openDialog({ type: "agents" })
         void store.reloadTeam()
         return
+      case "/tasks":
+        if (!store.session()) {
+          store.notify("Open a session to inspect tasks", "warning")
+          return false
+        }
+        store.openDialog({ type: "tasks" })
+        void store.reloadTasks()
+        return
+      case "/buddy": {
+        const question = raw.trim().slice(name.length).trim()
+        store.openDialog({ type: "buddy", question: question || undefined })
+        return true
+      }
       case "/context":
         if (!store.session()) {
           store.notify("Open a session to inspect context", "warning")
@@ -698,8 +724,9 @@ function Shell(props: { layout: TuiLayout }) {
   const minimalComposer = () => zen() || next()
   const composerLayoutWidth = () => {
     if (zen()) return zenWidth() - 6 - welcomeSize().padding * 2
+    if (next()) return nextShellWidth(dimensions().width) - 10
     if (monolith()) return dimensions().width - 8
-    return next() ? dimensions().width - 10 : dimensions().width - 6
+    return dimensions().width - 6
   }
 
   // Session polling belongs to the shell, not to a reactive effect generation.
@@ -725,6 +752,7 @@ function Shell(props: { layout: TuiLayout }) {
       embedded
       minimal={minimalComposer()}
       monolith={monolith()}
+      next={next()}
       modeKey={keybinds.mode}
       layoutWidth={composerLayoutWidth()}
       mode={store.currentMode()}
@@ -737,9 +765,11 @@ function Shell(props: { layout: TuiLayout }) {
           ? "Daemon unavailable — start `siwah serve`"
           : zen()
             ? "Where shall we begin?"
-            : monolith()
-              ? "Ask anything about your code…"
-              : "Ask siwah to change something…"
+            : next() && store.running()
+              ? "Steer the active run or ask a follow-up…"
+              : monolith()
+                ? "Ask anything about your code…"
+                : "Ask siwah to change something…"
       }
       onChange={(value) => {
         store.promptText(value)
@@ -810,7 +840,7 @@ function Shell(props: { layout: TuiLayout }) {
                 id="transcript-earlier"
                 flexDirection="row"
                 width="100%"
-                paddingX={2}
+                paddingX={next() ? nextContentInset(dimensions().width) : 2}
                 height={1}
                 flexShrink={0}
                 onMouseDown={(event) => {
@@ -838,7 +868,7 @@ function Shell(props: { layout: TuiLayout }) {
               scrollX={false}
               viewportCulling
               scrollAcceleration={scrollAcceleration}
-              paddingX={2}
+              paddingX={next() ? nextContentInset(dimensions().width) : 2}
               paddingTop={1}
               scrollbarOptions={{ visible: false }}
               verticalScrollbarOptions={{ visible: false }}
@@ -848,12 +878,25 @@ function Shell(props: { layout: TuiLayout }) {
                   const previous = () => transcriptMessages()[index - 1]
                   const separate = () => {
                     const prior = previous()
-                    return Boolean(
-                      prior?.role === "assistant" &&
-                        prior.toolCalls.length > 0 &&
-                        !prior.content.trim() &&
-                        message().role === "assistant" &&
-                        message().content.trim(),
+                    const current = message()
+                    if (!next()) {
+                      return Boolean(
+                        prior?.role === "assistant" &&
+                          prior.toolCalls.length > 0 &&
+                          !prior.content.trim() &&
+                          current.role === "assistant" &&
+                          current.content.trim(),
+                      )
+                    }
+                    if (prior?.role !== "assistant" || prior.toolCalls.length === 0) {
+                      return false
+                    }
+                    if (current.role === "user") return true
+                    if (current.role !== "assistant") return false
+                    // Tool-only steps stack tightly; replies and user turns separate.
+                    return (
+                      current.content.trim().length > 0 ||
+                      (current.toolCalls.length === 0 && current.reasoning.trim().length > 0)
                     )
                   }
                   return (
@@ -878,8 +921,16 @@ function Shell(props: { layout: TuiLayout }) {
         <InlineHost
           selected={inlineSelected()}
           bottom={overlayBottom()}
-          left={zen() ? Math.floor((dimensions().width - zenWidth()) / 2) + 2 : undefined}
-          width={zen() ? zenWidth() - 4 : undefined}
+          left={
+            zen()
+              ? Math.floor((dimensions().width - zenWidth()) / 2) + 2
+              : next()
+                ? nextContentInset(dimensions().width)
+                : undefined
+          }
+          width={
+            zen() ? zenWidth() - 4 : next() ? nextShellWidth(dimensions().width) - 4 : undefined
+          }
           onSelect={(item) => chooseInline(item.value)}
           onMouseScroll={(direction, delta) => {
             const last = Math.max(0, inlineItems().length - 1)
@@ -900,7 +951,7 @@ function Shell(props: { layout: TuiLayout }) {
           if (footer) setFooterHeight(footer.height)
         }}
         flexDirection="column"
-        width={zen() ? zenWidth() : "100%"}
+        width={zen() ? zenWidth() : next() ? nextShellWidth(dimensions().width) : "100%"}
         alignSelf="center"
         flexShrink={0}
       >
@@ -928,11 +979,11 @@ function Shell(props: { layout: TuiLayout }) {
                 flexDirection="column"
                 width="100%"
                 flexShrink={0}
-                border={zen() ? true : monolith() ? [] : ["top"]}
-                borderStyle={zen() ? "rounded" : undefined}
-                borderColor={promptFocused() ? theme.borderFocus : theme.border}
-                backgroundColor={theme.panel}
-                paddingX={zen() ? welcomeSize().padding : monolith() ? 2 : 3}
+                border
+                borderStyle="rounded"
+                borderColor={promptFocused() ? tokens.borderActive : tokens.borderSubtle}
+                backgroundColor={tokens.surface}
+                paddingX={zen() ? welcomeSize().padding : 2}
                 paddingTop={zen() ? welcomeSize().padding : 1}
                 paddingBottom={zen() ? welcomeSize().padding : 1}
               >
@@ -940,7 +991,7 @@ function Shell(props: { layout: TuiLayout }) {
               </box>
             </box>
             <Show when={!zen()}>
-              <NextFooter composerIdentity={monolith()} />
+              <NextFooter composerIdentity={monolith()} next={next()} />
             </Show>
           </>
         ) : (
@@ -981,7 +1032,7 @@ function Shell(props: { layout: TuiLayout }) {
           </>
         )}
         <Show when={zen()}>
-          <PulseFooter layoutWidth={zenWidth()} classic={!next()} />
+          <PulseFooter layoutWidth={zenWidth()} classic={!next()} next={next()} />
           <Show when={welcomeSize().showExtras}>
             <UpdateNotice spaced />
           </Show>
@@ -1006,6 +1057,7 @@ function Shell(props: { layout: TuiLayout }) {
         onHistory={(text) => {
           promptHandle?.setText(text)
         }}
+        onBuddyHandoff={handoffBuddy}
         canRestorePrompt={() => promptHandle?.empty() ?? false}
         onRestorePrompt={(text, attachments) => promptHandle?.restore(text, attachments)}
       />

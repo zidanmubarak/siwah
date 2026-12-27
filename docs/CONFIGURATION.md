@@ -439,6 +439,7 @@ fallback = ["opencode-go/<model-id>", "openai/<model-id>"]
 | `plan` | Plan-oriented work |
 | `fast` | Lightweight or summarization work |
 | `fallback` | Ordered fallback list for retryable provider failures |
+| `buddy` | Optional model override for the read-only Buddy companion; invalid references are ignored |
 
 `main` is required for `siwah run` unless `--model` is passed. The TUI can choose
 a model per session even when `main` is unset.
@@ -790,6 +791,7 @@ selected backend.
 enabled = true
 max_steps = 0
 max_allowance = 0.2
+max_concurrency = 3
 
 [jobs]
 max_jobs = 8
@@ -823,20 +825,45 @@ max_events = 2000
   value caps the child session independently. `max_steps = 0` and
   `max_allowance = 0` let a subagent run until it finishes, subject to the
   parent's own task budget when one is active.
+- `subagents.max_concurrency` defaults to `3` and accepts an integer from `1` to
+  `16`. It bounds concurrent tasks in a structured `task` plan. Invalid values
+  fail plan execution with an orchestration configuration error before any task
+  is dispatched.
+- A structured `task` plan accepts 1–32 tasks. Each task requires `id`, `title`,
+  `description`, `objective`, `prompt`, `completion_criteria`, `in_scope`,
+  `out_of_scope`, `context`, `agent_type`, `dependencies`, and `report_format`;
+  optional fields are `isolation` (`shared` or `worktree`), `permission_mode`
+  (`read`, `write`, or `bash`), an `allowed_tools` subset of the subagent's
+  tools, and `context_mode` (`fresh` or `fork`). Dependencies must reference
+  known tasks and cycles are rejected; a failed or cancelled dependency cancels
+  its dependents while unrelated tasks continue. Tasks with overlapping write
+  scopes are serialized. The plan authorizes as the highest capability any task
+  requires, and dependency reports included in child prompts are bounded to
+  4,000 characters each (12,000 total).
+- `context_mode = "fork"` seeds a child with filtered parent history (at most 40
+  messages and 16,000 characters; system messages, reasoning, attachments, raw
+  tool arguments, and orphaned or incomplete tool pairs are dropped, and long
+  entries and tool results are truncated). The default is `fresh`.
 - Children cannot launch further children; `task` is not available to subagents.
-- Built-in subagents are `explore` (read-only, omits project instructions),
-  `plan` (read-only), `review` (read-only, bounded one-pass review without
-  re-reading unchanged files or repeating searches), `verification` (explicit
-  read/search/inspection tools plus `verify` and `bash`; excludes
-  project-mutating tools; requires command evidence and ends with
-  `VERDICT: PASS|FAIL|PARTIAL`), and `general` (writable). Custom subagent
-  frontmatter supports `disallowed_tools` and `omit_project_instructions` in
-  addition to `tools`, `read_only`, `role`, `model`, and `description`.
-  `read_only: true` still intersects with the strict read-only tool set and
-  never gains shell or verifier tools.
+- Built-in subagents are `explore` (non-mutating investigation, omits project
+  instructions), `plan` (non-mutating architecture and planning), `review`
+  (non-mutating one-pass review without re-reading unchanged files or
+  repeating searches), `verification` (explicit read/search/inspection tools
+  plus `verify` and `bash`; excludes project-mutating tools; requires command
+  evidence and ends with `VERDICT: PASS|FAIL|PARTIAL`), and `general`
+  (writable). `explore`, `plan`, and `review` use the strict read-only tool
+  set plus `bash` (no `verify`) and cap their permission mode at `bash`, so
+  they can run read-only shell inspection such as `git status`, `git diff`,
+  and `git log` through normal permission checks; a task or launch capped to
+  `permission_mode = "read"` removes `bash` and requires no shell. Custom
+  subagent frontmatter supports `disallowed_tools` and
+  `omit_project_instructions` in addition to `tools`, `read_only`, `role`,
+  `model`, and `description`. `read_only: true` still intersects with the
+  strict read-only tool set and never gains shell or verifier tools.
 - `task` launch authorization reflects the agent's capability: `write` if
   allowed tools can mutate state, `bash` if `bash`, `verify`, or `execute_code`
-  are allowed, otherwise `read`. Child tool calls still go through their own
+  are allowed (including the default `explore`, `plan`, and `review`
+  specialists), otherwise `read`. Child tool calls still go through their own
   permission checks and the configured sandbox. Background single-task launches
   return structured fields (subagent name, session id, allowance, error,
   background flag) and deliver the result through the background sink without
@@ -850,13 +877,23 @@ max_events = 2000
   messages ahead of old tool rows, while historical permission, question,
   budget, and runtime notices remain parent-timeline-only and are not replayed
   in the dialog.
-- Known limitation: the verification specialist's `bash` and `verify` calls run
+- Known limitation: shell-capable non-mutating specialists (`explore`, `plan`,
+  `review`, and `verification`) run `bash` (and `verify` for verification)
   under the normal permission policy and configured sandbox, not a dedicated
-  hard sandbox. Its tool allowlist blocks project-mutating tools and its prompt
-  forbids modifying project files or repository state, but a shell command
-  could technically mutate files; temp-only probe scripts are a prompt rule,
-  not an enforced sandbox.
+  hard sandbox. Their tool allowlists block project-mutating tools and their
+  prompts forbid modifying project files or repository state, but a shell
+  command could technically mutate files; temp-only probe scripts are a
+  prompt rule, not an enforced sandbox.
 - Jobs are process-local. They do not survive a daemon restart.
+- Task records are stored in the `tasks` table of `~/.siwah/state.db` (up to 200
+  per session). Shell task output is stored under `~/.siwah/task-outputs/`, up
+  to 2,000,000 bytes per task with a 4,000-character preview and throttled
+  `task.output` events (at most one every 0.25 seconds). Task output can be read
+  through the daemon API in pages up to 1,000,000 characters. Background agent
+  tasks and shell tasks can be cancelled; a cancellation is reported only after
+  the daemon confirms the task is terminal. The TUI `/tasks` activity inspector
+  reloads up to 100 recent tasks and shows child transcripts, paged output, and
+  confirmed cancellation.
 - Cron jobs persist in `~/.siwah/harness/cron.json`; automatic execution is
   opt-in through `[cron].enabled`. The daemon runs one job at a time with an
   execution lock. `max_allowance` is the default per-job cap,
@@ -868,6 +905,45 @@ max_events = 2000
 - Traces store per-step model, latency, token, allowance, and tool data. View
   them with `siwah trace <session-id>`. `trace.max_events` bounds retained rows
   per session; older rows are pruned as new steps arrive.
+
+## Buddy companion
+
+```toml
+[buddy]
+enabled = false
+visible = true
+notifications = false
+muted = false
+notification_frequency = "normal"   # low | normal | high
+style = "minimal"                   # minimal | sprite
+
+[roles]
+buddy = "opencode-go/<model-id>"    # optional model override
+```
+
+- Buddy is an optional read-only companion and is disabled by default. It
+  answers questions through the provider router with no tools: it does not
+  inspect files, run commands, edit files, spawn agents, request permissions,
+  or persist its own turns. The client supplies bounded conversation history
+  and displays replies locally.
+- `enabled` turns the feature on; `visible = false` hides its welcome entry;
+  `muted = true` silences notifications; `notifications = true` allows local
+  TUI notices for task and verifier activity while the user is not typing and
+  no dialog is open. `notification_frequency` selects the minimum interval
+  between notices (`low` 180 seconds, `normal` 60 seconds, `high` 15 seconds),
+  with duplicate notices deduplicated for 300 seconds. `style` selects the
+  `minimal` or `sprite` dialog presentation; the sprite is a static pixel
+  hornbill (never animated).
+- `[roles].buddy` optionally pins a model reference for Buddy; invalid or empty
+  values are ignored, and the session model is used when unset. Missing or
+  malformed `[buddy]` values fall back to the defaults, and the config file is
+  never rewritten by reading these settings.
+- In the TUI, `/buddy [question]` opens the dialog (or use the `/buddy` welcome
+  entry when visible and enabled). When disabled, the dialog explains how to
+  enable Buddy and makes no model calls. `Alt+H` or "Hand off to main agent"
+  copies a delimited, read-only suggestion brief into the composer without
+  sending it or changing the session. Buddy errors are sanitized; retryable
+  provider failures keep the question so Enter can retry.
 
 ## TUI themes
 
@@ -929,9 +1005,13 @@ The document layout is the default:
 ```
 
 `SIWAH_TUI_LAYOUT=classic` overrides the file for one launch. The `next`
-document layout removes the top bar and role labels, uses a single adaptive
-composer, and moves usage, context, and shortcuts into the footer. Set
-`"layout": "classic"` to return to the previous shell.
+document layout removes the top bar and role labels, aligns the transcript to a
+single left inset, uses a single adaptive composer, and keeps a compact footer
+for context usage, effort, and workspace state (transient notices only when
+needed); runtime activity stays in the activity bar above the composer.
+Diff-like shell output renders as an embedded diff, and expanded tool cards
+include a bottom collapse control. Set `"layout": "classic"` to return to the
+previous shell.
 
 ## Environment variables
 

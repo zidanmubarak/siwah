@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from ..core.subagents import REPORT_TEXT_LIMIT
-from ..kernel.secrets import redact_data
+from ..redaction import redact_data
 from .schema import EventEnvelope
 
 _TOOL_ACTIVITY_HISTORY = 128
@@ -470,6 +470,9 @@ def _attribution_trace(event_type: str, data: dict[str, Any]) -> tuple[str, str]
 
 
 def _subagent_trace(event_type: str, data: dict[str, Any], trace: str) -> str:
+    if event_type == "subagent.queued":
+        description = str(data.get("description") or "")[:_TOOL_ACTIVITY_DESCRIPTION_LIMIT]
+        return _append_trace(trace, f"[queued] {description or 'Queued'}")
     if event_type == "subagent.start":
         description = str(data.get("description") or "")[:_TOOL_ACTIVITY_DESCRIPTION_LIMIT]
         return _append_trace(trace, f"[start] {description or 'Subagent started'}")
@@ -498,8 +501,14 @@ class EventBus:
     async def publish(
         self, event_type: str, data: dict[str, Any], *, turn_id: str | None = None
     ) -> EventEnvelope:
-        if event_type == "diff" or event_type.startswith(
-            ("tool.", "job.", "permission.", "question.", "subagent.")
+        if (
+            event_type == "diff"
+            or event_type in {"error", "run.end", "verifier"}
+            or (
+                event_type.startswith(
+                    ("tool.", "job.", "permission.", "question.", "subagent.", "task.")
+                )
+            )
         ):
             data = redact_data(data)
         async with self._lock:
@@ -547,7 +556,7 @@ class EventBus:
             if isinstance(command, str) and command:
                 snapshot["command"] = _bounded_actor_text(command, _ACTOR_SUMMARY_LIMIT)
             snapshot["events"] = _apply_job_event(_actor_events(prev_data), event_type, data)
-        elif event_type in {"subagent.start", "subagent.event", "subagent.end"}:
+        elif event_type in {"subagent.queued", "subagent.start", "subagent.event", "subagent.end"}:
             call_id, actor_id = data.get("task_call_id"), data.get("session_id")
             if not isinstance(actor_id, str) or not actor_id:
                 return
@@ -599,8 +608,8 @@ class EventBus:
                         "lines_read": nested.get("lines_read"),
                         "returncode": nested.get("returncode"),
                     }
-            elif event_type == "subagent.start":
-                snapshot["trace"] = _subagent_trace(event_type, data, "")
+            elif event_type in {"subagent.queued", "subagent.start"}:
+                snapshot["trace"] = _subagent_trace(event_type, data, trace)
             else:
                 status = str(data.get("status") or ("error" if data.get("error") else "completed"))
                 snapshot["status"] = status

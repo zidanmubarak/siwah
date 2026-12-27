@@ -74,6 +74,23 @@ export function gitBranch(cwd: string): string {
   }
 }
 
+export function gitDirty(cwd: string): boolean {
+  try {
+    const output = execFileSync(
+      "git",
+      ["-C", cwd, "status", "--porcelain", "--untracked-files=no"],
+      {
+        encoding: "utf8",
+        timeout: 1500,
+        stdio: ["ignore", "pipe", "ignore"],
+      },
+    )
+    return output.trim().length > 0
+  } catch {
+    return false
+  }
+}
+
 export function lineCount(value: string): number {
   return value === "" ? 0 : value.split("\n").length
 }

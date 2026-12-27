@@ -449,6 +449,23 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  "/v1/sessions/{session_id}/buddy": {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /** Buddy Chat */
+    post: operations["buddy_chat_v1_sessions__session_id__buddy_post"]
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   "/v1/sessions/{session_id}/changes": {
     parameters: {
       query?: never
@@ -757,6 +774,74 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  "/v1/sessions/{session_id}/tasks": {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** List Tasks */
+    get: operations["list_tasks_v1_sessions__session_id__tasks_get"]
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  "/v1/sessions/{session_id}/tasks/{task_id}": {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** Get Task */
+    get: operations["get_task_v1_sessions__session_id__tasks__task_id__get"]
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  "/v1/sessions/{session_id}/tasks/{task_id}/cancel": {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /** Cancel Task */
+    post: operations["cancel_task_v1_sessions__session_id__tasks__task_id__cancel_post"]
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  "/v1/sessions/{session_id}/tasks/{task_id}/output": {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** Task Output */
+    get: operations["task_output_v1_sessions__session_id__tasks__task_id__output_get"]
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   "/v1/sessions/{session_id}/team": {
     parameters: {
       query?: never
@@ -936,6 +1021,84 @@ export interface components {
        * @default 0
        */
       tokens: number
+    }
+    /** BuddyChatRequest */
+    BuddyChatRequest: {
+      /** History */
+      history?: components["schemas"]["BuddyHistoryItem"][]
+      /** Message */
+      message: string
+      /** Selected Context */
+      selected_context?: string | null
+    }
+    /** BuddyChatResponse */
+    BuddyChatResponse: {
+      /**
+       * Handoff Available
+       * @default true
+       */
+      handoff_available: boolean
+      /** Model */
+      model: string
+      /** Provider */
+      provider: string
+      /**
+       * Read Only
+       * @default true
+       */
+      read_only: boolean
+      /** Reply */
+      reply: string
+    }
+    /** BuddyHistoryItem */
+    BuddyHistoryItem: {
+      /** Content */
+      content: string
+      /**
+       * Role
+       * @enum {string}
+       */
+      role: "assistant" | "user"
+    }
+    /** BuddyStatus */
+    BuddyStatus: {
+      /**
+       * Enabled
+       * @default false
+       */
+      enabled: boolean
+      /**
+       * Muted
+       * @default false
+       */
+      muted: boolean
+      /**
+       * Notification Frequency
+       * @default normal
+       * @enum {string}
+       */
+      notification_frequency: "high" | "low" | "normal"
+      /**
+       * Notifications
+       * @default false
+       */
+      notifications: boolean
+      /**
+       * Read Only
+       * @default true
+       */
+      read_only: boolean
+      /**
+       * Style
+       * @default minimal
+       * @enum {string}
+       */
+      style: "minimal" | "sprite"
+      /**
+       * Visible
+       * @default true
+       */
+      visible: boolean
     }
     /** Capabilities */
     Capabilities: {
@@ -1372,6 +1535,7 @@ export interface components {
     }
     /** MetaResponse */
     MetaResponse: {
+      buddy?: components["schemas"]["BuddyStatus"] | null
       capabilities: components["schemas"]["Capabilities"]
       /** Config Warnings */
       config_warnings?: string[] | null
@@ -1789,6 +1953,108 @@ export interface components {
     SkillListResponse: {
       /** Skills */
       skills?: components["schemas"]["SkillInfo"][]
+    }
+    /** TaskListResponse */
+    TaskListResponse: {
+      /** Tasks */
+      tasks?: components["schemas"]["TaskView"][]
+    }
+    /** TaskOutputResponse */
+    TaskOutputResponse: {
+      /** Available */
+      available: boolean
+      /**
+       * Bytes
+       * @default 0
+       */
+      bytes: number
+      /** Child Session Id */
+      child_session_id?: string | null
+      /**
+       * Complete
+       * @default true
+       */
+      complete: boolean
+      /** Kind */
+      kind: string
+      /**
+       * Offset
+       * @default 0
+       */
+      offset: number
+      /** Output Reference */
+      output_reference?: {
+        [key: string]: unknown
+      }
+      /** Preview */
+      preview?: string | null
+      /** Task Id */
+      task_id: string
+      /**
+       * Text
+       * @default
+       */
+      text: string
+      /**
+       * Truncated
+       * @default false
+       */
+      truncated: boolean
+    }
+    /** TaskView */
+    TaskView: {
+      /**
+       * Cancel Supported
+       * @default false
+       */
+      cancel_supported: boolean
+      /** Child Session Id */
+      child_session_id?: string | null
+      /** Completed At */
+      completed_at?: string | null
+      /** Created At */
+      created_at: string
+      /**
+       * Description
+       * @default
+       */
+      description: string
+      /** Error */
+      error?: string | null
+      /** Id */
+      id: string
+      /** Metadata */
+      metadata?: {
+        [key: string]: unknown
+      }
+      /** Originating Tool Call Id */
+      originating_tool_call_id?: string | null
+      /** Output Preview */
+      output_preview?: string | null
+      /** Output Reference */
+      output_reference?: {
+        [key: string]: unknown
+      }
+      /** Parent Session Id */
+      parent_session_id: string
+      /** Progress Message */
+      progress_message?: string | null
+      /** Started At */
+      started_at?: string | null
+      /**
+       * Status
+       * @enum {string}
+       */
+      status: "cancelled" | "completed" | "failed" | "pending" | "running"
+      /**
+       * Title
+       * @default
+       */
+      title: string
+      /** Type */
+      type: string
+      /** Updated At */
+      updated_at: string
     }
     /** TeamBoardResponse */
     TeamBoardResponse: {
@@ -3064,6 +3330,43 @@ export interface operations {
       }
     }
   }
+  buddy_chat_v1_sessions__session_id__buddy_post: {
+    parameters: {
+      query?: never
+      header?: {
+        Authorization?: string | null
+      }
+      path: {
+        session_id: string
+      }
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["BuddyChatRequest"]
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          "application/json": components["schemas"]["BuddyChatResponse"]
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"]
+        }
+      }
+    }
+  }
   changes_v1_sessions__session_id__changes_get: {
     parameters: {
       query?: {
@@ -3760,6 +4063,147 @@ export interface operations {
         }
         content: {
           "application/json": components["schemas"]["BranchSummaryResponse"]
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"]
+        }
+      }
+    }
+  }
+  list_tasks_v1_sessions__session_id__tasks_get: {
+    parameters: {
+      query?: {
+        include_terminal?: boolean
+        limit?: number
+      }
+      header?: {
+        Authorization?: string | null
+      }
+      path: {
+        session_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          "application/json": components["schemas"]["TaskListResponse"]
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"]
+        }
+      }
+    }
+  }
+  get_task_v1_sessions__session_id__tasks__task_id__get: {
+    parameters: {
+      query?: never
+      header?: {
+        Authorization?: string | null
+      }
+      path: {
+        session_id: string
+        task_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          "application/json": components["schemas"]["TaskView"]
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"]
+        }
+      }
+    }
+  }
+  cancel_task_v1_sessions__session_id__tasks__task_id__cancel_post: {
+    parameters: {
+      query?: never
+      header?: {
+        Authorization?: string | null
+      }
+      path: {
+        session_id: string
+        task_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          "application/json": components["schemas"]["TaskView"]
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"]
+        }
+      }
+    }
+  }
+  task_output_v1_sessions__session_id__tasks__task_id__output_get: {
+    parameters: {
+      query?: {
+        offset?: number
+        limit?: number
+      }
+      header?: {
+        Authorization?: string | null
+      }
+      path: {
+        session_id: string
+        task_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          "application/json": components["schemas"]["TaskOutputResponse"]
         }
       }
       /** @description Validation Error */

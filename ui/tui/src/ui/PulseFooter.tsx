@@ -1,8 +1,9 @@
 import { createMemo, For, Show } from "solid-js"
 import type { ThemeColor } from "../theme"
-import { clipCells, formatTokens, gitBranch, projectName } from "../util"
+import { clipCells, formatTokens, gitBranch, gitDirty, projectName } from "../util"
 import { useDimensions, useStore, useTheme } from "./context"
 import { contextPulse } from "./pulse"
+import { nextShellWidth } from "./shellLayout"
 
 /** Cells used by ` · ` between adjacent compact footer fields (gap + dot + gap). */
 export const FOOTER_GAP = 3
@@ -47,12 +48,20 @@ export function fitFooterFields<T extends { text: string }>(
 }
 
 /** Zen Pulse is shared by classic and next when Monolith owns the composer identity. */
-export function PulseFooter(props: { classic?: boolean; layoutWidth?: number } = {}) {
+export function PulseFooter(
+  props: { classic?: boolean; layoutWidth?: number; next?: boolean } = {},
+) {
   const store = useStore()
   const theme = useTheme()
   const dimensions = useDimensions()
   const cells = (value: string) => Bun.stringWidth(value)
-  const width = () => footerWidth(props.layoutWidth ?? dimensions().width)
+  const width = () =>
+    footerWidth(
+      props.layoutWidth ??
+        (props.next
+          ? Math.min(dimensions().width, nextShellWidth(dimensions().width))
+          : dimensions().width),
+    )
   const segments = () => (width() >= 100 ? 16 : width() >= 64 ? 10 : width() >= 24 ? 5 : 3)
   const reading = createMemo(() => contextPulse(store.contextReading(), segments()))
   const tone = () => {
@@ -81,10 +90,17 @@ export function PulseFooter(props: { classic?: boolean; layoutWidth?: number } =
     const value = gitBranch(cwd())
     return value === "no-git" ? "" : value
   })
-  const workspace = () => [projectName(cwd()), branch()].filter(Boolean).join(" · ")
+  const dirty = createMemo(() => (props.next && branch() ? gitDirty(cwd()) : false))
+  const branchLabel = () => {
+    const value = branch()
+    if (!value) return ""
+    return dirty() ? `${value}*` : value
+  }
+  const workspace = () => [projectName(cwd()), branchLabel()].filter(Boolean).join(" · ")
 
   // Context is primary; workspace uses remaining cells and never adds a row.
-  const basicWidth = () => cells(`ctx ${filled()}${empty()} ${reading().label}`)
+  const basicWidth = () =>
+    cells(props.next ? `ctx ${reading().label}` : `ctx ${filled()}${empty()} ${reading().label}`)
   const showEffort = () => width() >= basicWidth() + 3 + cells(effort())
   const effortWidth = () => (showEffort() ? 3 + cells(effort()) : 0)
   const showSize = () =>
@@ -145,18 +161,20 @@ export function PulseFooter(props: { classic?: boolean; layoutWidth?: number } =
           <text fg={theme.muted} wrapMode="none" flexShrink={0}>
             {"ctx"}
           </text>
-          <box flexDirection="row" gap={0} flexShrink={0}>
-            <Show when={filled().length > 0}>
-              <text fg={tone()} wrapMode="none" flexShrink={0}>
-                {filled()}
-              </text>
-            </Show>
-            <Show when={empty().length > 0}>
-              <text fg={theme.border} wrapMode="none" flexShrink={0}>
-                {empty()}
-              </text>
-            </Show>
-          </box>
+          <Show when={!props.next}>
+            <box flexDirection="row" gap={0} flexShrink={0}>
+              <Show when={filled().length > 0}>
+                <text fg={tone()} wrapMode="none" flexShrink={0}>
+                  {filled()}
+                </text>
+              </Show>
+              <Show when={empty().length > 0}>
+                <text fg={theme.border} wrapMode="none" flexShrink={0}>
+                  {empty()}
+                </text>
+              </Show>
+            </box>
+          </Show>
           <text fg={tone()} wrapMode="none" flexShrink={0}>
             {reading().label}
           </text>

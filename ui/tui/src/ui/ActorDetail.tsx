@@ -11,6 +11,7 @@ export function ActorDetail(props: {
   id: string
   label: string
   status: string
+  activity?: string
   detail?: string
   width: number
   sessionId?: string
@@ -41,7 +42,36 @@ export function ActorDetail(props: {
     return theme.success
   }
   const glyph = () => terminalStatus(actorTerminalStatus(props.status)).symbol
-  const hasEvents = () => (props.events?.length ?? 0) > 0
+  const headerWidth = () => Math.max(1, props.width - 2)
+  const detailWidth = () => Math.max(1, props.width - 3)
+  const activityText = () => {
+    const value = actorText(props.activity)
+      .replace(/[\n\t]/g, " ")
+      .trim()
+    if (!value) return ""
+    return clipCells(value, Math.max(4, Math.min(24, headerWidth() - 26)))
+  }
+  const labelBudget = () =>
+    Math.max(0, headerWidth() - (activityText() ? 7 + Bun.stringWidth(activityText()) : 4))
+  const labelText = () => clipCells(actorText(props.label).replace(/[\n\t]/g, " "), labelBudget())
+  const events = () => props.events ?? []
+  const hasEvents = () => events().length > 0
+  const counts = () => {
+    let tools = 0
+    for (const event of events()) {
+      if (event.kind === "tool") tools += 1
+    }
+    return { events: events().length, tools }
+  }
+  const summary = () => {
+    if (!hasEvents()) {
+      return props.status === "running" ? "live activity · recent output" : "recent activity"
+    }
+    const { events: total, tools } = counts()
+    const parts = [`${total} ${total === 1 ? "event" : "events"}`]
+    if (tools > 0) parts.push(`${tools} ${tools === 1 ? "tool" : "tools"}`)
+    return `${props.status === "running" ? "live activity" : "activity"} · ${parts.join(" · ")}`
+  }
   const lines = () => {
     const cleaned = actorText(props.detail)
       .split("\n")
@@ -51,14 +81,22 @@ export function ActorDetail(props: {
     return output.length > 200 ? ["[earlier lines omitted]", ...output.slice(-200)] : output
   }
   return (
-    <box flexDirection="column" minWidth={0} flexShrink={0}>
+    <box
+      flexDirection="column"
+      marginLeft={4}
+      border={["left"]}
+      borderColor={open() ? color() : theme.border}
+      minWidth={0}
+      flexShrink={0}
+    >
       <box
         id={`actor-header-${props.id}`}
         flexDirection="row"
-        paddingLeft={4}
+        paddingLeft={1}
         height={1}
         flexShrink={0}
         gap={1}
+        minWidth={0}
         onMouseDown={(event: MouseEvent) => {
           event.stopPropagation()
           down = event.button === 0 ? { x: event.x, y: event.y } : null
@@ -76,58 +114,68 @@ export function ActorDetail(props: {
           down = null
         }}
       >
-        <text fg={color()} width={1} flexShrink={0}>
+        <text fg={color()} width={1} flexShrink={0} wrapMode="none">
           {Bun.stringWidth(glyph()) === 1 ? glyph() : "●"}
         </text>
-        <text fg={theme.dim} width={1} flexShrink={0}>
+        <text fg={theme.dim} width={1} flexShrink={0} wrapMode="none">
           {open() ? "▾" : "▸"}
         </text>
-        <text fg={theme.muted} wrapMode="none" minWidth={0} flexShrink={1}>
-          {clipCells(actorText(props.label).replace(/[\n\t]/g, " "), Math.max(0, props.width - 4))}
+        <text
+          fg={open() ? theme.text : theme.muted}
+          wrapMode="none"
+          flexGrow={1}
+          flexShrink={1}
+          minWidth={0}
+        >
+          {labelText()}
         </text>
+        <Show when={activityText()}>
+          <text fg={theme.muted} bg={theme.panelAlt} wrapMode="none" flexShrink={0}>
+            {` ${activityText()} `}
+          </text>
+        </Show>
       </box>
       <Show when={open()}>
         <box
           id={`actor-detail-${props.id}`}
           flexDirection="column"
-          marginLeft={4}
           paddingX={1}
-          border={["left"]}
-          borderColor={color()}
           backgroundColor={theme.panel}
           minWidth={0}
           flexShrink={0}
         >
-          <text fg={theme.dim} wrapMode="word">
-            {props.status === "running" ? "live activity · recent output" : "recent activity"}
-          </text>
-          <Show when={props.sessionId}>
-            <box
-              id={`actor-transcript-open-${props.id}`}
-              flexShrink={0}
-              minWidth={0}
-              onMouseDown={(event: MouseEvent) => {
-                event.stopPropagation()
-                transcriptDown = event.button === 0 ? { x: event.x, y: event.y } : null
-              }}
-              onMouseUp={(event: MouseEvent) => {
-                event.stopPropagation()
-                if (
-                  transcriptDown &&
-                  event.button === 0 &&
-                  Math.abs(event.x - transcriptDown.x) <= 1 &&
-                  Math.abs(event.y - transcriptDown.y) <= 1
-                ) {
-                  openTranscript()
-                }
-                transcriptDown = null
-              }}
-            >
-              <text fg={theme.accent} wrapMode="none">
-                {"▸ open full transcript"}
-              </text>
-            </box>
-          </Show>
+          <box flexDirection="row" gap={2} minWidth={0} flexShrink={0}>
+            <text fg={theme.dim} wrapMode="none" flexGrow={1} flexShrink={1} minWidth={0}>
+              {summary()}
+            </text>
+            <Show when={props.sessionId}>
+              <box
+                id={`actor-transcript-open-${props.id}`}
+                flexShrink={0}
+                minWidth={0}
+                onMouseDown={(event: MouseEvent) => {
+                  event.stopPropagation()
+                  transcriptDown = event.button === 0 ? { x: event.x, y: event.y } : null
+                }}
+                onMouseUp={(event: MouseEvent) => {
+                  event.stopPropagation()
+                  if (
+                    transcriptDown &&
+                    event.button === 0 &&
+                    Math.abs(event.x - transcriptDown.x) <= 1 &&
+                    Math.abs(event.y - transcriptDown.y) <= 1
+                  ) {
+                    openTranscript()
+                  }
+                  transcriptDown = null
+                }}
+              >
+                <text fg={theme.accent} wrapMode="none">
+                  {"▸ open full transcript"}
+                </text>
+              </box>
+            </Show>
+          </box>
           <Show
             when={hasEvents()}
             fallback={
@@ -141,8 +189,8 @@ export function ActorDetail(props: {
             }
           >
             <ActorTimeline
-              events={props.events ?? []}
-              width={Math.max(1, props.width - 3)}
+              events={events()}
+              width={detailWidth()}
               legacyText={props.detail}
               reportText={props.reportText}
               reportTruncated={props.reportTruncated}

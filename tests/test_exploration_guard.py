@@ -2,12 +2,18 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
 from siwah.config import ContextConfig
+from siwah.core.loop.progress import EvidenceTracker, RepeatedCallTracker
 from siwah.core.storage import Store
 from siwah.paths import trajectories_dir
+from siwah.permissions.policy import Approval, PermissionRequest
+from siwah.tools.base import Tool, ToolContext, ToolRegistry, ToolResult
+from siwah.tools.runtime import default_tools
 
 from .conftest import ScriptedAdapter, make_loop, outcome, tool_call
 
@@ -293,6 +299,91 @@ def _stall_config(config, *, stall_limit: int = 4):
     )
 
 
+def test_repeated_call_tracker_detects_numeric_jitter():
+    tracker = RepeatedCallTracker()
+    registry = ToolRegistry(default_tools())
+    step_signature = 'bash:{"command": "echo probe"}'
+    first = tracker.signature(
+        [tool_call("bash", {"command": "echo probe"}, "probe_1")],
+        step_signature,
+        [ToolResult.success("elapsed 36ms")],
+        extend_budget=True,
+        tools=registry,
+    )
+    second = tracker.signature(
+        [tool_call("bash", {"command": "echo probe"}, "probe_2")],
+        step_signature,
+        [ToolResult.success("elapsed 33ms")],
+        extend_budget=True,
+        tools=registry,
+    )
+
+    assert tracker.repeated(first, step_succeeded=True) is False
+    assert tracker.repeated(second, step_succeeded=True) is True
+
+
+def test_tool_evidence_treats_numeric_jitter_as_unchanged():
+    tracker = EvidenceTracker()
+    first_call = tool_call("bash", {"command": "echo probe"}, "probe_1")
+    assert tracker.new_evidence([first_call], [ToolResult.success("elapsed 36ms")])
+    tracker.set_live_tool_ids(
+        [SimpleNamespace(role="tool", tool_call_id="probe_1", content="elapsed 36ms")]
+    )
+    second_call = tool_call("bash", {"command": "echo probe"}, "probe_2")
+
+    assert not tracker.new_evidence([second_call], [ToolResult.success("elapsed 33ms")])
+
+
+class _JitterTool(Tool):
+    name = "timing_probe"
+    description = "Return a timing measurement that changes on every call."
+    kind = "read"
+    parameters = {"type": "object", "properties": {}}
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def run(self, context: ToolContext, **arguments: Any) -> ToolResult:
+        self.calls += 1
+        return ToolResult.success(f"elapsed {self.calls * 7}ms")
+
+
+@pytest.mark.asyncio
+async def test_numeric_jitter_output_still_finalizes_repeated_tool(
+    config, store: Store, sample_repo: Path
+):
+    cfg = _stall_config(config, stall_limit=2)
+    adapter = ScriptedAdapter(
+        [
+            *[
+                outcome(tool_calls=[tool_call("timing_probe", {}, f"probe_{index}")])
+                for index in range(3)
+            ],
+            outcome(text="Final probe report"),
+        ],
+        cfg.providers["mock"],
+    )
+    loop = make_loop(cfg, store, adapter)
+    loop.tools.register(_JitterTool())
+    session = store.create_session(cwd=str(sample_repo), model="mock/model-a")
+    events: list[tuple[str, dict]] = []
+
+    async def emit(event_type: str, data: dict) -> None:
+        events.append((event_type, data))
+
+    result = await loop.run(session, "Probe timing", emit=emit, extend_budget=True)
+
+    assert result.error is None
+    assert result.text == "Final probe report"
+    assert result.steps == 4
+    assert len(store.get_tool_calls(session.id)) == 3
+    assert adapter.requests[-1].tools == []
+    assert any(
+        event_type == "completion.check" and data.get("status") == "stall_finalize"
+        for event_type, data in events
+    )
+
+
 @pytest.mark.asyncio
 async def test_stall_with_evidence_finalizes_without_tools(config, store: Store, sample_repo: Path):
     cfg = _stall_config(config, stall_limit=2)
@@ -416,6 +507,101 @@ async def test_repeated_matching_searches_with_new_limits_finalize_when_stalled(
     assert result.error is None
     assert result.text == "Final search report"
     assert result.steps == 6
+    assert adapter.requests[-1].tools == []
+
+
+@pytest.mark.asyncio
+async def test_repeated_identical_bash_calls_finalize_when_stalled(
+    config, store: Store, sample_repo: Path
+):
+    """A read-only agent looping the same shell probe must not run unbounded."""
+    cfg = _stall_config(config, stall_limit=3)
+
+    async def approve(_request: PermissionRequest, _request_id: str) -> Approval:
+        return Approval(decision="once")
+
+    repeated = [
+        outcome(tool_calls=[tool_call("bash", {"command": "echo loop-output"}, f"shell_{index}")])
+        for index in range(4)
+    ]
+    adapter = ScriptedAdapter(
+        [*repeated, outcome(text="Final audit report")],
+        cfg.providers["mock"],
+    )
+    loop = make_loop(cfg, store, adapter)
+    session = store.create_session(cwd=str(sample_repo), model="mock/model-a")
+    events: list[tuple[str, dict]] = []
+
+    async def emit(event_type: str, data: dict) -> None:
+        events.append((event_type, data))
+
+    result = await loop.run(
+        session,
+        "Audit the project read-only",
+        emit=emit,
+        permission_resolver=approve,
+        extend_budget=True,
+    )
+
+    assert result.error is None
+    assert result.text == "Final audit report"
+    assert result.steps == 5
+    assert len(store.get_tool_calls(session.id)) == 4
+    assert adapter.requests[-1].tools == []
+    assert any(
+        event_type == "completion.check" and data.get("status") == "stall_finalize"
+        for event_type, data in events
+    )
+
+
+@pytest.mark.asyncio
+async def test_file_change_resets_repeat_history(config, store: Store, sample_repo: Path):
+    """Re-running the same probe after an edit is fresh progress, not a loop."""
+    cfg = _stall_config(config, stall_limit=2)
+    target = sample_repo / "demo.txt"
+    target.write_text("old value\n", encoding="utf-8")
+
+    async def approve(_request: PermissionRequest, _request_id: str) -> Approval:
+        return Approval(decision="once")
+
+    bash = {"command": "echo loop-output"}
+    script = [
+        outcome(tool_calls=[tool_call("bash", bash, "shell_before")]),
+        outcome(tool_calls=[tool_call("read_file", {"path": "demo.txt"}, "read_demo")]),
+        outcome(
+            tool_calls=[
+                tool_call(
+                    "edit_file",
+                    {"path": "demo.txt", "old_string": "old value", "new_string": "new value"},
+                    "edit_1",
+                )
+            ]
+        ),
+        outcome(tool_calls=[tool_call("bash", bash, "shell_after_1")]),
+        outcome(tool_calls=[tool_call("bash", bash, "shell_after_2")]),
+        outcome(tool_calls=[tool_call("bash", bash, "shell_after_3")]),
+        outcome(text="Final audit report"),
+    ]
+    adapter = ScriptedAdapter(script, cfg.providers["mock"])
+    loop = make_loop(cfg, store, adapter)
+    session = store.create_session(cwd=str(sample_repo), model="mock/model-a")
+
+    async def emit(_event_type: str, _data: dict) -> None:
+        return None
+
+    result = await loop.run(
+        session,
+        "Audit and fix demo",
+        emit=emit,
+        permission_resolver=approve,
+        extend_budget=True,
+    )
+
+    assert result.error is None
+    assert result.text == "Final audit report"
+    assert target.read_text(encoding="utf-8") == "new value\n"
+    assert result.steps == 7
+    assert len(store.get_tool_calls(session.id)) == 6
     assert adapter.requests[-1].tools == []
 
 

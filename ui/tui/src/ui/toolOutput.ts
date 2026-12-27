@@ -65,3 +65,52 @@ export function formatToolOutput(raw: string): FormattedToolOutput {
   }
   return textOutput(unescaped ?? sanitized)
 }
+
+const READ_FILE_LINE = /^ *(\d+)[ ]{2}(.*)$/
+
+export type ReadFileLines = {
+  lines: string[]
+  start: number
+  stripped: boolean
+}
+
+/**
+ * `read_file` results arrive with backend line numbers ("    1  code").
+ * Strip those prefixes so the TUI renders one gutter; keep the first line
+ * number so offset reads continue numbering from the real file line.
+ */
+export function stripReadFileLineNumbers(lines: readonly string[]): ReadFileLines {
+  if (lines.length === 0) return { lines: [], start: 1, stripped: false }
+  const parsed: { number: number; text: string }[] = []
+  for (const line of lines) {
+    const match = READ_FILE_LINE.exec(line)
+    if (!match) return { lines: [...lines], start: 1, stripped: false }
+    parsed.push({ number: Number(match[1]), text: match[2] ?? "" })
+  }
+  const start = parsed[0]?.number ?? 1
+  if (parsed.some((entry, index) => entry.number !== start + index)) {
+    return { lines: [...lines], start: 1, stripped: false }
+  }
+  return { lines: parsed.map((entry) => entry.text), start, stripped: true }
+}
+
+export type DedupedToolOutput = {
+  error: string
+  output: string
+}
+
+/**
+ * Failed tool results often carry the same message in `error` and `output`
+ * (ToolResult.failure sets both). Keep a single copy so expanded tool views
+ * do not print the failure twice.
+ */
+export function dedupeToolErrorOutput(error: string, output: string): DedupedToolOutput {
+  const trimmedError = error.trim()
+  const trimmedOutput = output.trim()
+  if (!trimmedError || !trimmedOutput) return { error, output }
+  if (trimmedError === trimmedOutput || trimmedOutput.includes(trimmedError)) {
+    return { error: "", output }
+  }
+  if (trimmedError.includes(trimmedOutput)) return { error, output: "" }
+  return { error, output }
+}

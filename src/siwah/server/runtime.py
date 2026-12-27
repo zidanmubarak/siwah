@@ -6,10 +6,12 @@ import asyncio
 import contextlib
 import json
 import os
+import re
 import subprocess
 import threading
 import uuid
 from collections import deque
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -18,6 +20,16 @@ from typing import Any
 from ..auth import AuthError, AuthStore
 from ..config import Config, ConfigError, update_agent_effort
 from ..core.background import BackgroundResult, render_background_result
+from ..core.buddy import (
+    BuddyDisabled,
+    BuddyProviderError,
+    BuddyReply,
+    BuddySettings,
+    BuddyUnavailable,
+    build_buddy_messages,
+    load_buddy_settings,
+    recent_buddy_context,
+)
 from ..core.checkpoints import CheckpointError, CheckpointManager
 from ..core.compaction import FastCompactor, compact_messages
 from ..core.context import effective_context_window, estimate_tokens
@@ -28,8 +40,26 @@ from ..core.review import BackgroundReview, review_prompt
 from ..core.selected_undo import UndoConflict, UndoSelection, UndoUnavailable
 from ..core.storage import Session, Store
 from ..core.task_budget import TaskBudget
+from ..core.tasks import (
+    TERMINAL_STATUSES,
+    TaskCancelUnconfirmedError,
+    TaskError,
+    TaskNotCancellableError,
+    TaskNotFound,
+    TaskRecord,
+    TaskService,
+    agent_task_id,
+    shell_task_id,
+)
 from ..core.timing import RunTiming, active_timing
-from ..core.types import Message, MessageAttachment, ModelInfo, StreamOutcome, ToolSpec
+from ..core.types import (
+    Message,
+    MessageAttachment,
+    ModelInfo,
+    ProviderEvent,
+    StreamOutcome,
+    ToolSpec,
+)
 from ..core.working_memory import render_working_memory
 from ..harness.lessons import read_lessons
 from ..harness.memory import (
@@ -42,6 +72,7 @@ from ..harness.memory import (
 from ..harness.skill_usage import load_usage
 from ..harness.skills import list_skills, read_skill
 from ..permissions.policy import Approval, PermissionPolicy, PermissionRequest
+from ..providers.base import ProviderError
 from ..providers.openai_responses import supports_chatgpt_login
 from ..providers.openrouter_auth import supports_browser_login
 from ..providers.profiles import load_profile
@@ -61,6 +92,11 @@ BACKGROUND_RETRY_DELAY_S = 0.5
 INTERRUPTED_TOOL_MESSAGE = (
     "Run interrupted before this tool result was recorded. Check the workspace before retrying."
 )
+_TASK_IDENTIFIER = re.compile(r"^[A-Za-z0-9_.:@-]{1,128}$")
+
+
+def _task_identifier(value: Any) -> str | None:
+    return value if isinstance(value, str) and _TASK_IDENTIFIER.fullmatch(value) else None
 
 
 def _prompt_section_group(name: str) -> str:
@@ -132,9 +168,13 @@ class DaemonRuntime:
         registry: ProviderRegistry | None = None,
         router: RoleRouter | None = None,
         loop: AgentLoop | None = None,
+        buddy_config_path: Path | None = None,
+        buddy: BuddySettings | None = None,
     ) -> None:
         self.config = config
         register_config_secrets(config)
+        self._buddy_config_path = buddy_config_path if buddy is None else None
+        self.buddy = buddy if buddy is not None else load_buddy_settings(buddy_config_path)
         self.store = store or Store()
         self.auth = auth or AuthStore()
         self.registry = registry or ProviderRegistry(config, self.auth)
@@ -146,6 +186,7 @@ class DaemonRuntime:
             tools=ToolRegistry(default_tools()),
         )
         self.cron = CronScheduler(config, self.store, self.router)
+        self.tasks = TaskService(self.store, publish=self._publish_task_event)
         self.started_at = datetime.now(UTC).isoformat()
         self._buses: dict[str, EventBus] = {}
         self._tasks: dict[str, asyncio.Task[Any]] = {}
@@ -163,6 +204,7 @@ class DaemonRuntime:
         self._background_pending: set[str] = set()
         self._task_budgets: dict[str, TaskBudget] = {}
         self._background_tasks: set[asyncio.Task[Any]] = set()
+        self._child_tasks: dict[str, tuple[str, asyncio.Task[Any]]] = {}
         self._background_retries: dict[str, asyncio.TimerHandle] = {}
         self._watermarks: dict[str, int] = {}
         self._operation_lock = threading.RLock()
@@ -257,6 +299,7 @@ class DaemonRuntime:
         """
 
         resumed: list[str] = []
+        self.tasks.reconcile_interrupted()
         for session in self.store.list_sessions(limit=200):
             metadata = dict(session.metadata or {})
             marker = metadata.pop("active_run", None)
@@ -495,7 +538,11 @@ class DaemonRuntime:
         async def emit(event_type: str, data: dict[str, Any]) -> None:
             nonlocal ended
             child_id = data.get("session_id")
-            if event_type == "subagent.start" and isinstance(child_id, str) and child_id:
+            if (
+                event_type in {"subagent.queued", "subagent.start"}
+                and isinstance(child_id, str)
+                and child_id
+            ):
                 self._active_children.add(child_id)
             elif event_type == "subagent.end" and isinstance(child_id, str) and child_id:
                 self._active_children.discard(child_id)
@@ -510,6 +557,7 @@ class DaemonRuntime:
                     "content": redact_secrets(content),
                 }
             envelope = await bus.publish(event_type, data, turn_id=run_id)
+            await self._observe_task_event(session.id, event_type, data)
             if event_type == "run.end":
                 ended = True
             if event_type in {
@@ -628,6 +676,234 @@ class DaemonRuntime:
     def _track_background_task(self, task: asyncio.Task[Any]) -> None:
         self._background_tasks.add(task)
         task.add_done_callback(self._background_tasks.discard)
+
+    def _track_child_task(
+        self, parent_session_id: str, child_session_id: str, task: asyncio.Task[Any]
+    ) -> None:
+        self._child_tasks[child_session_id] = (parent_session_id, task)
+
+        def forget(finished: asyncio.Task[Any]) -> None:
+            entry = self._child_tasks.get(child_session_id)
+            if entry is not None and entry[1] is finished:
+                self._child_tasks.pop(child_session_id, None)
+
+        task.add_done_callback(forget)
+
+    async def _publish_task_event(
+        self, session_id: str, event_type: str, data: dict[str, Any]
+    ) -> None:
+        await self.bus(session_id).publish(
+            event_type, data, turn_id=self._active_run_ids.get(session_id)
+        )
+
+    async def _record_job_output(self, session_id: str, job: Any, text: str) -> None:
+        job_id = getattr(job, "id", None)
+        if not isinstance(job_id, str) or not job_id:
+            return
+        task = self.tasks.get(shell_task_id(job_id))
+        if task is None or task.parent_session_id != session_id:
+            return
+        with contextlib.suppress(TaskError):
+            await self.tasks.record_output(task.id, text)
+
+    def _child_task(self, child_session_id: Any) -> TaskRecord | None:
+        if not isinstance(child_session_id, str) or not child_session_id:
+            return None
+        task = self.tasks.get(agent_task_id(child_session_id))
+        if task is None or task.type != "agent":
+            return None
+        return task
+
+    async def _observe_task_event(
+        self, parent_session_id: str, event_type: str, data: dict[str, Any]
+    ) -> None:
+        if not isinstance(data, dict):
+            return
+        try:
+            if event_type == "subagent.queued":
+                await self._observe_subagent_queued(parent_session_id, data)
+            elif event_type == "subagent.start":
+                await self._observe_subagent_start(parent_session_id, data)
+            elif event_type == "subagent.end":
+                await self._observe_subagent_end(data)
+            elif event_type == "subagent.event":
+                await self._observe_subagent_progress(data)
+            elif event_type == "permission.request":
+                await self._observe_child_permission(data)
+            elif event_type == "permission.resolved":
+                await self._observe_child_permission_resolved(data)
+            elif event_type == "question.request":
+                await self._observe_child_question(data)
+            elif event_type == "question.resolved":
+                await self._observe_child_question_resolved(data)
+            elif event_type == "job.started":
+                await self._observe_job_started(parent_session_id, data)
+            elif event_type == "job.completed":
+                await self._observe_job_completed(data)
+        except TaskError:
+            return
+
+    async def _create_child_task(self, parent_session_id: str, data: dict[str, Any]) -> str | None:
+        child_id = data.get("session_id")
+        name = data.get("subagent")
+        if not isinstance(child_id, str) or not child_id:
+            return None
+        task_id = agent_task_id(child_id)
+        if self.tasks.get(task_id) is None:
+            description = str(data.get("description") or "").strip()
+            background = bool(data.get("background"))
+            metadata: dict[str, Any] = {
+                "subagent": name if isinstance(name, str) else "subagent",
+                "background": background,
+            }
+            plan_task_id = data.get("task_id")
+            if isinstance(plan_task_id, str) and plan_task_id.strip():
+                metadata["plan_task_id"] = plan_task_id.strip()
+            await self.tasks.create(
+                parent_session_id=parent_session_id,
+                type="agent",
+                task_id=task_id,
+                title=description or (str(name) if isinstance(name, str) else "agent task"),
+                description=description,
+                child_session_id=child_id,
+                originating_tool_call_id=_task_identifier(data.get("task_call_id")),
+                cancel_supported=background,
+                metadata=metadata,
+                output_reference={"kind": "session", "id": child_id},
+            )
+        return task_id
+
+    async def _observe_subagent_queued(self, parent_session_id: str, data: dict[str, Any]) -> None:
+        await self._create_child_task(parent_session_id, data)
+
+    async def _observe_subagent_start(self, parent_session_id: str, data: dict[str, Any]) -> None:
+        task_id = await self._create_child_task(parent_session_id, data)
+        if task_id is None:
+            return
+        await self.tasks.start(task_id)
+
+    async def _observe_subagent_end(self, data: dict[str, Any]) -> None:
+        task = self._child_task(data.get("session_id"))
+        if task is None or task.status in TERMINAL_STATUSES:
+            return
+        status = str(data.get("status") or "")
+        error = data.get("error")
+        if status == "cancelled":
+            await self.tasks.cancel(task.id, reason="Subagent cancelled")
+        elif status == "error" or error:
+            await self.tasks.fail(task.id, str(error) if error else "Subagent failed")
+        else:
+            text = data.get("text")
+            await self.tasks.complete(task.id, text=text if isinstance(text, str) else None)
+
+    async def _observe_subagent_progress(self, data: dict[str, Any]) -> None:
+        task = self._child_task(data.get("session_id"))
+        if task is None or task.status != "running":
+            return
+        nested_type = data.get("event")
+        nested = data.get("data")
+        if not isinstance(nested_type, str) or not isinstance(nested, dict):
+            return
+        if nested_type == "tool.start":
+            name = nested.get("name")
+            if isinstance(name, str) and name.strip():
+                await self.tasks.progress(task.id, f"Running {name.strip()[:60]}")
+        elif nested_type == "job.started":
+            await self.tasks.progress(task.id, "Running shell command")
+        elif nested_type == "job.completed":
+            status = str(nested.get("status") or "finished")
+            await self.tasks.progress(task.id, f"Shell command {status}")
+        elif nested_type == "error":
+            message = nested.get("message") or nested.get("code")
+            if isinstance(message, str) and message.strip():
+                await self.tasks.progress(task.id, f"Error: {message.strip()}")
+
+    async def _observe_child_permission(self, data: dict[str, Any]) -> None:
+        task = self._child_task(data.get("session_id"))
+        if task is None or task.status != "running":
+            return
+        tool = data.get("tool") or data.get("kind") or "tool"
+        kind = data.get("kind")
+        await self.tasks.permission_required(
+            task.id,
+            tool=tool if isinstance(tool, str) else "tool",
+            preview=data.get("preview"),
+            request_id=_task_identifier(data.get("request_id")),
+            kind=kind if isinstance(kind, str) else None,
+        )
+
+    async def _observe_child_permission_resolved(self, data: dict[str, Any]) -> None:
+        task = self._child_task(data.get("session_id"))
+        if task is None or task.status != "running":
+            return
+        decision = data.get("decision")
+        message = "Permission denied" if decision == "deny" else "Permission granted"
+        await self.tasks.progress(task.id, message)
+
+    async def _observe_child_question(self, data: dict[str, Any]) -> None:
+        task = self._child_task(data.get("session_id"))
+        if task is None or task.status != "running":
+            return
+        header = data.get("header")
+        message = (
+            f"Waiting for input: {header.strip()}"
+            if isinstance(header, str) and header.strip()
+            else "Waiting for user input"
+        )
+        await self.tasks.progress(task.id, message)
+
+    async def _observe_child_question_resolved(self, data: dict[str, Any]) -> None:
+        task = self._child_task(data.get("session_id"))
+        if task is None or task.status != "running":
+            return
+        reason = data.get("reason")
+        message = (
+            f"Input {reason.strip()}"
+            if isinstance(reason, str) and reason.strip()
+            else "Input resolved"
+        )
+        await self.tasks.progress(task.id, message)
+
+    async def _observe_job_started(self, parent_session_id: str, data: dict[str, Any]) -> None:
+        job_id = data.get("id")
+        if not isinstance(job_id, str) or not job_id:
+            return
+        task_id = shell_task_id(job_id)
+        if self.tasks.get(task_id) is None:
+            command = data.get("command")
+            description = command if isinstance(command, str) else "shell command"
+            await self.tasks.create(
+                parent_session_id=parent_session_id,
+                type="shell",
+                task_id=task_id,
+                title=description,
+                description=description,
+                originating_tool_call_id=_task_identifier(data.get("tool_call_id")),
+                cancel_supported=True,
+                metadata={"job_id": job_id},
+                output_reference={"kind": "file", "id": task_id},
+            )
+        await self.tasks.start(task_id)
+
+    async def _observe_job_completed(self, data: dict[str, Any]) -> None:
+        job_id = data.get("id")
+        if not isinstance(job_id, str) or not job_id:
+            return
+        task = self.tasks.get(shell_task_id(job_id))
+        if task is None or task.type != "shell" or task.status in TERMINAL_STATUSES:
+            return
+        if task.status == "pending":
+            task = await self.tasks.start(task.id)
+        status = str(data.get("status") or "")
+        tail = data.get("output_tail")
+        if status == "completed":
+            await self.tasks.complete(task.id, text=tail if isinstance(tail, str) else None)
+        elif status == "killed":
+            await self.tasks.cancel(task.id, reason="Task cancelled")
+        else:
+            returncode = data.get("returncode")
+            detail = f" (exit code {returncode})" if isinstance(returncode, int) else ""
+            await self.tasks.fail(task.id, f"Command failed{detail}")
 
     async def _deliver_background_result(self, result: BackgroundResult) -> None:
         if self._closing:
@@ -809,6 +1085,10 @@ class DaemonRuntime:
                 steering_waiting=steering_waiting,
                 background_sink=self._deliver_background_result,
                 track_background=self._track_background_task,
+                track_child=lambda child_id, child_task: self._track_child_task(
+                    session.id, child_id, child_task
+                ),
+                job_output=lambda job, text: self._record_job_output(session.id, job, text),
                 continuation=continuation,
                 task_budget=task_budget,
             )
@@ -816,13 +1096,14 @@ class DaemonRuntime:
             cancelled = True
             raise
         except Exception as exc:  # the loop already reports most failures
-            self.loop._remember_error(session.id, "internal_error", str(exc))
+            message = redact_secrets(str(exc))
+            self.loop._remember_error(session.id, "internal_error", message)
             self.store.update_session(session.id, status="error")
             await emit(
                 "error",
-                {"code": "internal_error", "message": str(exc), "retryable": False},
+                {"code": "internal_error", "message": message, "retryable": False},
             )
-            await observed_emit("run.end", {"reason": "error", "error": str(exc)})
+            await observed_emit("run.end", {"reason": "error", "error": message})
         finally:
             active_timing.reset(timing_token)
             self.store.record_run_timing(session.id, run_id, timing.snapshot())
@@ -861,6 +1142,9 @@ class DaemonRuntime:
             emit=emit,
             permission_resolver=permission_resolver,
             track_background=self._track_background_task,
+            track_child=lambda child_id, child_task: self._track_child_task(
+                session.id, child_id, child_task
+            ),
             task_budget=task_budget,
         )
         prompt = review_prompt(self.store, session, steps=result.steps)
@@ -881,19 +1165,43 @@ class DaemonRuntime:
             cleared = self._queues.pop(session_id, None)
             self._clear_queue_block(session_id)
             task = self._tasks.get(session_id)
-            active = task is not None and not task.done()
-            if task is not None and active:
+            run_active = task is not None and not task.done()
+            children = [
+                child_task
+                for parent_id, child_task in self._child_tasks.values()
+                if parent_id == session_id and not child_task.done()
+            ]
+            manager = self.loop.job_manager(session_id)
+            job_ids = (
+                [job.id for job in manager.list() if job.status == "running"]
+                if manager is not None
+                else []
+            )
+            active = run_active or bool(children or job_ids)
+            if run_active:
                 self._aborting.add(session_id)
-
-                # Give a just-created task its first tick so its cancellation
-                # handler can publish the terminal event.
-                def request_cancel() -> None:
-                    if not task.done() and not task.cancelling():
-                        task.cancel()
-
-                asyncio.get_running_loop().call_soon(request_cancel)
-            else:
+            elif not children and not job_ids:
                 self._aborting.discard(session_id)
+
+            # Give just-created tasks their first tick so cancellation handlers
+            # can publish terminal events, parent before children.
+            def request_cancel() -> None:
+                if task is not None and not task.done() and not task.cancelling():
+                    task.cancel()
+                for child_task in children:
+                    if not child_task.done() and not child_task.cancelling():
+                        child_task.cancel()
+
+            if run_active or children:
+                asyncio.get_running_loop().call_soon(request_cancel)
+        if job_ids and manager is not None:
+
+            async def stop_jobs() -> None:
+                for job_id in job_ids:
+                    with contextlib.suppress(KeyError, OSError, asyncio.CancelledError):
+                        await manager.kill(job_id)
+
+            self._track_background_task(asyncio.create_task(stop_jobs()))
         if cleared:
             await self.publish_queue(session_id)
             self._maybe_start_background(session_id)
@@ -1039,6 +1347,8 @@ class DaemonRuntime:
         self.router = RoleRouter(config, self.registry)
         self.loop.config = config
         self.loop.router = self.router
+        if self._buddy_config_path is not None:
+            self.buddy = load_buddy_settings(self._buddy_config_path)
         if not additive:
             await old_registry.aclose()
 
@@ -2034,6 +2344,141 @@ class DaemonRuntime:
             if child is not None:
                 member.status = child.status
         return board.model_dump(mode="json")
+
+    # ------------------------------------------------------------------
+    # Buddy
+    # ------------------------------------------------------------------
+    def buddy_status(self) -> dict[str, Any]:
+        settings = self.buddy
+        return {
+            "enabled": settings.enabled,
+            "visible": settings.visible,
+            "notifications": settings.notifications,
+            "muted": settings.muted,
+            "notification_frequency": settings.notification_frequency,
+            "style": settings.style,
+            "read_only": True,
+        }
+
+    async def buddy_chat(
+        self,
+        session_id: str,
+        *,
+        question: str,
+        selected_context: str | None = None,
+        history: Sequence[tuple[str, str]] = (),
+    ) -> BuddyReply:
+        session = self.store.get_session(session_id)
+        if session is None:
+            raise BuddyUnavailable(f"Unknown session: {session_id}")
+        if not self.buddy.enabled:
+            raise BuddyDisabled("Buddy is disabled. Set [buddy] enabled = true in config.toml.")
+        recent = recent_buddy_context(self.store.get_message_views(session.id))
+        messages = build_buddy_messages(
+            session,
+            question=question,
+            recent=recent,
+            selected_context=selected_context,
+            history=history,
+        )
+        override = self.buddy.role or session.model or None
+
+        async def discard(_event: ProviderEvent) -> None:
+            return None
+
+        try:
+            outcome = await self.router.stream(
+                "main",
+                messages=messages,
+                tools=[],
+                session_id=session.id,
+                emit=discard,
+                model_override=override,
+            )
+        except (ConfigError, ValueError) as exc:
+            raise BuddyUnavailable(redact_secrets(str(exc))) from exc
+        except ProviderError as exc:
+            raise BuddyProviderError(redact_secrets(str(exc)), retryable=exc.retryable) from exc
+        reply = redact_secrets(outcome.text or "").strip()
+        if not reply:
+            raise BuddyUnavailable("Buddy did not return a text reply.")
+        return BuddyReply(reply=reply, provider=outcome.provider, model=outcome.model)
+
+    # ------------------------------------------------------------------
+    # Tasks
+    # ------------------------------------------------------------------
+    def list_tasks(
+        self, session_id: str, *, include_terminal: bool = True, limit: int = 100
+    ) -> list[TaskRecord]:
+        return self.tasks.list(session_id, include_terminal=include_terminal, limit=limit)
+
+    def get_task(self, session_id: str, task_id: str) -> TaskRecord | None:
+        return self.tasks.get_for_session(session_id, task_id)
+
+    def task_output(
+        self, session_id: str, task_id: str, *, offset: int = 0, limit: int = 200_000
+    ) -> dict[str, Any]:
+        task = self.tasks.get_for_session(session_id, task_id)
+        if task is None:
+            raise TaskNotFound(f"Unknown task: {task_id}")
+        return self.tasks.read_output(task, offset=offset, limit=limit)
+
+    async def cancel_task(self, session_id: str, task_id: str) -> TaskRecord:
+        task = self.tasks.get_for_session(session_id, task_id)
+        if task is None:
+            raise TaskNotFound(f"Unknown task: {task_id}")
+        if task.status in TERMINAL_STATUSES:
+            return task
+        if not task.cancel_supported:
+            raise TaskNotCancellableError(f"Task {task_id} cannot be cancelled")
+        if task.type == "agent":
+            child_id = task.child_session_id
+            entry = self._child_tasks.get(child_id) if child_id else None
+            if entry is None or entry[0] != session_id:
+                current = self.tasks.get(task_id)
+                if current is not None and current.status in TERMINAL_STATUSES:
+                    return current
+                raise TaskCancelUnconfirmedError(f"Task {task_id} is no longer active")
+            _, child_task = entry
+            if not child_task.done() and not child_task.cancelling():
+                child_task.cancel()
+            with contextlib.suppress(Exception):
+                await asyncio.wait({child_task}, timeout=5.0)
+            current = self.tasks.get(task_id)
+            if current is None:
+                raise TaskNotFound(f"Unknown task: {task_id}")
+            if current.status in TERMINAL_STATUSES:
+                return current
+            raise TaskCancelUnconfirmedError(f"Cancellation was not confirmed for {task_id}")
+        if task.type == "shell":
+            metadata = task.metadata if isinstance(task.metadata, dict) else {}
+            job_id = metadata.get("job_id")
+            manager = self.loop.job_manager(session_id)
+            if not isinstance(job_id, str) or manager is None:
+                raise TaskCancelUnconfirmedError(f"Task {task_id} is no longer active")
+            try:
+                await manager.kill(job_id)
+            except (KeyError, OSError) as exc:
+                raise TaskCancelUnconfirmedError(f"Task {task_id} is no longer active") from exc
+            current = await self._wait_terminal_task(task_id)
+            if current is None:
+                raise TaskCancelUnconfirmedError(f"Cancellation was not confirmed for {task_id}")
+            return current
+        raise TaskNotCancellableError(f"Task {task_id} cannot be cancelled")
+
+    async def _wait_terminal_task(
+        self, task_id: str, *, timeout_s: float = 5.0
+    ) -> TaskRecord | None:
+        deadline = asyncio.get_running_loop().time() + timeout_s
+        while True:
+            task = self.tasks.get(task_id)
+            if task is None:
+                return None
+            if task.status in TERMINAL_STATUSES:
+                return task
+            if asyncio.get_running_loop().time() >= deadline:
+                return None
+            await asyncio.sleep(0.05)
 
     def auth_login(self, provider: str, api_key: str) -> None:
         if provider not in self.config.providers:

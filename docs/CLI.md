@@ -77,13 +77,54 @@ continues immediately, while the subagent shows its progress on the task card.
 When it finishes, Siwah adds a background notice and resumes the parent with
 the result. Background shell jobs show their status and output line count in
 the transcript and deliver the same kind of notice when they finish. Use the
-existing job tools to read the output or stop a background command.
+existing job tools to read the output or stop a background command, or open
+`/tasks` to inspect and stop background tasks.
+
+### Inspect tasks and activity
+
+Use `/tasks` to open the activity inspector for the current session. It lists
+daemon task records with type, status, elapsed time, and the latest progress
+message. Use the arrow keys or `j`/`k` to select a task, `[` and `]` to scroll
+the detail pane, and `r` to reload. Press Enter or `o` to open the selected
+task's output in a paged viewer (`↑`/`↓`, `j`/`k`, Page Up/Page Down, Home/End,
+`r` to reload, Enter or `m` to load more, Esc to return). Output is loaded in
+pages up to 1,000,000 characters; if stored output is unavailable, the viewer
+falls back to the task's saved preview. Press `t` on a child session task to
+open its full transcript in a separate dialog, and `c` to stop a cancellable
+background task. Stopping is reported only after the daemon confirms the task
+is terminal; tasks that cannot be cancelled or do not confirm keep their
+current state. Esc closes the inspector.
+
+Plan tasks run through the same runtime: a structured `task` plan executes up
+to `[subagents].max_concurrency` tasks at once (default 3), honors
+dependencies, and serializes overlapping write scopes.
+
+### Ask Buddy for a read-only second opinion
+
+Buddy is optional and disabled by default. Enable it in
+`~/.siwah/harness/config.toml` with:
+
+```toml
+[buddy]
+enabled = true
+```
+
+Optionally pin its model with `[roles] buddy = "provider/model-id"`. Use
+`/buddy` or `/buddy <question>` to open the dialog. Buddy answers questions
+read-only: it has no tools, cannot inspect files or run commands, and does not
+edit files or persist its turns. Enter sends the question, Esc closes the
+dialog, and when a reply is available Alt+H (or "Hand off to main agent")
+copies a delimited advice brief into the composer without sending it. If
+Buddy is disabled, the dialog explains how to enable it and makes no model
+calls. Retryable provider errors keep the question so Enter can retry.
 
 ### Inspect a tool call
 
 Tool calls appear as compact rows in the transcript. Click a tool row to
-expand its available details, including the full shell command, output, or
-diff. Click a child row to inspect recent subagent activity or background job
+expand its available details inline, including the full shell command, output,
+or diff, aligned flush with the row header. `read_file` output shows a single
+line-number gutter, and failed calls print a duplicated error/output message
+once. Click a child row to inspect recent subagent activity or background job
 output. Failed calls show a diagnostic beneath the collapsed row when one is
 available.
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import sys
 from pathlib import Path
 from typing import Any
@@ -40,6 +41,13 @@ def _context(tmp_path: Path, manager: Any, *, approver: Any | None = None) -> To
         approver=approver,
         subagent_manager=manager,
     )
+
+
+def _approve_all():
+    async def approve(_request: PermissionRequest, _request_id: str) -> Approval:
+        return Approval(decision="once")
+
+    return approve
 
 
 def test_custom_subagent_loader_and_read_only_filter(tmp_path: Path):
@@ -143,7 +151,13 @@ async def test_agent_loop_runs_a_child_session(
     async def emit(event: str, data: dict) -> None:
         events.append((event, data))
 
-    result = await loop.run(session, "delegate the inspection", emit=emit, max_steps=5)
+    result = await loop.run(
+        session,
+        "delegate the inspection",
+        emit=emit,
+        max_steps=5,
+        permission_resolver=_approve_all(),
+    )
 
     assert result.text == "parent done"
     children = [
@@ -220,7 +234,13 @@ async def test_subagent_end_bounds_report_text(
     async def emit(event: str, data: dict) -> None:
         events.append((event, data))
 
-    result = await loop.run(session, "delegate", emit=emit, max_steps=5)
+    result = await loop.run(
+        session,
+        "delegate",
+        emit=emit,
+        max_steps=5,
+        permission_resolver=_approve_all(),
+    )
     assert result.text == "parent done"
     end = next(data for name, data in events if name == "subagent.end")
     assert len(end["text"]) == expected_len
@@ -247,7 +267,15 @@ async def test_aborting_parent_reports_cancelled_child(config, store: Store, sam
     async def emit(event: str, data: dict) -> None:
         events.append((event, data))
 
-    task = asyncio.create_task(loop.run(session, "delegate", emit=emit, max_steps=5))
+    task = asyncio.create_task(
+        loop.run(
+            session,
+            "delegate",
+            emit=emit,
+            max_steps=5,
+            permission_resolver=_approve_all(),
+        )
+    )
     try:
         await asyncio.wait_for(child_started.wait(), timeout=3)
         task.cancel()
@@ -262,6 +290,181 @@ async def test_aborting_parent_reports_cancelled_child(config, store: Store, sam
     child = store.get_session(child_end["session_id"])
     assert child is not None and child.status == "idle"
     assert len(adapter.requests) == 1
+
+
+@pytest.mark.asyncio
+async def test_run_many_surfaces_queued_children_with_bounded_concurrency(
+    config: Config,
+    store: Store,
+    sample_repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    class GatedAdapter(ScriptedAdapter):
+        def __init__(self, outcomes, provider_config) -> None:
+            super().__init__(outcomes, provider_config)
+            self.active = 0
+            self.max_active = 0
+            self.release = asyncio.Event()
+
+        async def stream_chat(self, request, *, session_id, emit):
+            self.active += 1
+            self.max_active = max(self.max_active, self.active)
+            try:
+                await self.release.wait()
+                return await super().stream_chat(request, session_id=session_id, emit=emit)
+            finally:
+                self.active -= 1
+
+    config_file = tmp_path / "config.toml"
+    config_file.write_text("[subagents]\nmax_concurrency = 2\n", encoding="utf-8")
+    monkeypatch.setenv("SIWAH_CONFIG", str(config_file))
+    adapter = GatedAdapter(
+        [outcome(text="child report") for _ in range(4)], config.providers["mock"]
+    )
+    loop = make_loop(config, store, adapter)
+    session = store.create_session(cwd=str(sample_repo), model="mock/model-a")
+    events: list[tuple[str, dict[str, Any]]] = []
+
+    async def emit(event: str, data: dict[str, Any]) -> None:
+        events.append((event, data))
+
+    manager = SubagentManager(
+        config=config,
+        store=store,
+        router=loop.router,
+        tools=loop.tools.tools(),
+        parent_session=session,
+        emit=emit,
+    )
+    batch: list[tuple[str, str, str] | tuple[str, str, str, int | None]] = [
+        ("explore", f"inspect {name}", f"Part {index}", None)
+        for index, name in enumerate("abcd", 1)
+    ]
+
+    async def wait_for_events() -> None:
+        while (
+            sum(1 for name, _ in events if name == "subagent.start") < 2
+            or sum(1 for name, _ in events if name == "subagent.queued") < 2
+        ):
+            await asyncio.sleep(0.005)
+
+    run = asyncio.create_task(manager.run_many(batch, task_call_id="call_batch"))
+    try:
+        await asyncio.wait_for(wait_for_events(), timeout=3)
+        assert adapter.max_active == 2
+        queued_before = [data for name, data in events if name == "subagent.queued"]
+        started_before = [data for name, data in events if name == "subagent.start"]
+        assert [data["description"] for data in queued_before] == ["Part 3", "Part 4"]
+        assert len({data["session_id"] for data in queued_before}) == 2
+        assert {data["session_id"] for data in queued_before}.isdisjoint(
+            data["session_id"] for data in started_before
+        )
+        assert all(data["task_call_id"] == "call_batch" for data in queued_before)
+        assert all(data["background"] is False for data in queued_before)
+        assert adapter.release.is_set() is False
+        adapter.release.set()
+        results = await asyncio.wait_for(run, timeout=5)
+    finally:
+        if not run.done():
+            run.cancel()
+            await asyncio.gather(run, return_exceptions=True)
+        await loop.close_jobs()
+
+    assert adapter.max_active == 2
+    assert [result.text for result in results] == ["child report"] * 4
+    starts = [
+        (index, data) for index, (name, data) in enumerate(events) if name == "subagent.start"
+    ]
+    queued = [
+        (index, data) for index, (name, data) in enumerate(events) if name == "subagent.queued"
+    ]
+    assert [data["description"] for _, data in queued] == ["Part 3", "Part 4"]
+    assert [data["description"] for _, data in starts] == ["Part 1", "Part 2", "Part 3", "Part 4"]
+    queued_at = {data["session_id"]: index for index, data in queued}
+    for index, data in starts:
+        child_id = data["session_id"]
+        if child_id in queued_at:
+            assert queued_at[child_id] < index
+        child = store.get_session(child_id)
+        assert child is not None
+        assert child.metadata["parent_session_id"] == session.id
+    ends = [(index, data) for index, (name, data) in enumerate(events) if name == "subagent.end"]
+    assert len(ends) == 4
+    assert all(data["status"] == "completed" for _, data in ends)
+    assert all(
+        index > queued_at[data["session_id"]]
+        for index, data in ends
+        if data["session_id"] in queued_at
+    )
+
+
+@pytest.mark.asyncio
+async def test_cancelling_run_many_settles_queued_child(
+    config: Config,
+    store: Store,
+    sample_repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    class BlockingAdapter(ScriptedAdapter):
+        async def stream_chat(self, request, *, session_id, emit):
+            await asyncio.Future()
+
+    config_file = tmp_path / "config.toml"
+    config_file.write_text("[subagents]\nmax_concurrency = 1\n", encoding="utf-8")
+    monkeypatch.setenv("SIWAH_CONFIG", str(config_file))
+    adapter = BlockingAdapter([outcome(text="unused")], config.providers["mock"])
+    loop = make_loop(config, store, adapter)
+    session = store.create_session(cwd=str(sample_repo), model="mock/model-a")
+    events: list[tuple[str, dict[str, Any]]] = []
+
+    async def emit(event: str, data: dict[str, Any]) -> None:
+        events.append((event, data))
+
+    manager = SubagentManager(
+        config=config,
+        store=store,
+        router=loop.router,
+        tools=loop.tools.tools(),
+        parent_session=session,
+        emit=emit,
+    )
+    batch: list[tuple[str, str, str] | tuple[str, str, str, int | None]] = [
+        ("explore", "inspect first", "First"),
+        ("explore", "inspect second", "Second"),
+    ]
+    run = asyncio.create_task(manager.run_many(batch, task_call_id="call_batch"))
+    try:
+        async with asyncio.timeout(3):
+            while (
+                sum(1 for name, _ in events if name == "subagent.start") < 1
+                or sum(1 for name, _ in events if name == "subagent.queued") < 1
+            ):
+                await asyncio.sleep(0.005)
+        run.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await run
+    finally:
+        if not run.done():
+            run.cancel()
+            await asyncio.gather(run, return_exceptions=True)
+        await loop.close_jobs()
+
+    starts = [data for name, data in events if name == "subagent.start"]
+    queued = [data for name, data in events if name == "subagent.queued"]
+    ends = [data for name, data in events if name == "subagent.end"]
+    assert [data["description"] for data in starts] == ["First"]
+    assert [data["description"] for data in queued] == ["Second"]
+    assert len(ends) == 2
+    assert {data["status"] for data in ends} == {"cancelled"}
+    assert {data["session_id"] for data in ends} == {
+        starts[0]["session_id"],
+        queued[0]["session_id"],
+    }
+    for data in ends:
+        child = store.get_session(data["session_id"])
+        assert child is not None and child.status == "idle"
 
 
 def test_subagent_manager_specs_include_defaults(tmp_path: Path):
@@ -285,19 +488,14 @@ def test_subagent_manager_specs_include_defaults(tmp_path: Path):
 def test_builtin_agents_include_verification_specialist(store: Store):
     specs = load_subagents()
     assert {"explore", "plan", "review", "verification", "general"} <= set(specs)
-    assert specs["explore"].read_only
+    assert specs["explore"].read_only is False
     assert specs["explore"].role == "plan"
     assert specs["explore"].omit_project_instructions is True
-    assert specs["plan"].read_only
+    assert specs["plan"].read_only is False
     assert specs["plan"].role == "plan"
-    assert specs["review"].read_only
-
-    verification = specs["verification"]
-    assert verification.read_only is False
+    assert specs["review"].read_only is False
     available = {tool.name for tool in default_tools()}
-    allowed = verification.allowed_tools(available)
-    assert {"bash", "verify", "read_file"} <= allowed
-    assert not allowed & {
+    mutating = {
         "write_file",
         "edit_file",
         "edit_notebook",
@@ -306,16 +504,39 @@ def test_builtin_agents_include_verification_specialist(store: Store):
         "skill_manage",
         "task",
     }
+    for name in ("explore", "plan", "review"):
+        spec = specs[name]
+        assert spec.permission_mode == "bash"
+        allowed = spec.allowed_tools(available)
+        assert {"bash", "read_file", "grep", "glob"} <= allowed
+        assert not allowed & mutating
+        assert not allowed & MUTATING_TOOLS
+        assert "verify" not in allowed
+        assert spec.permission_kind(available) == "bash"
+        assert spec.allowed_tools(available, permission_mode="read") == (allowed - SHELL_TOOLS)
+        assert spec.permission_kind(available, permission_mode="read") == "read"
+
+    verification = specs["verification"]
+    assert verification.read_only is False
+    allowed = verification.allowed_tools(available)
+    assert {"bash", "verify", "read_file"} <= allowed
+    assert not allowed & mutating
     assert verification.permission_kind(available) == "bash"
-    assert specs["explore"].permission_kind(available) == "read"
-    assert specs["plan"].permission_kind(available) == "read"
-    assert specs["review"].permission_kind(available) == "read"
     assert specs["general"].permission_kind(available) == "write"
     body = verification.body.lower()
     assert "adversarial" in body and "temporary" in body
     assert "VERDICT: PASS" in verification.body
     assert "VERDICT: FAIL" in verification.body
     assert "VERDICT: PARTIAL" in verification.body
+    for name in ("explore", "plan", "review"):
+        specialist_body = specs[name].body.lower()
+        assert "read-only shell inspection" in specialist_body
+        assert "git status" in specialist_body
+        assert (
+            "never modify" in specialist_body
+            or "without mutating" in specialist_body
+            or "without modifying" in specialist_body
+        )
     review_body = specs["review"].body.lower()
     assert "do not re-read" in review_body
     assert "return the report" in review_body
@@ -436,7 +657,7 @@ async def test_task_tool_authorization_kind_reflects_capability(tmp_path: Path):
     for name, expected_kind in (
         ("verification", "bash"),
         ("general", "write"),
-        ("explore", "read"),
+        ("explore", "bash"),
     ):
         before = len(requested)
         result = await tool.run(
@@ -450,7 +671,289 @@ async def test_task_tool_authorization_kind_reflects_capability(tmp_path: Path):
         request = requested[-1]
         assert request.kind == expected_kind
         assert name in request.preview and f"{name} task" in request.preview
-    assert manager.launched == ["verification", "general", "explore"]
+    before = len(requested)
+    result = await tool.run(
+        _context(tmp_path, manager, approver=approve),
+        subagent_type="explore",
+        prompt="run explore capped",
+        description="capped explore",
+        permission_mode="read",
+    )
+    assert result.ok
+    assert len(requested) == before + 1
+    assert requested[-1].kind == "read"
+    assert "Launch read subagent explore: capped explore" in requested[-1].preview
+    assert result.data is not None and result.data["writable"] is False
+    assert manager.launched == ["verification", "general", "explore", "explore"]
+
+
+@pytest.mark.asyncio
+async def test_task_tool_batch_authorizes_non_mutating_shell_and_rejects_writers(
+    tmp_path: Path,
+):
+    specs = {spec.name: spec for spec in DEFAULT_SUBAGENTS}
+
+    class BatchManager:
+        def __init__(self) -> None:
+            self.specs = specs
+            self.tools = default_tools()
+            self.batches: list[list[tuple[Any, ...]]] = []
+
+        def reload_specs(self) -> None:
+            return None
+
+        async def run_many(self, tasks: list[tuple[Any, ...]], **_: Any):
+            self.batches.append(tasks)
+            return [
+                SubagentResult(name, f"done {prompt}", f"ses_{index}", None)
+                for index, (name, prompt, *_rest) in enumerate(tasks)
+            ]
+
+    manager = BatchManager()
+    requested: list[PermissionRequest] = []
+
+    async def approve(request: PermissionRequest) -> Approval:
+        requested.append(request)
+        return Approval(decision="once")
+
+    result = await TaskTool().run(
+        _context(tmp_path, manager, approver=approve),
+        tasks=[
+            {"subagent_type": "explore", "prompt": "inspect files"},
+            {"subagent_type": "review", "prompt": "review diff"},
+        ],
+    )
+    assert result.ok
+    assert len(requested) == 1
+    assert requested[0].kind == "bash"
+    assert requested[0].preview == "Launch 2 bash subagents"
+    expected_batch = [
+        ("explore", "inspect files", "", None),
+        ("review", "review diff", "", None),
+    ]
+    assert manager.batches == [expected_batch]
+    assert "done inspect files" in result.output
+    assert "done review diff" in result.output
+
+    rejected = await TaskTool().run(
+        _context(tmp_path, manager, approver=approve),
+        tasks=[{"subagent_type": "general", "prompt": "edit files"}],
+    )
+    assert not rejected.ok
+    assert "limited to non-mutating subagents" in (rejected.error or "")
+    assert manager.batches == [expected_batch]
+    assert len(requested) == 1
+
+
+@pytest.mark.asyncio
+async def test_explore_subagent_runs_shell_with_permission(
+    config: Config, store: Store, sample_repo: Path
+):
+    adapter = ScriptedAdapter(
+        [
+            outcome(tool_calls=[tool_call("bash", {"command": "echo SHELL-OK"}, "shell_1")]),
+            outcome(text="shell inspection done"),
+        ],
+        config.providers["mock"],
+    )
+    loop = make_loop(config, store, adapter)
+    session = store.create_session(cwd=str(sample_repo), model="mock/model-a")
+    requests: list[PermissionRequest] = []
+
+    async def emit(_event: str, _data: dict) -> None:
+        return None
+
+    async def approve(request: PermissionRequest, _request_id: str) -> Approval:
+        requests.append(request)
+        return Approval(decision="once")
+
+    manager = SubagentManager(
+        config=config,
+        store=store,
+        router=loop.router,
+        tools=loop.tools.tools(),
+        parent_session=session,
+        emit=emit,
+        permission_resolver=approve,
+    )
+    result = await manager.run("explore", "inspect with shell")
+    try:
+        assert result.error is None
+        assert result.text == "shell inspection done"
+        calls = store.get_tool_calls(result.session_id)
+        assert [call["name"] for call in calls] == ["bash"]
+        assert calls[0]["status"] == "ok"
+        assert "SHELL-OK" in json.dumps(calls[0]["result"])
+        assert any(request.tool == "bash" and request.kind == "bash" for request in requests)
+        child_tools = {tool.name for tool in adapter.requests[0].tools}
+        assert {"bash", "read_file"} <= child_tools
+        assert "write_file" not in child_tools
+        child = store.get_session(result.session_id)
+        assert child is not None and child.metadata["permission_kind"] == "bash"
+    finally:
+        await loop.close_jobs()
+
+
+@pytest.mark.asyncio
+async def test_explore_subagent_stops_repeating_identical_shell_and_reports(
+    config: Config, store: Store, sample_repo: Path
+):
+    cfg = config.model_copy(
+        update={
+            "agent": config.agent.model_copy(
+                update={
+                    "max_steps": 50,
+                    "interactive_max_steps": 0,
+                    "stall_limit": 3,
+                    "max_completion_nudges": 0,
+                }
+            )
+        }
+    )
+    repeated = [
+        outcome(tool_calls=[tool_call("bash", {"command": "echo LOOP-PROBE"}, f"probe_{index}")])
+        for index in range(4)
+    ]
+    adapter = ScriptedAdapter(
+        [*repeated, outcome(text="Final subagent audit report")],
+        cfg.providers["mock"],
+    )
+    loop = make_loop(cfg, store, adapter)
+    session = store.create_session(cwd=str(sample_repo), model="mock/model-a")
+
+    async def emit(_event: str, _data: dict) -> None:
+        return None
+
+    manager = SubagentManager(
+        config=cfg,
+        store=store,
+        router=loop.router,
+        tools=loop.tools.tools(),
+        parent_session=session,
+        emit=emit,
+        permission_resolver=_approve_all(),
+    )
+    result = await manager.run("explore", "audit the project read-only")
+    try:
+        assert result.error is None
+        assert result.text == "Final subagent audit report"
+        calls = store.get_tool_calls(result.session_id)
+        assert [call["name"] for call in calls] == ["bash"] * 4
+        assert adapter.requests[-1].tools == []
+    finally:
+        await loop.close_jobs()
+
+
+@pytest.mark.asyncio
+async def test_explore_subagent_finalizes_on_jittered_shell_output(
+    config: Config, store: Store, sample_repo: Path
+):
+    cfg = config.model_copy(
+        update={
+            "agent": config.agent.model_copy(
+                update={
+                    "max_steps": 50,
+                    "interactive_max_steps": 0,
+                    "stall_limit": 3,
+                    "max_completion_nudges": 0,
+                }
+            )
+        }
+    )
+    command = (
+        "c=$(cat counter 2>/dev/null || echo 0); echo $((c+1)) > counter; echo LOOP-PROBE-$((c+1))"
+    )
+    repeated = [
+        outcome(tool_calls=[tool_call("bash", {"command": command}, f"probe_{index}")])
+        for index in range(4)
+    ]
+    adapter = ScriptedAdapter(
+        [*repeated, outcome(text="Final jittered audit report")],
+        cfg.providers["mock"],
+    )
+    loop = make_loop(cfg, store, adapter)
+    session = store.create_session(cwd=str(sample_repo), model="mock/model-a")
+
+    async def emit(_event: str, _data: dict) -> None:
+        return None
+
+    manager = SubagentManager(
+        config=cfg,
+        store=store,
+        router=loop.router,
+        tools=loop.tools.tools(),
+        parent_session=session,
+        emit=emit,
+        permission_resolver=_approve_all(),
+    )
+    result = await manager.run("explore", "audit the project read-only")
+    try:
+        assert result.error is None
+        assert result.text == "Final jittered audit report"
+        calls = store.get_tool_calls(result.session_id)
+        assert [call["name"] for call in calls] == ["bash"] * 4
+        assert adapter.requests[-1].tools == []
+    finally:
+        await loop.close_jobs()
+
+
+@pytest.mark.asyncio
+async def test_explore_subagent_read_cap_strips_shell(
+    config: Config, store: Store, sample_repo: Path
+):
+    adapter = ScriptedAdapter([outcome(text="read only")], config.providers["mock"])
+    loop = make_loop(config, store, adapter)
+    session = store.create_session(cwd=str(sample_repo), model="mock/model-a")
+
+    async def emit(_event: str, _data: dict) -> None:
+        return None
+
+    manager = SubagentManager(
+        config=config,
+        store=store,
+        router=loop.router,
+        tools=loop.tools.tools(),
+        parent_session=session,
+        emit=emit,
+    )
+    result = await manager.run("explore", "inspect", permission_mode="read")
+    try:
+        assert result.error is None
+        assert result.text == "read only"
+        child_tools = {tool.name for tool in adapter.requests[0].tools}
+        assert "bash" not in child_tools
+        assert "read_file" in child_tools
+        child = store.get_session(result.session_id)
+        assert child is not None
+        assert child.metadata["permission_mode"] == "read"
+        assert child.metadata["permission_kind"] == "read"
+    finally:
+        await loop.close_jobs()
+
+
+@pytest.mark.asyncio
+async def test_subagent_manager_run_many_rejects_mutating_specs(
+    config: Config, store: Store, sample_repo: Path
+):
+    loop = make_loop(config, store, ScriptedAdapter([], config.providers["mock"]))
+    session = store.create_session(cwd=str(sample_repo), model="mock/model-a")
+
+    async def emit(_event: str, _data: dict) -> None:
+        return None
+
+    manager = SubagentManager(
+        config=config,
+        store=store,
+        router=loop.router,
+        tools=default_tools(),
+        parent_session=session,
+        emit=emit,
+    )
+    before = len(store.list_sessions(limit=50))
+    with pytest.raises(ValueError, match="limited to non-mutating subagents"):
+        await manager.run_many([("general", "mutate", "")])
+    assert len(store.list_sessions(limit=50)) == before
+    await loop.close_jobs()
 
 
 @pytest.mark.asyncio
@@ -596,6 +1099,9 @@ async def test_background_handoff_keeps_structured_fields(
     async def sink(result: Any) -> None:
         await delivered.put(result)
 
+    async def approve(_request: PermissionRequest) -> Approval:
+        return Approval(decision="once")
+
     manager = SubagentManager(
         config=config,
         store=store,
@@ -605,7 +1111,7 @@ async def test_background_handoff_keeps_structured_fields(
         emit=emit,
         background_sink=sink,
     )
-    context = _context(tmp_path, manager)
+    context = _context(tmp_path, manager, approver=approve)
     context.session_id = session.id
     result = await TaskTool().run(
         context,
@@ -623,7 +1129,7 @@ async def test_background_handoff_keeps_structured_fields(
     assert data["allowance"] == 0.0
     assert data["error"] is None
     assert data["background"] is True
-    assert data["writable"] is False
+    assert data["writable"] is True
 
     background = await asyncio.wait_for(delivered.get(), timeout=5)
     assert background.kind == "subagent"
