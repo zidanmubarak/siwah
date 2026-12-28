@@ -3,6 +3,26 @@
 All notable public changes are recorded here. The format follows Keep a
 Changelog, and the project uses semantic versioning.
 
+## [Unreleased]
+
+### Changed
+
+- Group JSONL trajectory sidecars by project workspace under
+  `~/.siwah/trajectories/<project>/<session-id>.jsonl`, using a deterministic
+  filesystem-safe folder name derived from the resolved workspace root;
+  subdirectories and worktrees of a repository share its project folder.
+  Legacy flat trajectory files for existing sessions are migrated when the
+  state store opens, and maintenance scans and prunes nested trajectory folders.
+
+### Fixed
+
+- Remove the fixed 64-result inline tool-result cap so pruning triggers only
+  when inline tool results exceed 35% of the effective context window and drops
+  to roughly 22% (or `keep_recent_tool_results`), instead of pruning every ~33
+  small results on large-window models. This preserves working memory and
+  prompt-cache continuity and prevents pruned results from inviting repeated
+  reads.
+
 ## [1.8.0] — 2026-12-27
 
 ### Added
