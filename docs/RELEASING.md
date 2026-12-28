@@ -89,10 +89,10 @@ does not contain the TUI binary; verify `--ui plain` works without it.
 
 ```bash
 git add -A
-git commit -m "release: siwah 1.8.0"
-git tag -a v1.8.0 -m "siwah 1.8.0"
+git commit -m "release: siwah 1.8.1"
+git tag -a v1.8.1 -m "siwah 1.8.1"
 git push origin main
-git push origin v1.8.0
+git push origin v1.8.1
 ```
 
 The update checker reads the highest release tag matching `vX.Y.Z` and falls
