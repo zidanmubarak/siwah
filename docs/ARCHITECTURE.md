@@ -299,7 +299,7 @@ Design rules:
 | Path | Contents |
 |---|---|
 | `~/.siwah/state.db` | SQLite sessions, messages, tool calls, tasks, traces, usage |
-| `~/.siwah/trajectories/` | JSONL trajectory sidecars |
+| `~/.siwah/trajectories/<project>/<session-id>.jsonl` | JSONL trajectory sidecars grouped by workspace project |
 | `~/.siwah/checkpoints/<session-id>/` | Shadow git snapshots per session |
 | `~/.siwah/tool_outputs/<session>/` | Offloaded tool output |
 | `~/.siwah/task-outputs/` | Bounded shell task output files |
@@ -309,9 +309,15 @@ Design rules:
 | `~/.siwah/logs/daemon.log` | Daemon and supervisor logs |
 
 Sessions are global, but the TUI lists the current project by default. The
-project is inferred from the session working directory. Session metadata also
-stores bounded file-state hashes (no file contents), redacted working memory,
-prompt observability metadata, pinned prompts, and todos.
+project is inferred from the session working directory. Trajectory sidecars
+live under a deterministic, filesystem-safe project folder derived from the
+resolved workspace root (with a short path hash); sessions opened in
+subdirectories or worktrees of a repository share that repository's project
+folder. Legacy flat `~/.siwah/trajectories/<session-id>.jsonl` files are moved
+into their project folder when the state store opens, and maintenance scans
+nested trajectory folders for orphaned files. Session metadata also stores
+bounded file-state hashes (no file contents), redacted working memory, prompt
+observability metadata, pinned prompts, and todos.
 
 ## Server and protocol
 

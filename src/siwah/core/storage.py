@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
+import re
 import sqlite3
 import threading
 import uuid
@@ -188,6 +190,75 @@ class CorruptStateDatabase(RuntimeError):
         )
 
 
+_TRAJECTORY_SESSION_ID = re.compile(r"[A-Za-z0-9_-]{1,200}")
+_TRAJECTORY_SLUG_LIMIT = 80
+_UNASSIGNED_TRAJECTORY_FOLDER = "_unassigned"
+
+
+def _worktree_project_root(candidate: Path, marker: Path) -> Path:
+    try:
+        line = marker.read_text(encoding="utf-8", errors="replace").splitlines()[0].strip()
+    except (OSError, IndexError):
+        return candidate
+    if not line.casefold().startswith("gitdir:"):
+        return candidate
+    raw = line.split(":", 1)[1].strip()
+    if not raw:
+        return candidate
+    gitdir = Path(raw)
+    if not gitdir.is_absolute():
+        gitdir = (candidate / gitdir).resolve()
+    if gitdir.parent.name == "worktrees" and gitdir.parent.parent.name == ".git":
+        return gitdir.parent.parent.parent.resolve()
+    return candidate
+
+
+def _project_root(cwd: str | None) -> Path | None:
+    if not cwd or not cwd.strip():
+        return None
+    try:
+        resolved = Path(cwd).expanduser().resolve()
+    except OSError:
+        resolved = Path(cwd).expanduser().absolute()
+    try:
+        if not resolved.exists():
+            return resolved
+        start = resolved if resolved.is_dir() else resolved.parent
+    except OSError:
+        return resolved
+    for candidate in (start, *start.parents):
+        marker = candidate / ".git"
+        try:
+            if marker.is_dir():
+                return candidate
+            if marker.is_file():
+                return _worktree_project_root(candidate, marker)
+        except OSError:
+            continue
+    return start
+
+
+def project_trajectory_folder(workspace: str | None) -> str:
+    root = _project_root(workspace)
+    if root is None:
+        return _UNASSIGNED_TRAJECTORY_FOLDER
+    digest = hashlib.sha256(str(root).casefold().encode("utf-8")).hexdigest()[:8]
+    label = "".join(
+        char if char.isalnum() or char in "._-" else "-" for char in str(root).replace("\\", "/")
+    )
+    label = re.sub(r"-+", "-", label).strip("-._")
+    if len(label) > _TRAJECTORY_SLUG_LIMIT:
+        label = label[-_TRAJECTORY_SLUG_LIMIT:].strip("-._")
+    return f"{label}-{digest}" if label else f"project-{digest}"
+
+
+def session_trajectory_path(session_id: str, workspace: str | None) -> Path:
+    if _TRAJECTORY_SESSION_ID.fullmatch(session_id) is None:
+        raise ValueError("Invalid session identifier for trajectory")
+    folder = project_trajectory_folder(workspace)
+    return trajectories_dir() / folder / f"{session_id}.jsonl"
+
+
 class Store:
     def __init__(self, path: Path | None = None) -> None:
         ensure_home()
@@ -198,6 +269,7 @@ class Store:
             self._connection = sqlite3.connect(self.path, check_same_thread=False, timeout=30)
             try:
                 self._initialize_schema()
+                self._migrate_legacy_trajectories()
             except BaseException:
                 self._connection.close()
                 raise
@@ -1030,6 +1102,38 @@ class Store:
             ).fetchone()
         return str(row["summary"]) if row is not None and row["summary"] else None
 
+    def trajectory_path(self, session_id: str) -> Path:
+        """Return the project-grouped JSONL path for a session."""
+
+        session = self.get_session(session_id)
+        workspace = session.cwd if session is not None else None
+        if session is not None:
+            worktree_of = session.metadata.get("worktree_of")
+            if isinstance(worktree_of, str) and worktree_of.strip():
+                workspace = worktree_of
+        return session_trajectory_path(session_id, workspace)
+
+    def _migrate_legacy_trajectories(self) -> None:
+        root = trajectories_dir()
+        if not root.is_dir():
+            return
+        for legacy in sorted(root.glob("*.jsonl")):
+            if not legacy.is_file():
+                continue
+            session_id = legacy.stem
+            if _TRAJECTORY_SESSION_ID.fullmatch(session_id) is None:
+                continue
+            if self.get_session(session_id) is None:
+                continue
+            try:
+                target = self.trajectory_path(session_id)
+                if target.exists():
+                    continue
+                target.parent.mkdir(parents=True, exist_ok=True)
+                legacy.replace(target)
+            except (OSError, ValueError):
+                continue
+
     def append_trajectory(self, session_id: str, payload: dict[str, Any]) -> None:
         payload = redact_data(payload)
         now = _now()
@@ -1043,7 +1147,7 @@ class Store:
                 (session_id, seq, json.dumps(payload, ensure_ascii=False), now),
             )
             self._connection.commit()
-        path = trajectories_dir() / f"{session_id}.jsonl"
+        path = self.trajectory_path(session_id)
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps({"seq": seq, "ts": now, **payload}, ensure_ascii=False) + "\n")

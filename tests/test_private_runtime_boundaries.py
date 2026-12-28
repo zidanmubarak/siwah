@@ -39,6 +39,7 @@ def test_private_runtime_paths_remain_protected_inside_parent_workspace(tmp_path
         "mcp-auth/github.json",
         "harness/mcp.json",
         "trajectories/session.jsonl",
+        "trajectories/siwah-cli-dev-1234abcd/session.jsonl",
         "tool_outputs/session/tool.txt",
         "checkpoints/session/config",
         "src/src/siwah/cli/main.py",

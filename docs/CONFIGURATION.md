@@ -644,8 +644,9 @@ enabled = true
   Older results are pruned in cache-friendly batches only when the estimated
   inline tool-result working set exceeds roughly 35% of the effective context
   window; pruning drops to about 22% (or the floor) so the model keeps its
-  working memory on a large window instead of re-reading files. Tiny-result
-  count batches also leave headroom below the cap so prefix caching stays warm.
+  working memory on a large window instead of re-reading files. There is no
+  fixed result-count cap: a large context window keeps its full tool working
+  set until the token budget is reached, so prompt prefix caching stays warm.
   Historical tool-call arguments whose results are stubbed keep a bounded,
   schema-shaped copy of their fields with oversized strings replaced by
   `[pruned]`, preserving paths and required arguments without injecting a

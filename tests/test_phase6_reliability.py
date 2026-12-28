@@ -30,7 +30,6 @@ from siwah.core.tasks import TaskService, agent_task_id
 from siwah.core.types import ChatRequest, ProviderEvent, StreamOutcome
 from siwah.core.worktree import Worktree
 from siwah.core.worktrees import SessionWorktreeError
-from siwah.paths import trajectories_dir
 from siwah.permissions.policy import PermissionPolicy, PermissionRequest
 from siwah.providers.base import ProviderError
 from siwah.providers.registry import ProviderRegistry
@@ -120,7 +119,7 @@ async def test_provider_failure_redacts_registered_secret_at_source(
         remembered = current.metadata["last_run_error"]
         assert remembered["code"] == "provider_http_error"
         assert token in remembered["message"] and secret not in remembered["message"]
-        trajectory = (trajectories_dir() / f"{session.id}.jsonl").read_text(encoding="utf-8")
+        trajectory = store.trajectory_path(session.id).read_text(encoding="utf-8")
         assert token in trajectory and secret not in trajectory
         assert secret not in json.dumps(events)
     finally:
@@ -162,7 +161,7 @@ async def test_internal_loop_error_redacts_registered_secret(
         remembered = current.metadata["last_run_error"]
         assert remembered["code"] == "internal_error"
         assert token in remembered["message"] and secret not in remembered["message"]
-        trajectory = (trajectories_dir() / f"{session.id}.jsonl").read_text(encoding="utf-8")
+        trajectory = store.trajectory_path(session.id).read_text(encoding="utf-8")
         assert token in trajectory and secret not in trajectory
         assert secret not in json.dumps(events)
     finally:

@@ -20,7 +20,13 @@ def test_inspect_and_prune_orphaned_session_artifacts(
         home = siwah_home()
         for name in ("ses_orphan", live.id):
             (home / "checkpoints" / name).mkdir(parents=True)
-            (home / "trajectories" / f"{name}.jsonl").write_text("{}\n", encoding="utf-8")
+        live_trajectory = store.trajectory_path(live.id)
+        live_trajectory.parent.mkdir(parents=True, exist_ok=True)
+        live_trajectory.write_text("{}\n", encoding="utf-8")
+        orphan_dir = home / "trajectories" / "project-orphan"
+        orphan_dir.mkdir(parents=True)
+        (orphan_dir / "ses_orphan.jsonl").write_text("{}\n", encoding="utf-8")
+        (home / "trajectories" / "ses_legacy_orphan.jsonl").write_text("{}\n", encoding="utf-8")
         (home / "tool_outputs" / "ses_orphan").mkdir(parents=True)
         (home / "tool_outputs" / "ses_context").mkdir(parents=True)
         (home / "logs").mkdir(parents=True)
@@ -28,17 +34,19 @@ def test_inspect_and_prune_orphaned_session_artifacts(
 
         report = inspect_home(store)
         assert report.checkpoint_orphans == ["ses_orphan"]
-        assert report.trajectory_orphans == ["ses_orphan"]
+        assert report.trajectory_orphans == ["ses_legacy_orphan", "ses_orphan"]
         assert report.tool_output_orphans == ["ses_orphan"]
         assert report.log_bytes == 100
 
         removed = prune_orphans(store)
-        assert len(removed) == 3
+        assert len(removed) == 4
         assert not (home / "checkpoints" / "ses_orphan").exists()
         assert not (home / "trajectories" / "ses_orphan.jsonl").exists()
+        assert not orphan_dir.exists()
+        assert not (home / "trajectories" / "ses_legacy_orphan.jsonl").exists()
         assert not (home / "tool_outputs" / "ses_orphan").exists()
         assert (home / "checkpoints" / live.id).exists()
-        assert (home / "trajectories" / f"{live.id}.jsonl").exists()
+        assert live_trajectory.exists()
         assert (home / "tool_outputs" / "ses_context").exists()
 
         (home / "checkpoints" / "ses_dry").mkdir()

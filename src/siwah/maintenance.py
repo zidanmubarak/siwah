@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import shutil
 import subprocess
 from dataclasses import dataclass, field
@@ -40,6 +41,12 @@ class HomeReport:
         )
 
 
+def _trajectory_files(trajectories: Path) -> list[Path]:
+    if not trajectories.is_dir():
+        return []
+    return sorted(path for path in trajectories.rglob("*.jsonl") if path.is_file())
+
+
 def inspect_home(store: Store) -> HomeReport:
     home = siwah_home()
     ids = store.session_ids()
@@ -53,9 +60,11 @@ def inspect_home(store: Store) -> HomeReport:
         report.checkpoint_orphans = [name for name in report.checkpoint_dirs if name not in ids]
 
     trajectories = home / "trajectories"
-    if trajectories.is_dir():
-        report.trajectory_files = sorted(path.stem for path in trajectories.glob("*.jsonl"))
-        report.trajectory_orphans = [name for name in report.trajectory_files if name not in ids]
+    trajectory_files = _trajectory_files(trajectories)
+    report.trajectory_files = sorted({path.stem for path in trajectory_files})
+    report.trajectory_orphans = sorted(
+        {path.stem for path in trajectory_files if path.stem not in ids}
+    )
 
     outputs = home / "tool_outputs"
     if outputs.is_dir():
@@ -113,11 +122,16 @@ def prune_orphans(store: Store, *, dry_run: bool = False) -> list[Path]:
 
     trajectories = home / "trajectories"
     if trajectories.is_dir():
-        for path in trajectories.glob("*.jsonl"):
+        for path in _trajectory_files(trajectories):
             if path.stem not in ids:
                 removed.append(path)
                 if not dry_run:
                     path.unlink(missing_ok=True)
+        if not dry_run:
+            for directory in trajectories.iterdir():
+                if directory.is_dir():
+                    with contextlib.suppress(OSError):
+                        directory.rmdir()
 
     outputs = home / "tool_outputs"
     if outputs.is_dir():

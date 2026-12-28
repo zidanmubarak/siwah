@@ -10,7 +10,6 @@ import pytest
 from siwah.config import ContextConfig
 from siwah.core.loop.progress import EvidenceTracker, RepeatedCallTracker
 from siwah.core.storage import Store
-from siwah.paths import trajectories_dir
 from siwah.permissions.policy import Approval, PermissionRequest
 from siwah.tools.base import Tool, ToolContext, ToolRegistry, ToolResult
 from siwah.tools.runtime import default_tools
@@ -18,8 +17,8 @@ from siwah.tools.runtime import default_tools
 from .conftest import ScriptedAdapter, make_loop, outcome, tool_call
 
 
-def trajectory_notices(session_id: str) -> list[str]:
-    path = trajectories_dir() / f"{session_id}.jsonl"
+def trajectory_notices(store: Store, session_id: str) -> list[str]:
+    path = store.trajectory_path(session_id)
     if not path.exists():
         return []
     records = [
@@ -82,7 +81,7 @@ async def test_repeated_inspection_without_edits_gets_reminders_but_never_stops(
     assert result.text == "Finished the rewrite."
     assert result.steps == 25
     assert len(adapter.requests) == 25
-    notices = trajectory_notices(session.id)
+    notices = trajectory_notices(store, session.id)
     assert any("steps without creating or editing any file" in notice for notice in notices)
     assert any("Still no file changes" in notice for notice in notices)
     request_notices = [
@@ -177,7 +176,7 @@ async def test_edit_resets_exploration_reminders(config, store: Store, sample_re
     assert target.read_text(encoding="utf-8") == (
         "\n".join(["new value", *[f"line {index}" for index in range(2, 25)]]) + "\n"
     )
-    notices = trajectory_notices(session.id)
+    notices = trajectory_notices(store, session.id)
     assert any("steps without creating or editing any file" in notice for notice in notices)
     # After the edit the second streak is short enough that the second reminder never fires.
     assert not any("Still no file changes" in notice for notice in notices)

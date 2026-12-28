@@ -648,22 +648,20 @@ def test_context_manager_limits_working_set_for_large_window():
     ]
     pruned = manager.prune(messages, context_window=DEFAULT_EFFECTIVE_CONTEXT_WINDOW)
     inline = [message for message in messages if not is_stub(message.content)]
-    assert pruned == 28
-    assert len(inline) == 32
+    assert pruned == 27
+    assert len(inline) == 33
     assert sum(estimate_tokens(message.content or "") for message in inline) <= int(
         DEFAULT_EFFECTIVE_CONTEXT_WINDOW * 0.22
     )
 
 
-def test_context_manager_prunes_count_in_batches():
+def test_context_manager_keeps_many_small_results_without_count_pruning():
     manager = ContextManager(ContextConfig(keep_recent_tool_results=8))
     messages = [
-        Message(role="tool", content="ok", tool_call_id=f"call_{index}") for index in range(66)
+        Message(role="tool", content="ok", tool_call_id=f"call_{index}") for index in range(200)
     ]
-    assert manager.prune(messages, context_window=1_000_000) == 34
-    assert len([message for message in messages if not is_stub(message.content)]) == 32
-    messages.append(Message(role="tool", content="ok", tool_call_id="call_66"))
     assert manager.prune(messages, context_window=1_000_000) == 0
+    assert len([message for message in messages if not is_stub(message.content)]) == 200
 
 
 def test_prune_preserves_path_and_bounds_large_write_arguments():

@@ -19,7 +19,7 @@ from siwah.core.subagents import SubagentManager, SubagentResult
 from siwah.core.types import Message
 from siwah.core.verify import Verifier, VerifyCommandResult, VerifyReport
 from siwah.harness.bootstrap import ensure_harness
-from siwah.paths import harness_dir, trajectories_dir
+from siwah.paths import harness_dir
 from siwah.permissions.policy import Approval, PermissionPolicy
 from siwah.tools.base import ToolContext
 from siwah.tools.task import TaskTool
@@ -589,9 +589,7 @@ async def test_pre_existing_failure_requires_a_candid_answer(config, store, tmp_
     )
     trajectory = [
         json.loads(line)
-        for line in (trajectories_dir() / f"{session.id}.jsonl")
-        .read_text(encoding="utf-8")
-        .splitlines()
+        for line in store.trajectory_path(session.id).read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
     assert any(
@@ -660,7 +658,7 @@ async def test_persistence_redacts_copies_without_changing_tool_arguments(
     )
     assert secret not in persisted
     assert not store.search_messages("SYNTHETIC_RELIABILITY_SECRET")
-    assert secret not in (trajectories_dir() / f"{session.id}.jsonl").read_text()
+    assert secret not in store.trajectory_path(session.id).read_text()
     await loop.close_jobs()
 
 

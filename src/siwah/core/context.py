@@ -34,7 +34,6 @@ _PRUNED_ARG_KEYS = ("path", "file", "target")
 # low watermark (or the floor, whichever keeps more).
 TOOL_PRUNE_HIGH_RATIO = 0.35
 TOOL_PRUNE_LOW_RATIO = 0.22
-MIN_INLINE_TOOL_RESULTS = 64
 _FILE_CHANGE_TOOL_NAMES = {"edit_file", "edit_notebook", "write_file"}
 _LOW_PRIORITY_TOOL_HINTS = (
     "read",
@@ -371,8 +370,7 @@ def prune_tool_messages_to_budget(
     When the context window is known, the tool-result working set may grow up
     to `TOOL_PRUNE_HIGH_RATIO` of the window; once crossed, the oldest results
     are stubbed in one batch until the inline set fits
-    `TOOL_PRUNE_LOW_RATIO` or only the floor remains. A large count cap still
-    bounds pathological runs of tiny results.
+    `TOOL_PRUNE_LOW_RATIO` or only the floor remains.
     """
 
     _prune_large_tool_call_arguments(messages)
@@ -392,12 +390,8 @@ def prune_tool_messages_to_budget(
     keep = max(0, keep_recent)
     high_tokens = max(1, int(context_window * TOOL_PRUNE_HIGH_RATIO))
     low_tokens = max(1, int(context_window * TOOL_PRUNE_LOW_RATIO))
-    count_cap = max(MIN_INLINE_TOOL_RESULTS, keep * 4)
-    # Leave headroom below a count-triggered batch so tiny results do not cause
-    # pruning (and a prompt-cache prefix mutation) on every few new results.
-    low_count = max(keep, count_cap // 2) if count_cap > keep else keep
     total_tokens = sum(tokens for _, tokens, _rank in inline)
-    if total_tokens <= high_tokens and len(inline) <= count_cap:
+    if total_tokens <= high_tokens:
         _prune_old_images(messages)
         return 0
     remaining_tokens = total_tokens
@@ -411,9 +405,7 @@ def prune_tool_messages_to_budget(
         key=lambda item: (item[2], item[0]),
     )
     for index, tokens, _rank in candidates:
-        if remaining_count <= keep:
-            break
-        if remaining_tokens <= low_tokens and remaining_count <= low_count:
+        if remaining_count <= keep or remaining_tokens <= low_tokens:
             break
         prune.append(index)
         remaining_tokens -= tokens

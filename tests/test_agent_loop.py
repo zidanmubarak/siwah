@@ -16,7 +16,6 @@ from siwah.config import ContextConfig, PermissionsConfig, RolesConfig
 from siwah.core.storage import Store
 from siwah.core.types import StreamOutcome, Usage
 from siwah.harness.memory import read_memory
-from siwah.paths import trajectories_dir
 from siwah.permissions.policy import Approval, PermissionRequest
 from siwah.providers.base import ProviderError
 from siwah.tools.base import Tool, ToolContext, ToolResult
@@ -38,8 +37,8 @@ def session_todos(store: Store, session_id: str) -> list[dict]:
     return stored.metadata["todos"]
 
 
-def trajectory_records(session_id: str) -> list[dict[str, Any]]:
-    path = trajectories_dir() / f"{session_id}.jsonl"
+def trajectory_records(store: Store, session_id: str) -> list[dict[str, Any]]:
+    path = store.trajectory_path(session_id)
     if not path.exists():
         return []
     return [
@@ -832,7 +831,7 @@ async def test_todos_survive_across_runs_and_are_restored(config, store: Store, 
     assert any(
         record.get("type") == "runtime_notice"
         and "Restored todo list" in str(record.get("content") or "")
-        for record in trajectory_records(session.id)
+        for record in trajectory_records(store, session.id)
     )
     assert not any(
         message.role == "system" and "Restored todo list" in (message.content or "")
@@ -1243,7 +1242,7 @@ async def test_runtime_notices_are_ephemeral_but_audited(config, store: Store, s
     )
     notices = [
         record
-        for record in trajectory_records(session.id)
+        for record in trajectory_records(store, session.id)
         if record.get("type") == "runtime_notice"
     ]
     assert any(notice in str(record.get("content") or "") for record in notices)
@@ -1619,7 +1618,7 @@ async def test_reactive_compaction_retries_once_on_context_length_error(
     assert "Compacted goal" in str(updated.metadata.get("context_summary") or "")
     notices = [
         record
-        for record in trajectory_records(session.id)
+        for record in trajectory_records(store, session.id)
         if record.get("type") == "runtime_notice" and record.get("kind") == "reactive_compaction"
     ]
     assert len(notices) == 1
@@ -1728,7 +1727,7 @@ async def test_ambiguous_provider_error_is_not_retried_with_compaction(
     assert "context.compact" not in events
     assert not any(
         record.get("type") == "runtime_notice" and record.get("kind") == "reactive_compaction"
-        for record in trajectory_records(session.id)
+        for record in trajectory_records(store, session.id)
     )
 
 

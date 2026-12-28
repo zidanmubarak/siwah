@@ -8,7 +8,6 @@ import pytest
 
 from siwah.config import AgentConfig, PermissionsConfig, VerifyConfig
 from siwah.core.storage import Store
-from siwah.paths import trajectories_dir
 from siwah.permissions.policy import PermissionPolicy
 from siwah.tools.base import ToolContext
 
@@ -172,9 +171,7 @@ async def test_verifier_repair_notice_is_ephemeral_and_audited(
     )
     records = [
         json.loads(line)
-        for line in (trajectories_dir() / f"{session.id}.jsonl")
-        .read_text(encoding="utf-8")
-        .splitlines()
+        for line in store.trajectory_path(session.id).read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
     assert any(

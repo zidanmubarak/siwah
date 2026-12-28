@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+from pathlib import Path
+
+import pytest
+
 from siwah.core.storage import Store
 from siwah.core.types import Message, MessageAttachment, ToolCall, Usage
-from siwah.paths import trajectories_dir
+from siwah.paths import ensure_home, trajectories_dir
 
 
 def test_image_attachments_roundtrip_and_openai_parts(store: Store):
@@ -95,8 +99,9 @@ def test_sessions_messages_fts_and_usage(store: Store):
     assert totals.steps == 2
 
     store.append_trajectory(session.id, {"type": "note", "value": "x"})
-    trajectory = trajectories_dir() / f"{session.id}.jsonl"
+    trajectory = store.trajectory_path(session.id)
     assert trajectory.exists()
+    assert trajectory.parent.parent == trajectories_dir()
 
 
 def test_message_views_restore_edit_diffs_and_legacy_timing(store: Store):
@@ -164,3 +169,60 @@ def test_write_file_view_strips_legacy_verifier_suffix(store: Store):
 
     view = next(item for item in store.get_message_views(session.id) if item["id"] == message_id)
     assert view["tool_outputs"] == {"call_write": "file body"}
+
+
+def test_trajectory_paths_group_by_project_and_migrate_legacy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setenv("SIWAH_HOME", str(tmp_path / "home"))
+    ensure_home()
+    database = tmp_path / "state.db"
+    repo = tmp_path / "repo"
+    (repo / ".git").mkdir(parents=True)
+    nested = repo / "packages" / "app"
+    nested.mkdir(parents=True)
+    worktree = tmp_path / "worktree"
+    (repo / ".git" / "worktrees" / "feature").mkdir(parents=True)
+    worktree.mkdir()
+    (worktree / ".git").write_text(
+        f"gitdir: {repo / '.git' / 'worktrees' / 'feature'}\n", encoding="utf-8"
+    )
+    other = tmp_path / "other-project"
+    other.mkdir()
+
+    store = Store(database)
+    try:
+        root_session = store.create_session(cwd=str(repo), model="mock/model-a")
+        nested_session = store.create_session(cwd=str(nested), model="mock/model-a")
+        worktree_session = store.create_session(cwd=str(worktree), model="mock/model-a")
+        other_session = store.create_session(cwd=str(other), model="mock/model-a")
+        root_path = store.trajectory_path(root_session.id)
+        nested_path = store.trajectory_path(nested_session.id)
+        worktree_path = store.trajectory_path(worktree_session.id)
+        other_path = store.trajectory_path(other_session.id)
+        assert root_path.parent == nested_path.parent == worktree_path.parent
+        assert root_path.parent != other_path.parent
+        assert root_path.parent.parent == trajectories_dir()
+        assert "other-project" in other_path.parent.name
+        store.append_trajectory(root_session.id, {"type": "note"})
+        assert root_path.exists()
+
+        legacy_session = store.create_session(cwd=str(repo), model="mock/model-a")
+        nested_legacy = store.trajectory_path(legacy_session.id)
+        store.append_trajectory(legacy_session.id, {"type": "note"})
+        legacy_path = trajectories_dir() / f"{legacy_session.id}.jsonl"
+        nested_legacy.replace(legacy_path)
+    finally:
+        store.close()
+
+    reopened = Store(database)
+    try:
+        migrated = reopened.trajectory_path(legacy_session.id)
+        assert not legacy_path.exists()
+        assert migrated.parent == root_path.parent
+        lines = migrated.read_text(encoding="utf-8").splitlines()
+        assert len(lines) == 1 and '"seq": 1' in lines[0]
+        reopened.append_trajectory(legacy_session.id, {"type": "note"})
+        assert len(migrated.read_text(encoding="utf-8").splitlines()) == 2
+    finally:
+        reopened.close()
